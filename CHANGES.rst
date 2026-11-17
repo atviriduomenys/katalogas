@@ -53,6 +53,15 @@ https://github.com/atviriduomenys/katalogas/issues/2712
 
 - Add ``MassMail`` feature on admin side, allowing users to select a group of email addresses and send an email to all selected recipients.
 
+https://github.com/atviriduomenys/dvms/issues/257
+
+- Stop bundling the Font Awesome JS (SVG replacement). It injected an un-nonced ``<style>`` on every
+  page, reported by the strict report-only CSP as ``style-src-elem``. Icons now come only from the
+  already loaded Font Awesome 6 CSS; the unused ``@fortawesome/fontawesome-free`` npm package is removed.
+- Highlight the API response on the ``getall``, ``getone`` and ``changes`` pages with CSS classes instead
+  of inline ``style=""`` attributes (``style-src-attr`` CSP violations). The ``borland`` colours moved
+  to ``css/pygments-api-response.css``.
+
 
 v 1.29.0 (2026-11-30)
 ==================

@@ -30,14 +30,19 @@ from vitrina.structure.models import (
     Prefix,
     Property,
     PropertyList,
+    Version,
 )
+from vitrina.datasets import structure as struct
 from vitrina.structure.services import (
+    FrozenVersionError,
+    _create_or_update_metadata,
     build_rql_query,
     create_structure_objects,
     generate_mermaid_diagram,
     _generate_mermaid_model_click_links,
     _mermaid_safe,
 )
+from vitrina.tasks.models import Task
 from vitrina.users.factories import UserFactory
 from django.http import QueryDict
 
@@ -1837,8 +1842,10 @@ def test_structure_export__dataset_name(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = VersionFactory(dataset=structure.dataset, major=3, status=VersionStatus.PRE_RELEASE)
+    version = VersionFactory(dataset=structure.dataset, major=3, status=VersionStatus.DRAFT)
     create_structure_objects(structure, version)
+    version.status = VersionStatus.PRE_RELEASE
+    version.save()
     resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, version.pk]))
     assert "datasets/gov/ivpk/adp/3" in resp.text
 
@@ -3705,3 +3712,78 @@ def test_generate_mermaid_click_link_escapes_malicious_name(app: DjangoTestApp):
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Bad/"'
     ) in result
     assert "ev}il" not in result
+
+
+def _structure_row_counts() -> dict[str, int]:
+    return {
+        "version": Version.objects.count(),
+        "metadata": Metadata.objects.count(),
+        "model": Model.objects.count(),
+        "property": Property.objects.count(),
+        "comment": Comment.objects.count(),
+        "task": Task.objects.count(),
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status", [VersionStatus.PRE_RELEASE, VersionStatus.STABLE])
+def test_create_structure_objects_rejects_frozen_version(status):
+    manifest = (
+        "id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description\n"
+        "1,datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,,\n"
+        ",,,,Animal,,,,,,,,,,,,,\n"
+        ",,,,,id,integer,,,,,,,,,,,\n"
+    )
+    structure = DatasetStructureFactory(
+        file=FilerFileFactory(file=FileField(filename="file.csv", data=manifest)),
+        dataset=DatasetFactory(title="Title", description="Description"),
+    )
+    structure.dataset.current_structure = structure
+    structure.dataset.save()
+    version = VersionFactory(dataset=structure.dataset, status=status)
+    before = _structure_row_counts()
+
+    with pytest.raises(FrozenVersionError):
+        create_structure_objects(structure, version)
+
+    assert _structure_row_counts() == before
+
+
+@pytest.mark.django_db
+def test_create_structure_objects_accepts_draft_version():
+    manifest = (
+        "id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description\n"
+        "1,datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,,\n"
+        ",,,,Animal,,,,,,,,,,,,,\n"
+        ",,,,,id,integer,,,,,,,,,,,\n"
+    )
+    structure = DatasetStructureFactory(
+        file=FilerFileFactory(file=FileField(filename="file.csv", data=manifest)),
+        dataset=DatasetFactory(title="Title", description="Description"),
+    )
+    structure.dataset.current_structure = structure
+    structure.dataset.save()
+    version = VersionFactory(dataset=structure.dataset, status=VersionStatus.DRAFT)
+
+    create_structure_objects(structure, version)
+
+    assert Model.objects.filter(metadata_version=version).count() == 1
+    assert Property.objects.filter(metadata_version=version).count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status", [VersionStatus.PRE_RELEASE, VersionStatus.STABLE])
+def test_create_or_update_metadata_rejects_frozen_version(status):
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, status=status)
+    before = _structure_row_counts()
+
+    with pytest.raises(FrozenVersionError):
+        _create_or_update_metadata(
+            dataset,
+            struct.Metadata(),
+            Model(dataset=dataset, metadata_version=version),
+            metadata_version=version,
+        )
+
+    assert _structure_row_counts() == before

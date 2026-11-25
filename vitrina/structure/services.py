@@ -131,7 +131,19 @@ def _get_sys_user() -> User:
     return user
 
 
+class FrozenVersionError(Exception):
+    """Raised when a write targets a version that is not a draft."""
+
+
+def _ensure_draft(version: Version) -> None:
+    # Task 12 replaces the status check with the `draft` flag.
+    if not version.is_draft():
+        raise FrozenVersionError(f"Version {version.pk} has status {version.status!r}; only drafts can be changed.")
+
+
 def create_structure_objects(structure: DatasetStructure, metadata_version: Version = None) -> Version:
+    if metadata_version is not None:
+        _ensure_draft(metadata_version)
     sys_user = _get_sys_user()
     ct = ContentType.objects.get_for_model(DatasetStructure)
     if structure.file:
@@ -940,6 +952,8 @@ def _create_or_update_metadata(
     metadata_version: Version = None,
     metadata_cache: MetadataCache | None = None,
 ) -> Tuple[models.Model, struct.Metadata]:
+    if metadata_version is not None:
+        _ensure_draft(metadata_version)
     metadata = None
     if obj_meta.id:
         if metadata_cache:

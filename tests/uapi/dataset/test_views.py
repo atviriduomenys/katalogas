@@ -20,6 +20,7 @@ from vitrina.datasets.factories import DatasetFactory, DatasetStructureFactory
 from vitrina.datasets.models import Dataset, DatasetStructure, DCATResourceSubclass
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.orgs.models import Organization
+from vitrina.structure import VersionStatus
 from vitrina.structure.factories import MetadataFactory
 from vitrina.structure.models import Metadata
 from vitrina.structure.services import create_structure_objects
@@ -1006,6 +1007,35 @@ class TestActionUploadDatasetStructure:
             "message": "CSV content is missing or invalid.",
             "additionalProperties": None,
         }
+
+    def test_upload_leaves_released_version_unchanged(
+        self,
+        app: DjangoTestApp,
+        organization: Organization,
+        dataset: Dataset,
+        dsa: str,
+        url_dataset_structure: str,
+        valid_token: str,
+    ):
+        released = dataset.dataset_version.get()
+        released.status = VersionStatus.STABLE
+        released.save()
+        released_rows = list(Metadata.objects.filter(metadata_version=released).values_list("pk", "name"))
+
+        response = app.post(
+            url_dataset_structure,
+            dsa,
+            extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
+            content_type="text/csv",
+        )
+
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        released.refresh_from_db()
+        assert released.status == VersionStatus.STABLE
+        assert list(Metadata.objects.filter(metadata_version=released).values_list("pk", "name")) == released_rows
+        draft = dataset.dataset_version.exclude(pk=released.pk).get()
+        assert draft.status == VersionStatus.DRAFT
+        assert Metadata.objects.filter(metadata_version=draft).exists()
 
     def test_transaction_rollback_on_failure(
         self,

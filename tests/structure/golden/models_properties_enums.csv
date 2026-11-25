@@ -1,0 +1,19 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description
+,datasets/gov/golden/basic,,,,,,,,,,,,,,,,Basic,Basic description
+,,,,,,prefix,dct,,,,,,,,http://purl.org/dc/terms/,,,
+,,,,,,,dcat,,,,,,,,http://www.w3.org/ns/dcat#,,,
+,,,,,,enum,Status,,"""ACTIVE""",,,,,,,,,
+,,,,,,,,,"""INACTIVE""",,,,,,,,,
+,,,,,,,Size,,"""SMALL""",,,,,,,,,
+,,,,,,,,,"""BIG""",,,,,,,,,
+,,resource,,,,csv,,http://www.example.com/data.csv,,,,,,,,,Resource,Resource description
+,,,,Person,,,id,,,,,,,,,,Person,Person description
+,,,,,id,integer,,,,,5,,,open,dct:identifier,,Identifier,
+,,,,,name,string,,,,,2,,,open,dct:title,,Name,
+,,,,,size,string,Size,,,,4,,,open,dct:size,,,
+,,,,,status,string,Status,,,,4,,,open,,,,
+,,,,,birth_date,date,D,,,,4,,,open,,,,
+,,,,,height,number,,,,,4,,,private,,,,
+,,,,Organization,,,id,,,,,,,,,,Organization,
+,,,,,id,integer,,,,,5,,,open,dct:identifier,,,
+,,,,,person,ref,Person[id],,,,4,,,open,,,,

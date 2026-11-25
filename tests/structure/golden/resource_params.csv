@@ -1,0 +1,12 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description
+,datasets/gov/golden/params,,,,,,,,,,,,,,,,Params,Params description
+,,,,,,prefix,dct,,,,,,,,http://purl.org/dc/terms/,,,
+,,case_register,,,,xml,,https://example.com/case-register,http(body: xml),,,,,,,,,
+,,,,,,param,result,result,body(),,,,,,,,,
+,,,,,,,case_no,args/case_no,body(),,,,,,,,,
+,,,,,,,status,args/status,body(),,,,,,,,,
+,,,,,,,,,,,,,,,,,,
+,,,,Case,,,id,,,,,,,,,,Case,Case description
+,,,,,id,integer,,,,,5,,,open,dct:identifier,,Identifier,
+,,,,,case_no,string,,,,,2,,,open,,,Case number,
+,,,,,status,string,,,,,4,,,open,,,Status,

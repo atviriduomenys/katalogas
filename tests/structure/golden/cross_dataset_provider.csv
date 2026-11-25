@@ -1,0 +1,6 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description
+,datasets/gov/golden/provider,,,,,,,,,,,,,,,,Provider,Provider description
+,,,,,,prefix,dct,,,,,,,,http://purl.org/dc/terms/,,,
+,,,,Region,,,,,,,,,,,,,,
+,,,,,id,integer,,,,,5,,,open,dct:identifier,,Identifier,
+,,,,,name,string,,,,,2,,,open,dct:title,,Name,

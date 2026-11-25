@@ -1,0 +1,9 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description
+,datasets/gov/golden/service,,,,,,,,,,,,,,,,Service,Service description
+,,,,,,prefix,dct,,,,,,,,http://purl.org/dc/terms/,,,
+,,rc_wsdl,,,,wsdl,,https://example.com/api/v1/get-data/?wsdl,,,,,,,,,,
+,,get_data,,,,soap,,Get.GetPort.GetPort.GetData,wsdl(rc_wsdl),,,,,,,,,
+,,,,,,param,action_type,input/ActionType,,,,,,,,,,
+,,,,Country,,,,,,,,,,,,,,
+,,,,,id,integer,,,,,5,,,open,dct:identifier,,Identifikatorius,
+,,,,,title,string,,,,,5,,,private,dct:title,,,

@@ -1,0 +1,11 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description
+,datasets/gov/golden/dotted,,,,,,,,,,,,,,,,Dotted,Dotted description
+,,,,,,prefix,dct,,,,,,,,http://purl.org/dc/terms/,,,
+,,,,Hospital,,,id,,,,,,,,,,Hospital,Hospital description
+,,,,,id,integer,,,,,5,,,open,dct:identifier,,Identifier,
+,,,,,title,string,,,,,2,,,open,dct:title,,Title,
+,,,,,contact,ref,Person,,,,4,,,open,,,Contact person,
+,,,,,contact.name,string,,,,,4,,,open,,,Contact person name,
+,,,,Person,,,id,,,,,,,,,,Person,
+,,,,,id,integer,,,,,5,,,open,dct:identifier,,Identifier,
+,,,,,name,string,,,,,2,,,open,dct:title,,Name,

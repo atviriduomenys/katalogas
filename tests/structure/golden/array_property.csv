@@ -1,0 +1,11 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description
+,datasets/gov/golden/array_property,,,,,,,,,,,,,,,,Array,Array property names
+,,,,,,prefix,dct,,,,,,,,http://purl.org/dc/terms/,,,
+,,,,Hospital,,,id,,,,,,,,,,Hospital,
+,,,,,id,integer,,,,,5,,,open,dct:identifier,,Identifier,
+,,,,,languages[],string,,,,,3,,,open,,,Languages,
+,,,,,departments[],backref,Department[hospital],,,,4,,,open,,,Departments,
+,,,,,departments[].code,string,,,,,4,,,open,,,Department code,
+,,,,Department,,,id,,,,,,,,,,Department,
+,,,,,id,integer,,,,,5,,,open,dct:identifier,,Identifier,
+,,,,,hospital,ref,Hospital,,,,4,,,open,,,Hospital,

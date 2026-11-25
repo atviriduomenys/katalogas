@@ -1,0 +1,6 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description
+,datasets/gov/golden/invalid_missing_base,,,,,,,,,,,,,,,,Invalid base,Base not defined
+,,,Vehicle,,,,,,,,,,,,,,,
+,,,,Car,,,id,,,,,,,,,,Car,
+,,,,,id,integer,,,,,5,,,open,,,Identifier,
+,,,/,,,,,,,,,,,,,,,

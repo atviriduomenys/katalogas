@@ -1,0 +1,10 @@
+id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description
+f728b4fa-4248-4e3a-8a5d-2f346baa9455,datasets/gov/golden/provider,,,,,,,,,,,,,,,,,,Provider,Provider description
+f7c1bd87-4da5-4709-9471-3d60c8a70639,,,,Region,,,,,,,,,,develop,,,,,,
+fcbd04c3-4021-4ef7-8ca5-a5a19e4d6e3c,datasets/gov/golden/consumer,,,,,,,,,,,,,,,,,,Consumer,Consumer description
+b4862b21-fb97-4435-8856-1712e8e5216a,,,,,,prefix,dct,,,,,,,,,,http://purl.org/dc/terms/,,,
+,,,,,,,,,,,,,,,,,,,,
+259f4329-e6f4-490b-9a16-4106cf6a659e,,,,Office,,,,,,,,,,develop,,,,,,
+12e0c8b2-bad6-40fb-9948-8dec4f65d4d9,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifier,
+5487ce1e-af19-422a-99b8-a714e61a441c,,,,,region,ref,/datasets/gov/golden/provider/Region,,,,,,4,develop,,open,dct:region,,Region,
+,,,,,,,,,,,,,,,,,,,,

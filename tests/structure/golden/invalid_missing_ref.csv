@@ -1,0 +1,5 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description
+,datasets/gov/golden/invalid_missing_ref,,,,,,,,,,,,,,,,Invalid ref,Ref without target
+,,,,Clinic,,,id,,,,,,,,,,Clinic,
+,,,,,id,integer,,,,,5,,,open,,,Identifier,
+,,,,,owner,ref,,,,,4,,,open,,,Owner,

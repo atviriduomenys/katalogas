@@ -1,0 +1,19 @@
+id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description
+f728b4fa-4248-4e3a-8a5d-2f346baa9455,datasets/gov/golden/base,,,,,,,,,,,,,,,,,,Base,Base description
+eb1167b3-67a9-4378-bc65-c1e582e2e662,,,,,,prefix,locn,,,,,,,,,,http://www.w3.org/ns/locn#,,,
+f7c1bd87-4da5-4709-9471-3d60c8a70639,,,,,,,dct,,,,,,,,,,http://purl.org/dc/terms/,,,
+,,,,,,,,,,,,,,,,,,,,
+e443df78-9558-467f-9ba9-1faf7a024204,,,,Location,,,id,,,,,,,develop,,,locn:Location,,Location,Place with a name
+23a7711a-8133-4876-b7eb-dcd9e87a1613,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifier,
+1846d424-c17c-4279-a3c6-612f48268673,,,,,name,string,,,,,,,2,develop,,open,dct:title,,Name,
+,,,,,,,,,,,,,,,,,,,,
+a3f2c9bf-9c63-46b9-90f2-44556f25e2a2,,,Location,,,,,,,,,,,,,,,,,
+fcbd04c3-4021-4ef7-8ca5-a5a19e4d6e3c,,,,City,,,,,,,,,,develop,,,,,City,City description
+b4862b21-fb97-4435-8856-1712e8e5216a,,,,,population,integer,,,,,,,4,develop,,open,,,Population,
+259f4329-e6f4-490b-9a16-4106cf6a659e,,,,,country,ref,Country,,,,,,4,develop,,open,,,Country,
+,,,,,,,,,,,,,,,,,,,,
+,,,/,,,,,,,,,,,,,,,,,
+12e0c8b2-bad6-40fb-9948-8dec4f65d4d9,,,,Country,,,id,,,,,,,develop,,,,,Country,
+5487ce1e-af19-422a-99b8-a714e61a441c,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifier,
+5a921187-19c7-4df4-8f4f-f31e78de5857,,,,,iso_code,string,,,,,,,4,develop,,open,,,ISO code,
+,,,,,,,,,,,,,,,,,,,,

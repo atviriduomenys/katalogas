@@ -9,6 +9,7 @@ from spinta.core.enums import Mode
 from types import SimpleNamespace
 from uuid import UUID
 from vitrina.structure.services import generate_mermaid_diagram
+from vitrina.structure.manifest_build import run_manifest_job
 
 
 @shared_task
@@ -57,3 +58,9 @@ def update_uml_diagram(uml_id: UUID) -> None:
         uml_diagram.status = UMLDiagramStatus.OUTDATED
     uml_diagram.error_message = None
     uml_diagram.save(update_fields=["mermaid", "status", "error_message", "updated_at"])
+
+
+@shared_task(bind=True)
+def build_manifest_task(self, version_id: int) -> None:
+    """Post-processing job of a draft (spec 6.5). Its id is the Manifest `task_id`, which a newer job replaces."""
+    run_manifest_job(version_id, self.request.id)

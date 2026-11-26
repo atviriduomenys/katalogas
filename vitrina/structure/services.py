@@ -16,7 +16,7 @@ from pyproj import Transformer
 import vitrina.datasets.structure as struct
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import models
+from django.db import models, transaction
 from django.urls import reverse
 from django.utils.translation import gettext, gettext_lazy as _, get_language
 
@@ -142,6 +142,12 @@ def _ensure_draft(version: Version) -> None:
 
 
 def create_structure_objects(structure: DatasetStructure, metadata_version: Version = None) -> Version:
+    """Import the structure in one transaction, so the Manifest job of the version starts once (spec 6.5)."""
+    with transaction.atomic():
+        return _create_structure_objects(structure, metadata_version)
+
+
+def _create_structure_objects(structure: DatasetStructure, metadata_version: Version = None) -> Version:
     if metadata_version is not None:
         _ensure_draft(metadata_version)
     sys_user = _get_sys_user()

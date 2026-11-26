@@ -4,7 +4,10 @@ from django.db.models import Model as DjangoModel
 from django.db.models.signals import post_save, post_delete
 
 from vitrina.resources.models import DatasetDistribution
+from vitrina.structure.manifest_build import schedule_manifest_job
+from vitrina.structure import VersionStatus
 from vitrina.structure.models import (
+    Manifest,
     Metadata,
     Model,
     Property,
@@ -70,6 +73,16 @@ def _on_delete(
     _bump_uml_version(instance)
 
 
+def _on_change(sender: type[DjangoModel], instance: DjangoModel, **kwargs: Any) -> None:
+    """A change of a draft makes its Manifest stale and starts the post-processing job after commit (spec 6.5)."""
+    if (version_id := getattr(instance, "metadata_version_id", None)) is None:
+        return
+    Manifest.objects.filter(version_id=version_id, version__status=VersionStatus.DRAFT).update(stale=True)
+    schedule_manifest_job(version_id)
+
+
 for _model in STRUCTURE_MODELS:
     post_save.connect(_on_save, sender=_model, weak=False)
     post_delete.connect(_on_delete, sender=_model, weak=False)
+    post_save.connect(_on_change, sender=_model, weak=False)
+    post_delete.connect(_on_change, sender=_model, weak=False)

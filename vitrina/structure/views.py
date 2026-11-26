@@ -22,7 +22,7 @@ from django.forms import BaseForm
 from django.http import Http404, HttpRequest, StreamingHttpResponse, JsonResponse, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.template.loader import render_to_string
-from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.urls import reverse
 from django.utils.functional import cached_property
 from django.views import View
@@ -74,8 +74,11 @@ from vitrina.structure.models import (
     UMLDiagram,
     UMLDiagramStatus,
     ModelScope,
+    Manifest,
+    ManifestState,
 )
 from vitrina.structure.models import Version as _Version
+from vitrina.structure.manifest_build import start_manifest_job
 from vitrina.structure.services import (
     get_data_from_spinta,
     export_dataset_structure,
@@ -4713,3 +4716,72 @@ class ModelScopeDetailView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Tem
             }
         )
         return context
+
+
+class VersionManifestStatusView(PermissionRequiredMixin, TemplateView):
+    """Shows the post-processing job of a version and refreshes until it is done, then goes to `next` (spec 6.5)."""
+
+    template_name = "vitrina/structure/manifest_status.html"
+    version: _Version
+
+    def dispatch(self, request, *args, **kwargs):
+        self.version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset_id=kwargs.get("pk"))
+        return super().dispatch(request, *args, **kwargs)
+
+    def has_permission(self):
+        return has_perm(self.request.user, Action.VIEW, self.version.dataset)
+
+    def get(self, request, *args, **kwargs):
+        manifest = Manifest.objects.filter(version=self.version).first()
+        if manifest is None or (manifest.stale and manifest.state == ManifestState.DONE):
+            start_manifest_job(self.version)
+            manifest = Manifest.objects.filter(version=self.version).first()
+        if manifest is None or (manifest.state == ManifestState.DONE and not manifest.stale):
+            return redirect(self.get_next_url())
+        return super().get(request, *args, **kwargs)
+
+    def get_next_url(self) -> str:
+        next_url = self.request.GET.get("next", "")
+        if url_has_allowed_host_and_scheme(next_url, allowed_hosts={self.request.get_host()}):
+            return next_url
+        return self.version.get_absolute_url()
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        manifest = Manifest.objects.filter(version=self.version).first()
+        context.update(
+            {
+                "dataset": self.version.dataset,
+                "version": self.version,
+                "manifest": manifest,
+                "is_failed": manifest.state == ManifestState.FAILED,
+                "next_url": self.get_next_url(),
+                "retry_url": reverse(
+                    "version-manifest-retry",
+                    kwargs={"pk": self.version.dataset_id, "version_id": self.version.pk},
+                ),
+            }
+        )
+        return context
+
+
+class VersionManifestRetryView(PermissionRequiredMixin, View):
+    """Starts a new post-processing job after a failed one (spec 6.5)."""
+
+    version: _Version
+
+    def dispatch(self, request, *args, **kwargs):
+        self.version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset_id=kwargs.get("pk"))
+        return super().dispatch(request, *args, **kwargs)
+
+    def has_permission(self):
+        return has_perm(self.request.user, Action.VIEW, self.version.dataset)
+
+    def post(self, request, *args, **kwargs):
+        start_manifest_job(self.version)
+        status_url = reverse(
+            "version-manifest-status", kwargs={"pk": self.version.dataset_id, "version_id": self.version.pk}
+        )
+        if next_url := request.GET.get("next"):
+            status_url = f"{status_url}?{urlencode({'next': next_url})}"
+        return redirect(status_url)

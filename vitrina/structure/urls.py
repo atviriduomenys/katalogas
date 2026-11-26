@@ -45,6 +45,8 @@ from vitrina.structure.views import get_object_data
 from vitrina.structure.views import get_property_data
 from vitrina.structure.views import PropertyGraphView
 from vitrina.structure.views import DatasetStructureUMLView
+from vitrina.structure.views import VersionManifestStatusView
+from vitrina.structure.views import VersionManifestRetryView
 
 urlpatterns = [
     path(
@@ -235,6 +237,16 @@ urlpatterns = [
         name="enum-delete",
     ),
     path("get_updated_summary/", get_updated_summary, name="get_updated_summary"),
+    path(
+        "datasets/<int:pk>/versions/<int:version_id>/manifest/",
+        VersionManifestStatusView.as_view(),
+        name="version-manifest-status",
+    ),
+    path(
+        "datasets/<int:pk>/versions/<int:version_id>/manifest/retry/",
+        VersionManifestRetryView.as_view(),
+        name="version-manifest-retry",
+    ),
     path("datasets/<int:pk>/version/", VersionListView.as_view(), name="version-list"),
     path(
         "datasets/<int:pk>/versions/<int:version_id>/add/",

@@ -644,6 +644,9 @@ class ManifestState(models.TextChoices):
     FAILED = "failed", _("Klaida")
 
 
+MANIFEST_ACTIVE_STATES = (ManifestState.QUEUED, ManifestState.RESOLVING, ManifestState.CHECKING)
+
+
 class Manifest(models.Model):
     """Cached `simple` document of one version, built from its own rows (spec 6.5)."""
 
@@ -654,6 +657,7 @@ class Manifest(models.Model):
     built_at = models.DateTimeField(blank=True, null=True)
     state = models.CharField(max_length=20, choices=ManifestState.choices, default=ManifestState.QUEUED)
     task_id = models.CharField(max_length=255, blank=True, null=True)
+    error = models.TextField(blank=True, null=True)
 
 
 class ValidationStatus(models.TextChoices):

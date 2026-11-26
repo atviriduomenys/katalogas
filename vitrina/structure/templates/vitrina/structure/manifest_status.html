@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block meta %}
+    {% if not is_failed %}<meta http-equiv="refresh" content="3">{% endif %}
+{% endblock %}
+
+{% block current_title %}
+    <span>{% translate "Versijos struktūros apdorojimas" %}</span>
+{% endblock %}
+
+{% block content %}
+<div class="columns no-margin-bottom">
+    <div class="column">
+        {% if is_failed %}
+            <div class="message is-danger">
+                <div class="message-body">
+                    <p>{% translate "Struktūros apdorojimas nepavyko." %}</p>
+                    {% if manifest.error %}<p>{{ manifest.error }}</p>{% endif %}
+                </div>
+            </div>
+            <form method="post" action="{{ retry_url }}?next={{ next_url|urlencode }}">
+                {% csrf_token %}
+                <button type="submit" class="button is-primary">{% translate "Bandyti dar kartą" %}</button>
+            </form>
+        {% else %}
+            <p>{% translate "Versijos struktūra apdorojama. Puslapis atsinaujins automatiškai." %}</p>
+            <p class="m-t-sm">{% translate "Būsena" %}: {{ manifest.get_state_display }}</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

@@ -1,10 +1,20 @@
 """Build the Manifest of a version from its own rows, and store its structure errors (spec 6.5).
 
+`build_manifest` runs every step at once. The post-processing job (`run_manifest_job`) runs the same steps in Celery,
+with `Manifest.state` set at each one. A write only lands while the Manifest still carries the job's `task_id`, so a
+cancelled job writes nothing.
+
 Dependencies and the base are added in task 19.
 """
 
 from __future__ import annotations
 
+import logging
+import uuid
+from functools import partial
+from typing import Any
+
+from celery.result import AsyncResult
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.utils import timezone
@@ -12,28 +22,128 @@ from django.utils import timezone
 from vitrina.comments.models import Comment
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest import render_manifest
-from vitrina.structure.models import Manifest, Version
+from vitrina.structure.models import MANIFEST_ACTIVE_STATES, Manifest, ManifestState, Version
 from vitrina.structure.services import _get_sys_user
 from vitrina.structure.spinta import ManifestError
 
+logger = logging.getLogger(__name__)
+
 
 def build_manifest(version: Version) -> Manifest:
-    """Store the `simple` document of `version`, and replace its structure errors with the new ones."""
-    errors: list[ManifestError] = []
-    doc = spinta_adapter.copy(render_manifest(version), "simple", on_error=lambda error, _raised: errors.append(error))
-    errors = _merge_errors(errors, spinta_adapter.check(doc))
+    """Store the `simple` document of `version` now, and replace its structure errors with the new ones."""
+    copied: list[ManifestError] = []
+    doc = _copy(version, copied)
+    checked = spinta_adapter.check(doc)
     with transaction.atomic():
-        manifest, _ = Manifest.objects.update_or_create(
-            version=version,
-            defaults={
-                "document": doc,
-                "spinta_version": spinta_adapter.version(),
-                "stale": False,
-                "built_at": timezone.now(),
-            },
-        )
-        _store_structure_errors(version, errors)
+        Manifest.objects.get_or_create(version=version)
+        manifest = _save_document(version.pk, doc, task_id=None, state=ManifestState.DONE)
+        _store_structure_errors(version, _merge_errors(copied, checked))
     return manifest
+
+
+def start_manifest_job(version: Version) -> str | None:
+    """Queue a post-processing job for a draft and return its id. A running job is revoked (spec 6.5).
+
+    The Manifest is stale until the job clears it. Nothing runs for a version that is not a draft.
+    """
+    if not version.is_draft():
+        return None
+    job_id = str(uuid.uuid4())
+    with transaction.atomic():
+        manifest, _ = Manifest.objects.get_or_create(version=version)
+        manifest = Manifest.objects.select_for_update().get(pk=manifest.pk)
+        previous = manifest.task_id if manifest.state in MANIFEST_ACTIVE_STATES else None
+        manifest.stale = True
+        manifest.state = ManifestState.QUEUED
+        manifest.task_id = job_id
+        manifest.error = None
+        manifest.save(update_fields=["stale", "state", "task_id", "error"])
+    transaction.on_commit(partial(_enqueue, version.pk, job_id, previous))
+    return job_id
+
+
+class _StartJob:
+    """An after-commit callback that starts the job of one version. Marked, so a transaction queues it once."""
+
+    def __init__(self, version_id: int) -> None:
+        self.version_id = version_id
+
+    def __call__(self) -> None:
+        if version := Version.objects.filter(pk=self.version_id).first():
+            start_manifest_job(version)
+
+
+def schedule_manifest_job(version_id: int) -> None:
+    """Start the job of a draft after commit. Changes of one transaction start one job, not one per row."""
+    for _sids, callback, _robust in transaction.get_connection().run_on_commit:
+        if isinstance(callback, _StartJob) and callback.version_id == version_id:
+            return
+    transaction.on_commit(_StartJob(version_id))
+
+
+def run_manifest_job(version_id: int, job_id: str) -> None:
+    """The post-processing job: resolve, then check, then store the errors. Stops if `job_id` no longer owns the Manifest."""
+    version = Version.objects.filter(pk=version_id).first()
+    if version is None or not _claim(version_id, job_id, ManifestState.RESOLVING):
+        return
+    try:
+        copied: list[ManifestError] = []
+        doc = _copy(version, copied)
+        if _save_document(version_id, doc, task_id=job_id, state=ManifestState.CHECKING) is None:
+            return
+        checked = spinta_adapter.check(doc)
+        _finish(version, job_id, _merge_errors(copied, checked))
+    except Exception as exc:
+        logger.exception("Manifest job %s of version %s failed", job_id, version_id)
+        Manifest.objects.filter(version_id=version_id, task_id=job_id).update(
+            state=ManifestState.FAILED, error=str(exc) or exc.__class__.__name__
+        )
+
+
+def _enqueue(version_id: int, job_id: str, previous: str | None) -> None:
+    from vitrina.structure.tasks import build_manifest_task
+
+    if previous:
+        AsyncResult(previous).revoke()
+    build_manifest_task.apply_async(args=[version_id], task_id=job_id)
+
+
+def _claim(version_id: int, job_id: str, state: str) -> bool:
+    return bool(Manifest.objects.filter(version_id=version_id, task_id=job_id).update(state=state))
+
+
+def _copy(version: Version, copied: list[ManifestError]) -> dict[str, Any]:
+    return spinta_adapter.copy(render_manifest(version), "simple", on_error=lambda error, _raised: copied.append(error))
+
+
+def _save_document(version_id: int, doc: dict[str, Any], task_id: str | None, state: str) -> Manifest | None:
+    """Store the document and clear `stale`. With `task_id`, only the job that owns the Manifest may write (None if not)."""
+    with transaction.atomic():
+        owned = Manifest.objects.select_for_update().filter(version_id=version_id)
+        if task_id is not None:
+            owned = owned.filter(task_id=task_id)
+        manifest = owned.first()
+        if manifest is None:
+            return None
+        manifest.document = doc
+        manifest.spinta_version = spinta_adapter.version()
+        manifest.stale = False
+        manifest.built_at = timezone.now()
+        manifest.state = state
+        manifest.error = None
+        manifest.save()
+    return manifest
+
+
+def _finish(version: Version, job_id: str, errors: list[ManifestError]) -> None:
+    with transaction.atomic():
+        manifest = Manifest.objects.select_for_update().filter(version=version, task_id=job_id).first()
+        if manifest is None:
+            return
+        _store_structure_errors(version, errors)
+        manifest.state = ManifestState.DONE
+        manifest.error = None
+        manifest.save()
 
 
 def _merge_errors(copied: list[ManifestError], checked: list[ManifestError]) -> list[ManifestError]:

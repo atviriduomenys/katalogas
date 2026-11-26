@@ -45,7 +45,7 @@ from vitrina.structure.views import get_object_data
 from vitrina.structure.views import get_property_data
 from vitrina.structure.views import PropertyGraphView
 from vitrina.structure.views import DatasetStructureUMLView
-from vitrina.structure.views import VersionManifestStatusView
+from vitrina.structure.views import VersionManifestStateView, VersionManifestStatusView
 from vitrina.structure.views import VersionManifestRetryView
 
 urlpatterns = [
@@ -241,6 +241,11 @@ urlpatterns = [
         "datasets/<int:pk>/versions/<int:version_id>/manifest/",
         VersionManifestStatusView.as_view(),
         name="version-manifest-status",
+    ),
+    path(
+        "datasets/<int:pk>/versions/<int:version_id>/manifest/state/",
+        VersionManifestStateView.as_view(),
+        name="version-manifest-state",
     ),
     path(
         "datasets/<int:pk>/versions/<int:version_id>/manifest/retry/",

@@ -7,6 +7,8 @@ Each valid fixture CSV in `golden/` is imported, exported, and compared byte for
 Invalid fixtures (`invalid_*.csv`) must be reported as structure import errors.
 """
 
+import csv
+import io
 import os
 import random
 import uuid
@@ -20,7 +22,7 @@ from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetFactory, DatasetStructureFactory
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
-from vitrina.structure.services import create_structure_objects, export_dataset_structure
+from vitrina.structure.services import DATASET, create_structure_objects, datasets_to_tabular
 
 GOLDEN_DIR = Path(__file__).parent / "golden"
 GOLDEN_WHITELIST = ["datasets/gov/golden/"]
@@ -62,7 +64,13 @@ def _structure_errors() -> list[str]:
 
 
 def _export(dataset, version) -> str:
-    return "".join(export_dataset_structure(dataset, version))
+    """The table render, which is the oracle for the Manifest (6.8). It is not the export of the app."""
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream, fieldnames=DATASET)
+    writer.writeheader()
+    for row in datasets_to_tabular(dataset, version=version):
+        writer.writerow({column: row[column] for column in DATASET})
+    return stream.getvalue()
 
 
 def _assert_golden(actual: str, name: str) -> None:

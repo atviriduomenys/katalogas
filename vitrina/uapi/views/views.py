@@ -6,7 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import QuerySet, Q
-from django.http import StreamingHttpResponse
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.functional import cached_property
@@ -25,7 +25,8 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.smart_contracts import AgreementStatuses
 from vitrina.smart_contracts.models import Agreement
 from vitrina.structure.models import Metadata, Version
-from vitrina.structure.services import create_structure_objects, export_dataset_structure
+from vitrina.structure.manifest_build import structure_csv
+from vitrina.structure.services import create_structure_objects
 from vitrina.uapi import HTTPMethods, PossibleResults
 from vitrina.uapi.models import AgentEnvironment, RequestHistory
 from vitrina.uapi.serializers.uapi_serializers import BaseObjectListSerializer
@@ -241,7 +242,7 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=False, methods=["get"], url_path="dsa")
-    def get_dataset_structure(self, request: Request, *args: Any, **kwargs: Any) -> Response | StreamingHttpResponse:
+    def get_dataset_structure(self, request: Request, *args: Any, **kwargs: Any) -> Response | HttpResponse:
         dataset = get_object_or_404(
             Dataset,
             ~Q(deleted=True),
@@ -255,8 +256,7 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        stream = export_dataset_structure(dataset)
-        response = StreamingHttpResponse(stream, content_type="text/csv")
+        response = HttpResponse(structure_csv(dataset.latest_version()), content_type="text/csv")
         response["Content-Disposition"] = "attachment; filename=manifest.csv"
         return response
 

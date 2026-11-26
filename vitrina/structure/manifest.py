@@ -147,6 +147,9 @@ class _Renderer:
     def _prefixes(self, obj: Any, owner: Ref) -> None:
         prefixes = Prefix.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
         for _prefix, meta in self._sorted(prefixes):
+            # Spinta rejects a prefix without a name, so such a row is left out.
+            if not (meta.name or "").strip():
+                continue
             self._add(
                 "prefix",
                 _child(owner, meta.name),

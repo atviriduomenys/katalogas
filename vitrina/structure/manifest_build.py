@@ -41,6 +41,23 @@ def build_manifest(version: Version) -> Manifest:
     return manifest
 
 
+def ready_manifest(version: Version) -> Manifest | None:
+    """The Manifest of `version` if it is current, else None. A draft's is missing or stale until its job is done (6.5),
+    so the caller redirects to the status page. A released version has no job, so it is built now if needed."""
+    manifest = Manifest.objects.filter(version=version).first()
+    if not version.is_draft():
+        return manifest if manifest is not None and not manifest.stale else build_manifest(version)
+    if manifest is None or manifest.stale:
+        return None
+    return manifest
+
+
+def structure_csv(version: Version) -> bytes:
+    """The CSV of the Manifest of `version`. Builds the Manifest now if it is not current, for callers that cannot redirect."""
+    manifest = ready_manifest(version) or build_manifest(version)
+    return spinta_adapter.copy(manifest.document, "csv")
+
+
 def start_manifest_job(version: Version) -> str | None:
     """Queue a post-processing job for a draft and return its id. A running job is revoked (spec 6.5).
 
@@ -55,9 +72,10 @@ def start_manifest_job(version: Version) -> str | None:
         previous = manifest.task_id if manifest.state in MANIFEST_ACTIVE_STATES else None
         manifest.stale = True
         manifest.state = ManifestState.QUEUED
+        manifest.state_at = timezone.now()
         manifest.task_id = job_id
         manifest.error = None
-        manifest.save(update_fields=["stale", "state", "task_id", "error"])
+        manifest.save(update_fields=["stale", "state", "state_at", "task_id", "error"])
     transaction.on_commit(partial(_enqueue, version.pk, job_id, previous))
     return job_id
 
@@ -96,7 +114,7 @@ def run_manifest_job(version_id: int, job_id: str) -> None:
     except Exception as exc:
         logger.exception("Manifest job %s of version %s failed", job_id, version_id)
         Manifest.objects.filter(version_id=version_id, task_id=job_id).update(
-            state=ManifestState.FAILED, error=str(exc) or exc.__class__.__name__
+            state=ManifestState.FAILED, state_at=timezone.now(), error=str(exc) or exc.__class__.__name__
         )
 
 
@@ -109,7 +127,9 @@ def _enqueue(version_id: int, job_id: str, previous: str | None) -> None:
 
 
 def _claim(version_id: int, job_id: str, state: str) -> bool:
-    return bool(Manifest.objects.filter(version_id=version_id, task_id=job_id).update(state=state))
+    return bool(
+        Manifest.objects.filter(version_id=version_id, task_id=job_id).update(state=state, state_at=timezone.now())
+    )
 
 
 def _copy(version: Version, copied: list[ManifestError]) -> dict[str, Any]:
@@ -130,6 +150,7 @@ def _save_document(version_id: int, doc: dict[str, Any], task_id: str | None, st
         manifest.stale = False
         manifest.built_at = timezone.now()
         manifest.state = state
+        manifest.state_at = timezone.now()
         manifest.error = None
         manifest.save()
     return manifest
@@ -142,6 +163,7 @@ def _finish(version: Version, job_id: str, errors: list[ManifestError]) -> None:
             return
         _store_structure_errors(version, errors)
         manifest.state = ManifestState.DONE
+        manifest.state_at = timezone.now()
         manifest.error = None
         manifest.save()
 

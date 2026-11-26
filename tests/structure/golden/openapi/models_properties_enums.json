@@ -1,0 +1,2603 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "version": "draft",
+    "description": "Basic\n\nBasic description",
+    "title": "Universal application programming interface",
+    "contact": {
+      "name": "VSSA",
+      "url": "https://vssa.lrv.lt/",
+      "email": "info@vssa.lt"
+    },
+    "license": {
+      "name": "CC-BY 4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/"
+    }
+  },
+  "externalDocs": {
+    "url": "https://ivpk.github.io/uapi"
+  },
+  "tags": [
+    {
+      "name": "Organization",
+      "description": "Operations with Organization"
+    },
+    {
+      "name": "Person",
+      "description": "Operations with Person"
+    },
+    {
+      "name": "utility",
+      "description": "Utility operations performed on the API itself"
+    }
+  ],
+  "components": {
+    "schemas": {
+      "Person_Ref": {
+        "type": "object",
+        "description": "A reference to `datasets/gov/golden/basic/Person`, carrying its identifier.",
+        "properties": {
+          "_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+            "description": "Identifier of the object.",
+            "example": "96ffd1e1-c1a8-493c-aa74-76577c8e7459"
+          }
+        },
+        "example": {
+          "_id": "96ffd1e1-c1a8-493c-aa74-76577c8e7459"
+        },
+        "required": [
+          "_id"
+        ]
+      },
+      "Person": {
+        "type": "object",
+        "description": "Person Person description",
+        "properties": {
+          "_type": {
+            "type": "string",
+            "description": "Name of the model this object belongs to.",
+            "enum": [
+              "datasets/gov/golden/basic/Person"
+            ],
+            "example": "datasets/gov/golden/basic/Person"
+          },
+          "_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+            "description": "Identifier of the object.",
+            "example": "96ffd1e1-c1a8-493c-aa74-76577c8e7459"
+          },
+          "_revision": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+            "description": "Revision of the object, which changes with every change of it.",
+            "example": "97ae3d10-5bd0-4f86-8cc1-36c917936545"
+          },
+          "_base": {
+            "type": "object",
+            "nullable": true,
+            "description": "Properties the object takes from its base model, given by a search."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "SMALL",
+              "BIG",
+              null
+            ],
+            "example": "SMALL",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "INACTIVE",
+              null
+            ],
+            "example": "ACTIVE",
+            "nullable": true
+          },
+          "birth_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "height": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "example": {
+          "_type": "datasets/gov/golden/basic/Person",
+          "_id": "96ffd1e1-c1a8-493c-aa74-76577c8e7459",
+          "_revision": "97ae3d10-5bd0-4f86-8cc1-36c917936545",
+          "id": 42,
+          "name": "Example string",
+          "size": "SMALL",
+          "status": "ACTIVE",
+          "birth_date": "2025-09-23",
+          "height": 123.45
+        }
+      },
+      "PersonCollection": {
+        "type": "object",
+        "description": "A page of `datasets/gov/golden/basic/Person` objects.",
+        "required": [
+          "_data"
+        ],
+        "properties": {
+          "_data": {
+            "type": "array",
+            "description": "Objects of this page.",
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            }
+          },
+          "_page": {
+            "$ref": "#/components/schemas/page"
+          }
+        },
+        "example": {
+          "_data": [
+            {
+              "_type": "datasets/gov/golden/basic/Person",
+              "_id": "96ffd1e1-c1a8-493c-aa74-76577c8e7459",
+              "_revision": "97ae3d10-5bd0-4f86-8cc1-36c917936545",
+              "id": 42,
+              "name": "Example string",
+              "size": "SMALL",
+              "status": "ACTIVE",
+              "birth_date": "2025-09-23",
+              "height": 123.45
+            }
+          ],
+          "_page": {
+            "next": "WyIyMDI2LTA4LTMxIl0="
+          }
+        }
+      },
+      "Organization": {
+        "type": "object",
+        "description": "Organization",
+        "properties": {
+          "_type": {
+            "type": "string",
+            "description": "Name of the model this object belongs to.",
+            "enum": [
+              "datasets/gov/golden/basic/Organization"
+            ],
+            "example": "datasets/gov/golden/basic/Organization"
+          },
+          "_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+            "description": "Identifier of the object.",
+            "example": "40676dc2-79f0-42e2-b8ba-0b0166dce19a"
+          },
+          "_revision": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+            "description": "Revision of the object, which changes with every change of it.",
+            "example": "6d7f2ce4-5b2a-4763-a33e-78964f9977cc"
+          },
+          "_base": {
+            "type": "object",
+            "nullable": true,
+            "description": "Properties the object takes from its base model, given by a search."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "person": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Person_Ref"
+              },
+              {
+                "type": "object",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              }
+            ],
+            "example": {
+              "_id": "96ffd1e1-c1a8-493c-aa74-76577c8e7459"
+            }
+          }
+        },
+        "example": {
+          "_type": "datasets/gov/golden/basic/Organization",
+          "_id": "40676dc2-79f0-42e2-b8ba-0b0166dce19a",
+          "_revision": "6d7f2ce4-5b2a-4763-a33e-78964f9977cc",
+          "id": 42,
+          "person": {
+            "_id": "96ffd1e1-c1a8-493c-aa74-76577c8e7459"
+          }
+        }
+      },
+      "OrganizationCollection": {
+        "type": "object",
+        "description": "A page of `datasets/gov/golden/basic/Organization` objects.",
+        "required": [
+          "_data"
+        ],
+        "properties": {
+          "_data": {
+            "type": "array",
+            "description": "Objects of this page.",
+            "items": {
+              "$ref": "#/components/schemas/Organization"
+            }
+          },
+          "_page": {
+            "$ref": "#/components/schemas/page"
+          }
+        },
+        "example": {
+          "_data": [
+            {
+              "_type": "datasets/gov/golden/basic/Organization",
+              "_id": "40676dc2-79f0-42e2-b8ba-0b0166dce19a",
+              "_revision": "6d7f2ce4-5b2a-4763-a33e-78964f9977cc",
+              "id": 42,
+              "person": {
+                "_id": "96ffd1e1-c1a8-493c-aa74-76577c8e7459"
+              }
+            }
+          ],
+          "_page": {
+            "next": "WyIyMDI2LTA4LTMxIl0="
+          }
+        }
+      },
+      "AuthorizedClientsOnly": {
+        "type": "object",
+        "description": "Error object of `AuthorizedClientsOnly`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "AuthorizedClientsOnly"
+            ],
+            "example": "AuthorizedClientsOnly"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "This resource can only be accessed by an authorized client."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "This resource can only be accessed by an authorized client."
+            ],
+            "example": "This resource can only be accessed by an authorized client."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BasicAuthRequired": {
+        "type": "object",
+        "description": "Error object of `BasicAuthRequired`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "BasicAuthRequired"
+            ],
+            "example": "BasicAuthRequired"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Unauthorized"
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Unauthorized"
+            ],
+            "example": "Unauthorized"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DatasetNotFound": {
+        "type": "object",
+        "description": "Error object of `DatasetNotFound`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "DatasetNotFound"
+            ],
+            "example": "DatasetNotFound"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Dataset 'example' not found."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Dataset {dataset!r} not found."
+            ],
+            "example": "Dataset {dataset!r} not found."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Error": {
+        "type": "object",
+        "description": "Any error object. Every error carries a `code` and a `message`; an error of Spinta itself carries the `template` it was built from, the `context` it happened in, and what that context is.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "description": "Name of the error.",
+            "example": "ModelNotFound"
+          },
+          "template": {
+            "type": "string",
+            "description": "Template the message was built from.",
+            "example": "Model {model!r} not found."
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Model 'datasets/gov/rc/jadis/at280/1/at280_israsas/Israsas' not found."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "InsufficientPermission": {
+        "type": "object",
+        "description": "Error object of `InsufficientPermission`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "InsufficientPermission"
+            ],
+            "example": "InsufficientPermission"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "You need to have 'example' in order to access this API endpoint."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "You need to have {scope!r} in order to access this API endpoint."
+            ],
+            "example": "You need to have {scope!r} in order to access this API endpoint."
+          }
+        },
+        "additionalProperties": false
+      },
+      "InsufficientScopeError": {
+        "type": "object",
+        "description": "Error object of an access token that does not carry a scope the operation needs.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "InsufficientScopeError"
+            ],
+            "example": "InsufficientScopeError"
+          },
+          "message": {
+            "type": "string",
+            "description": "Which scopes would have been enough.",
+            "example": "insufficient_scope: Missing one of required scopes: uapi:/datasets/gov/rc/jadis/at280/1/:getall"
+          }
+        },
+        "additionalProperties": false
+      },
+      "InvalidToken": {
+        "type": "object",
+        "description": "Error object of `InvalidToken`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "InvalidToken"
+            ],
+            "example": "InvalidToken"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Invalid token"
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Invalid token"
+            ],
+            "example": "Invalid token"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ItemDoesNotExist": {
+        "type": "object",
+        "description": "Error object of `ItemDoesNotExist`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "ItemDoesNotExist"
+            ],
+            "example": "ItemDoesNotExist"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Resource 'example' not found."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Resource {id!r} not found."
+            ],
+            "example": "Resource {id!r} not found."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelNotFound": {
+        "type": "object",
+        "description": "Error object of `ModelNotFound`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "ModelNotFound"
+            ],
+            "example": "ModelNotFound"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Model 'example' not found."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Model {model!r} not found."
+            ],
+            "example": "Model {model!r} not found."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NamespaceNotFound": {
+        "type": "object",
+        "description": "Error object of `NamespaceNotFound`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "NamespaceNotFound"
+            ],
+            "example": "NamespaceNotFound"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Namespace 'example' not found."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Namespace {namespace!r} not found."
+            ],
+            "example": "Namespace {namespace!r} not found."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PropertiesNotFound": {
+        "type": "object",
+        "description": "Error object of `PropertiesNotFound`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "PropertiesNotFound"
+            ],
+            "example": "PropertiesNotFound"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Properties 'example' not found."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Properties {properties!r} not found."
+            ],
+            "example": "Properties {properties!r} not found."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PropertyNotFound": {
+        "type": "object",
+        "description": "Error object of `PropertyNotFound`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "PropertyNotFound"
+            ],
+            "example": "PropertyNotFound"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Property 'example' not found."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Property {property!r} not found."
+            ],
+            "example": "Property {property!r} not found."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RateLimited": {
+        "type": "object",
+        "description": "Answer of a rate limit reached. A limit is applied by an API gateway in front of the service, and never by Spinta, so which fields the object holds is decided there. None of them is asserted here, otherwise validating a response would refuse the very answer that says the limit was reached.",
+        "properties": {},
+        "example": {
+          "message": "Rate limit exceeded",
+          "http_status_code": 429
+        }
+      },
+      "ReferencedPropertyNotFound": {
+        "type": "object",
+        "description": "Error object of `ReferencedPropertyNotFound`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "ReferencedPropertyNotFound"
+            ],
+            "example": "ReferencedPropertyNotFound"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Property 'example' not found."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Property {property!r} not found."
+            ],
+            "example": "Property {property!r} not found."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScopeNotFound": {
+        "type": "object",
+        "description": "Error object of `ScopeNotFound`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "ScopeNotFound"
+            ],
+            "example": "ScopeNotFound"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Scope 'example' not found in model 'example'."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Scope {scope!r} not found in model {model!r}."
+            ],
+            "example": "Scope {scope!r} not found in model {model!r}."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceNotSet": {
+        "type": "object",
+        "description": "Error object of `SourceNotSet`.",
+        "required": [
+          "type",
+          "code",
+          "template",
+          "context",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What the error happened on, `system` when it is nothing in particular.",
+            "example": "system"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "SourceNotSet"
+            ],
+            "example": "SourceNotSet"
+          },
+          "message": {
+            "type": "string",
+            "description": "The template of this error, filled in with its context.",
+            "example": "Dataset 'example' resource 'example' source is not set. Make sure 'example' name parameter in example or environment variable example is set."
+          },
+          "context": {
+            "type": "object",
+            "description": "What the error happened on: the model, the property, the manifest and whatever else the template of this error names. Which keys it holds depends on the error.",
+            "example": {
+              "component": "spinta.components.Model",
+              "manifest": "default"
+            }
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Dataset {dataset!r} resource {resource!r} source is not set. Make sure {resource!r} name parameter in {path} or environment variable {envvar} is set."
+            ],
+            "example": "Dataset {dataset!r} resource {resource!r} source is not set. Make sure {resource!r} name parameter in {path} or environment variable {envvar} is set."
+          }
+        },
+        "additionalProperties": false
+      },
+      "page": {
+        "type": "object",
+        "description": "Where the next page of a listing starts. Given back in `_page.next` and passed as the `_page` query parameter of the next request.",
+        "required": [
+          "next"
+        ],
+        "properties": {
+          "next": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{4}|[A-Za-z0-9_-]{3}=|[A-Za-z0-9_-]{2}==)$",
+            "description": "Token of the next page.",
+            "example": "WyIyMDI2LTA4LTMxIl0="
+          }
+        }
+      }
+    },
+    "parameters": {
+      "traceparent": {
+        "name": "traceparent",
+        "in": "header",
+        "description": "The `traceparent` request header represents the incoming request in a tracing system in a common format, understood by all vendors. For more context check [***trace-context***](https://w3c.github.io/trace-context/) documentation.",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}|(?:0[1-9a-f]|[1-9a-e][0-9a-f]|f[0-9a-e])-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}(?:-[!-~]{1,512})?)$",
+          "not": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{2}-(?:0{32}-[0-9a-f]{16}|[0-9a-f]{32}-0{16})-"
+          },
+          "description": "Consists of `version` `trace-id` `parent-id` `trace-flags` separated by `-`. \n\n`trace-id` recommended to be in UUIDv4",
+          "example": "00-0af7651916cd43dd8448eb211c80319c-00f067aa0ba902b7-01"
+        }
+      },
+      "tracestate": {
+        "name": "tracestate",
+        "in": "header",
+        "description": "The main purpose of the `tracestate` HTTP header is to provide additional vendor-specific trace identification information across different distributed tracing systems and is a companion header for the `traceparent` field. It also conveys information about the request's position in multiple distributed tracing graphs.\nFor more context check [***trace-context***](https://w3c.github.io/trace-context/) documentation.",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "pattern": "^[\\x20-\\x7E]+$",
+          "maxLength": 1024,
+          "description": "Consists of a `list` of `list-members` separated by commas (`,`)",
+          "example": "rojo=00f067aa0ba902b7,congo=t61rcWkgMzE"
+        }
+      },
+      "Accept-Language": {
+        "name": "Accept-Language",
+        "in": "header",
+        "description": "`Accept-Language` header is used to indicate the language preference of the user. It's a list of values with quality factors (e.g., `\"de, en\"`).",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "pattern": "^[\\x20-\\x7E]+$",
+          "maxLength": 1024,
+          "example": "lt"
+        }
+      },
+      "Cache-Control": {
+        "name": "Cache-Control",
+        "in": "header",
+        "description": "`Cache-Control` header should be used if service supports caching. It allows the user to provide directives from their side. `no-cache` can be used to request revalidation of data with the origin server before reuse. `no-store` can be used to request to not store the data in caches.\n\nMultiple directives can be used separated by `, `. If they are conflicting, most restrictive directive should be honored.",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "pattern": "^[\\x20-\\x7E]+$",
+          "maxLength": 1024,
+          "example": "no-cache"
+        }
+      },
+      "If-None-Match": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "Using `If-None-Match` client can provide a revision number of an object to server to check if modification to the object has occurred, if not, server will return `304 - Not Modified`.",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "pattern": "^[\\x20-\\x7E]+$",
+          "maxLength": 1024,
+          "example": "16dabe62-61e9-4549-a6bd-07cecfbc3508"
+        }
+      },
+      "limit": {
+        "name": "_limit",
+        "in": "query",
+        "required": false,
+        "description": "Limit result to given number of objects. A larger listing is answered a page at a time, see `_page`.",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "example": 10,
+          "maximum": 100000
+        }
+      },
+      "page": {
+        "name": "_page",
+        "in": "query",
+        "description": "Continues a listing where the previous answer ended, taking the token that answer gave in `_page.next`. The token is given as it is, `=` padding included, or percent encoded.",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{4}|[A-Za-z0-9_-]{3}=|[A-Za-z0-9_-]{2}==)$",
+          "maxLength": 8192,
+          "example": "WyIyMDI2LTA4LTMxIl0="
+        }
+      },
+      "select_Person": {
+        "name": "_select",
+        "in": "query",
+        "required": false,
+        "description": "Comma separated list of properties to include in the result.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.,@()* +-]{1,1000}$",
+          "example": "id,name"
+        }
+      },
+      "sort_Person": {
+        "name": "_sort",
+        "in": "query",
+        "required": false,
+        "description": "Comma separated list of properties, optionally prefixed with `+` or `-` operators to control sort direction.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.,@ +-]{1,1000}$",
+          "example": "id"
+        }
+      },
+      "id_Person": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Public global object identifier.\n\nAn identifier is an UUID version 4. It is read with `uuid.UUID`, so it may be given hyphenated or not, in braces, or behind an `urn:`, `uuid:` or `urn:uuid:` prefix; a response always carries the canonical hyphenated spelling, which is the one to send.\n\nOnce object is assigned a global identifier, it should never change.",
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:urn:)?(?:uuid:)?\\{?(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{12}4[0-9a-fA-F]{3}[89abAB][0-9a-fA-F]{15})\\}?$",
+          "example": "96ffd1e1-c1a8-493c-aa74-76577c8e7459"
+        }
+      },
+      "select_Organization": {
+        "name": "_select",
+        "in": "query",
+        "required": false,
+        "description": "Comma separated list of properties to include in the result.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.,@()* +-]{1,1000}$",
+          "example": "id,person"
+        }
+      },
+      "sort_Organization": {
+        "name": "_sort",
+        "in": "query",
+        "required": false,
+        "description": "Comma separated list of properties, optionally prefixed with `+` or `-` operators to control sort direction.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.,@ +-]{1,1000}$",
+          "example": "id"
+        }
+      },
+      "id_Organization": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Public global object identifier.\n\nAn identifier is an UUID version 4. It is read with `uuid.UUID`, so it may be given hyphenated or not, in braces, or behind an `urn:`, `uuid:` or `urn:uuid:` prefix; a response always carries the canonical hyphenated spelling, which is the one to send.\n\nOnce object is assigned a global identifier, it should never change.",
+        "schema": {
+          "type": "string",
+          "pattern": "^(?:urn:)?(?:uuid:)?\\{?(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{12}4[0-9a-fA-F]{3}[89abAB][0-9a-fA-F]{15})\\}?$",
+          "example": "40676dc2-79f0-42e2-b8ba-0b0166dce19a"
+        }
+      }
+    },
+    "responses": {
+      "error400": {
+        "description": "Bad Request",
+        "headers": {},
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "Envelope Spinta answers an error with.",
+              "required": [
+                "errors"
+              ],
+              "properties": {
+                "errors": {
+                  "type": "array",
+                  "description": "Errors the request failed with, one entry each.",
+                  "items": {
+                    "$ref": "#/components/schemas/Error"
+                  },
+                  "example": [
+                    {
+                      "type": "system",
+                      "code": "ModelNotFound",
+                      "template": "Model {model!r} not found.",
+                      "context": {
+                        "component": "spinta.components.Model",
+                        "manifest": "default"
+                      },
+                      "message": "Model 'datasets/gov/rc/jadis/at280/1/at280_israsas/Israsas' not found."
+                    }
+                  ]
+                }
+              },
+              "example": {
+                "errors": [
+                  {
+                    "type": "system",
+                    "code": "ModelNotFound",
+                    "template": "Model {model!r} not found.",
+                    "context": {
+                      "component": "spinta.components.Model",
+                      "manifest": "default"
+                    },
+                    "message": "Model 'datasets/gov/rc/jadis/at280/1/at280_israsas/Israsas' not found."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "error429": {
+        "description": "Too Many Requests",
+        "content": {
+          "*/*": {
+            "schema": {
+              "$ref": "#/components/schemas/RateLimited"
+            }
+          }
+        }
+      },
+      "error500": {
+        "description": "Internal Server Error",
+        "headers": {},
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "Envelope Spinta answers an error with.",
+              "required": [
+                "errors"
+              ],
+              "properties": {
+                "errors": {
+                  "type": "array",
+                  "description": "Errors the request failed with, one entry each.",
+                  "items": {
+                    "$ref": "#/components/schemas/Error"
+                  },
+                  "example": [
+                    {
+                      "type": "system",
+                      "code": "ModelNotFound",
+                      "template": "Model {model!r} not found.",
+                      "context": {
+                        "component": "spinta.components.Model",
+                        "manifest": "default"
+                      },
+                      "message": "Model 'datasets/gov/rc/jadis/at280/1/at280_israsas/Israsas' not found."
+                    }
+                  ]
+                }
+              },
+              "example": {
+                "errors": [
+                  {
+                    "type": "system",
+                    "code": "ModelNotFound",
+                    "template": "Model {model!r} not found.",
+                    "context": {
+                      "component": "spinta.components.Model",
+                      "manifest": "default"
+                    },
+                    "message": "Model 'datasets/gov/rc/jadis/at280/1/at280_israsas/Israsas' not found."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "error503": {
+        "description": "Service Unavailable",
+        "headers": {},
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "Envelope Spinta answers an error with.",
+              "required": [
+                "errors"
+              ],
+              "properties": {
+                "errors": {
+                  "type": "array",
+                  "description": "Errors the request failed with, one entry each.",
+                  "items": {
+                    "$ref": "#/components/schemas/Error"
+                  },
+                  "example": [
+                    {
+                      "type": "system",
+                      "code": "ModelNotFound",
+                      "template": "Model {model!r} not found.",
+                      "context": {
+                        "component": "spinta.components.Model",
+                        "manifest": "default"
+                      },
+                      "message": "Model 'datasets/gov/rc/jadis/at280/1/at280_israsas/Israsas' not found."
+                    }
+                  ]
+                }
+              },
+              "example": {
+                "errors": [
+                  {
+                    "type": "system",
+                    "code": "ModelNotFound",
+                    "template": "Model {model!r} not found.",
+                    "context": {
+                      "component": "spinta.components.Model",
+                      "manifest": "default"
+                    },
+                    "message": "Model 'datasets/gov/rc/jadis/at280/1/at280_israsas/Israsas' not found."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "error401": {
+        "description": "Unauthorized",
+        "headers": {},
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "Envelope Spinta answers an error with.",
+              "required": [
+                "errors"
+              ],
+              "properties": {
+                "errors": {
+                  "type": "array",
+                  "description": "Errors the request failed with, one entry each.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/AuthorizedClientsOnly"
+                      },
+                      {
+                        "$ref": "#/components/schemas/BasicAuthRequired"
+                      },
+                      {
+                        "$ref": "#/components/schemas/InvalidToken"
+                      },
+                      {
+                        "$ref": "#/components/schemas/Error"
+                      }
+                    ]
+                  },
+                  "example": [
+                    {
+                      "type": "system",
+                      "code": "AuthorizedClientsOnly",
+                      "template": "This resource can only be accessed by an authorized client.",
+                      "context": {
+                        "component": "spinta.components.Model",
+                        "manifest": "default"
+                      },
+                      "message": "This resource can only be accessed by an authorized client."
+                    }
+                  ]
+                }
+              },
+              "example": {
+                "errors": [
+                  {
+                    "type": "system",
+                    "code": "AuthorizedClientsOnly",
+                    "template": "This resource can only be accessed by an authorized client.",
+                    "context": {
+                      "component": "spinta.components.Model",
+                      "manifest": "default"
+                    },
+                    "message": "This resource can only be accessed by an authorized client."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "error403": {
+        "description": "Forbidden",
+        "headers": {},
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "Envelope Spinta answers an error with.",
+              "required": [
+                "errors"
+              ],
+              "properties": {
+                "errors": {
+                  "type": "array",
+                  "description": "Errors the request failed with, one entry each.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/InsufficientPermission"
+                      },
+                      {
+                        "$ref": "#/components/schemas/InsufficientScopeError"
+                      },
+                      {
+                        "$ref": "#/components/schemas/Error"
+                      }
+                    ]
+                  },
+                  "example": [
+                    {
+                      "type": "system",
+                      "code": "InsufficientPermission",
+                      "template": "You need to have {scope!r} in order to access this API endpoint.",
+                      "context": {
+                        "component": "spinta.components.Model",
+                        "manifest": "default"
+                      },
+                      "message": "You need to have 'example' in order to access this API endpoint."
+                    }
+                  ]
+                }
+              },
+              "example": {
+                "errors": [
+                  {
+                    "type": "system",
+                    "code": "InsufficientPermission",
+                    "template": "You need to have {scope!r} in order to access this API endpoint.",
+                    "context": {
+                      "component": "spinta.components.Model",
+                      "manifest": "default"
+                    },
+                    "message": "You need to have 'example' in order to access this API endpoint."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "error404": {
+        "description": "Not Found",
+        "headers": {},
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "Envelope Spinta answers an error with.",
+              "required": [
+                "errors"
+              ],
+              "properties": {
+                "errors": {
+                  "type": "array",
+                  "description": "Errors the request failed with, one entry each.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/DatasetNotFound"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ItemDoesNotExist"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ModelNotFound"
+                      },
+                      {
+                        "$ref": "#/components/schemas/NamespaceNotFound"
+                      },
+                      {
+                        "$ref": "#/components/schemas/PropertiesNotFound"
+                      },
+                      {
+                        "$ref": "#/components/schemas/PropertyNotFound"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ReferencedPropertyNotFound"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ScopeNotFound"
+                      },
+                      {
+                        "$ref": "#/components/schemas/SourceNotSet"
+                      },
+                      {
+                        "$ref": "#/components/schemas/Error"
+                      }
+                    ]
+                  },
+                  "example": [
+                    {
+                      "type": "system",
+                      "code": "DatasetNotFound",
+                      "template": "Dataset {dataset!r} not found.",
+                      "context": {
+                        "component": "spinta.components.Model",
+                        "manifest": "default"
+                      },
+                      "message": "Dataset 'example' not found."
+                    }
+                  ]
+                }
+              },
+              "example": {
+                "errors": [
+                  {
+                    "type": "system",
+                    "code": "DatasetNotFound",
+                    "template": "Dataset {dataset!r} not found.",
+                    "context": {
+                      "component": "spinta.components.Model",
+                      "manifest": "default"
+                    },
+                    "message": "Dataset 'example' not found."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "Content-Length": {
+        "description": "The `Content-Length` header indicates the size of the response body, in bytes, sent to the recipient.",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9223372036854775807,
+          "example": 1024
+        }
+      },
+      "Content-Type": {
+        "description": "The `Content-Type` header indicates the media type of the resource or data. For responses, it tells the client what the content type of the returned content actually is.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "example": "application/json"
+        }
+      },
+      "ETag": {
+        "description": "`ETag` header is an entity tag that uniquely represents the requested resource. It is a revision number for this item.",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "pattern": "^[\\x20-\\x7E]+$",
+          "example": "16dabe62-61e9-4549-a6bd-07cecfbc3508"
+        }
+      },
+      "Cache-Control": {
+        "description": "The `Cache-Control` header tells caches what they may do with the response. A probe answers `no-store`, because a cached answer would report a state the service no longer is in.",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "example": "no-store"
+        }
+      },
+      "Location": {
+        "description": "Where the object lives now. Answered with `301` when the identifier asked for was moved to another one, see `spinta.commands.read.getone`.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uri-reference",
+          "example": "/datasets/gov/rc/jadis/at280/1/at280_israsas/Israsas/abdd1245-bbf9-4085-9366-f11c0f737c1d"
+        }
+      }
+    },
+    "securitySchemes": {
+      "UAPI_auth": {
+        "type": "oauth2",
+        "description": "OAuth 2.0 `client_credentials` grant. Scopes are named after the data being accessed. Access tokens are JWTs, handled as RFC8725 requires: signed with one of RS256, RS384, RS512, ES256, ES384 or ES512, never accepted unsigned, and checked against the issuer and the audience.",
+        "flows": {
+          "clientCredentials": {
+            "tokenUrl": "/auth/token",
+            "scopes": {
+              "uapi:/:getall": "Access to the data of this data service.",
+              "uapi:/:getone": "Access to the data of this data service.",
+              "uapi:/:search": "Access to the data of this data service.",
+              "uapi:/datasets/:getall": "Access to the data of this data service.",
+              "uapi:/datasets/:getone": "Access to the data of this data service.",
+              "uapi:/datasets/:search": "Access to the data of this data service.",
+              "uapi:/datasets/gov/:getall": "Access to the data of this data service.",
+              "uapi:/datasets/gov/:getone": "Access to the data of this data service.",
+              "uapi:/datasets/gov/:search": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/:getall": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/:getone": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/:search": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/basic/:getall": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/basic/:getone": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/basic/:search": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/basic/Organization/:getall": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/basic/Organization/:getone": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/basic/Organization/:search": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/basic/Person/:getall": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/basic/Person/:getone": "Access to the data of this data service.",
+              "uapi:/datasets/gov/golden/basic/Person/:search": "Access to the data of this data service."
+            }
+          }
+        }
+      },
+      "UAPI_client": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "Client identifier and secret, used to get an access token. Basic authentication is what RFC 6749 section 2.3.1 defines for the token endpoint, and it is used there alone. That section asks for TLS, which is ensured where the service is deployed rather than stated by this document."
+      }
+    }
+  },
+  "paths": {
+    "/datasets/gov/golden/basic/Person": {
+      "head": {
+        "tags": [
+          "Person"
+        ],
+        "security": [
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Person/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Person/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:search"
+            ]
+          }
+        ],
+        "summary": "Return only headers for the API.",
+        "description": "`HEAD` method requests the headers that would be returned if the HEAD request's URL was instead requested with the `GET` method.\n",
+        "operationId": "modelHeadPerson",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/traceparent"
+          },
+          {
+            "$ref": "#/components/parameters/tracestate"
+          },
+          {
+            "$ref": "#/components/parameters/Cache-Control"
+          },
+          {
+            "$ref": "#/components/parameters/If-None-Match"
+          },
+          {
+            "$ref": "#/components/parameters/Accept-Language"
+          },
+          {
+            "$ref": "#/components/parameters/select_Person"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/sort_Person"
+          },
+          {
+            "$ref": "#/components/parameters/page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/error500"
+          },
+          "429": {
+            "$ref": "#/components/responses/error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/error503"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Person"
+        ],
+        "security": [
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Person/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Person/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:search"
+            ]
+          }
+        ],
+        "summary": "Get multiple objects.",
+        "description": "Return list of objects for a given model.\n\nThe listing is narrowed down by the query parameters listed below, and by a filter on the properties of the model, `?code='LT'` or `?name.startswith('V')` for one, which is not a parameter of a fixed name and is not listed. Two more forms are accepted and are not listed, because neither is a `name=value` pair: `count()`, written as `?count()` or as `?_count` without a value, answers with the number of objects instead of the objects; and `limit(...)`, `select(...)`, `sort(...)` and `page(...)`, written as calls. A parameter left empty, `?_select=` for one, is refused.\n\nA request narrowed down with query parameters is authorized with the `:search` scope, an unnarrowed one with `:getall`. `_page` alone does not narrow a listing down, it continues one, so a request carrying no other query parameter is authorized with `:getall`. The two are listed as alternative security requirements, because OpenAPI can not make a requirement depend on query parameters, so they are not interchangeable: a token needs the scope of the request it makes.\n",
+        "operationId": "getAllPerson",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/traceparent"
+          },
+          {
+            "$ref": "#/components/parameters/tracestate"
+          },
+          {
+            "$ref": "#/components/parameters/Cache-Control"
+          },
+          {
+            "$ref": "#/components/parameters/If-None-Match"
+          },
+          {
+            "$ref": "#/components/parameters/Accept-Language"
+          },
+          {
+            "$ref": "#/components/parameters/select_Person"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/sort_Person"
+          },
+          {
+            "$ref": "#/components/parameters/page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Content-Type": {
+                "$ref": "#/components/headers/Content-Type"
+              },
+              "Content-Length": {
+                "$ref": "#/components/headers/Content-Length"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonCollection"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/error500"
+          },
+          "429": {
+            "$ref": "#/components/responses/error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/error503"
+          }
+        }
+      }
+    },
+    "/datasets/gov/golden/basic/Person/{id}": {
+      "head": {
+        "tags": [
+          "Person"
+        ],
+        "security": [
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Person/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:getone"
+            ]
+          }
+        ],
+        "summary": "Return only headers for the API.",
+        "description": "`HEAD` method requests the headers that would be returned if the HEAD request's URL was instead requested with the `GET` method.\n",
+        "operationId": "headOnePerson",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id_Person"
+          },
+          {
+            "$ref": "#/components/parameters/traceparent"
+          },
+          {
+            "$ref": "#/components/parameters/tracestate"
+          },
+          {
+            "$ref": "#/components/parameters/If-None-Match"
+          },
+          {
+            "$ref": "#/components/parameters/Accept-Language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "301": {
+            "description": "Moved Permanently. The identifier was moved to another one, which `Location` gives.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/error500"
+          },
+          "429": {
+            "$ref": "#/components/responses/error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/error503"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Person"
+        ],
+        "security": [
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Person/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:getone"
+            ]
+          }
+        ],
+        "summary": "Get a single object by given {id}.",
+        "description": "Retrieve a single specific object based on its unique object identifier {id}\n",
+        "operationId": "getOnePerson",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id_Person"
+          },
+          {
+            "$ref": "#/components/parameters/traceparent"
+          },
+          {
+            "$ref": "#/components/parameters/tracestate"
+          },
+          {
+            "$ref": "#/components/parameters/If-None-Match"
+          },
+          {
+            "$ref": "#/components/parameters/Accept-Language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Content-Type": {
+                "$ref": "#/components/headers/Content-Type"
+              },
+              "Content-Length": {
+                "$ref": "#/components/headers/Content-Length"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Person"
+                }
+              }
+            }
+          },
+          "301": {
+            "description": "Moved Permanently. The identifier was moved to another one, which `Location` gives.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/error500"
+          },
+          "429": {
+            "$ref": "#/components/responses/error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/error503"
+          }
+        }
+      }
+    },
+    "/datasets/gov/golden/basic/Organization": {
+      "head": {
+        "tags": [
+          "Organization"
+        ],
+        "security": [
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Organization/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Organization/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:search"
+            ]
+          }
+        ],
+        "summary": "Return only headers for the API.",
+        "description": "`HEAD` method requests the headers that would be returned if the HEAD request's URL was instead requested with the `GET` method.\n",
+        "operationId": "modelHeadOrganization",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/traceparent"
+          },
+          {
+            "$ref": "#/components/parameters/tracestate"
+          },
+          {
+            "$ref": "#/components/parameters/Cache-Control"
+          },
+          {
+            "$ref": "#/components/parameters/If-None-Match"
+          },
+          {
+            "$ref": "#/components/parameters/Accept-Language"
+          },
+          {
+            "$ref": "#/components/parameters/select_Organization"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/sort_Organization"
+          },
+          {
+            "$ref": "#/components/parameters/page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/error500"
+          },
+          "429": {
+            "$ref": "#/components/responses/error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/error503"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Organization"
+        ],
+        "security": [
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Organization/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:getall"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Organization/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:search"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:search"
+            ]
+          }
+        ],
+        "summary": "Get multiple objects.",
+        "description": "Return list of objects for a given model.\n\nThe listing is narrowed down by the query parameters listed below, and by a filter on the properties of the model, `?code='LT'` or `?name.startswith('V')` for one, which is not a parameter of a fixed name and is not listed. Two more forms are accepted and are not listed, because neither is a `name=value` pair: `count()`, written as `?count()` or as `?_count` without a value, answers with the number of objects instead of the objects; and `limit(...)`, `select(...)`, `sort(...)` and `page(...)`, written as calls. A parameter left empty, `?_select=` for one, is refused.\n\nA request narrowed down with query parameters is authorized with the `:search` scope, an unnarrowed one with `:getall`. `_page` alone does not narrow a listing down, it continues one, so a request carrying no other query parameter is authorized with `:getall`. The two are listed as alternative security requirements, because OpenAPI can not make a requirement depend on query parameters, so they are not interchangeable: a token needs the scope of the request it makes.\n",
+        "operationId": "getAllOrganization",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/traceparent"
+          },
+          {
+            "$ref": "#/components/parameters/tracestate"
+          },
+          {
+            "$ref": "#/components/parameters/Cache-Control"
+          },
+          {
+            "$ref": "#/components/parameters/If-None-Match"
+          },
+          {
+            "$ref": "#/components/parameters/Accept-Language"
+          },
+          {
+            "$ref": "#/components/parameters/select_Organization"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/sort_Organization"
+          },
+          {
+            "$ref": "#/components/parameters/page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Content-Type": {
+                "$ref": "#/components/headers/Content-Type"
+              },
+              "Content-Length": {
+                "$ref": "#/components/headers/Content-Length"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationCollection"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/error500"
+          },
+          "429": {
+            "$ref": "#/components/responses/error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/error503"
+          }
+        }
+      }
+    },
+    "/datasets/gov/golden/basic/Organization/{id}": {
+      "head": {
+        "tags": [
+          "Organization"
+        ],
+        "security": [
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Organization/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:getone"
+            ]
+          }
+        ],
+        "summary": "Return only headers for the API.",
+        "description": "`HEAD` method requests the headers that would be returned if the HEAD request's URL was instead requested with the `GET` method.\n",
+        "operationId": "headOneOrganization",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id_Organization"
+          },
+          {
+            "$ref": "#/components/parameters/traceparent"
+          },
+          {
+            "$ref": "#/components/parameters/tracestate"
+          },
+          {
+            "$ref": "#/components/parameters/If-None-Match"
+          },
+          {
+            "$ref": "#/components/parameters/Accept-Language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "301": {
+            "description": "Moved Permanently. The identifier was moved to another one, which `Location` gives.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/error500"
+          },
+          "429": {
+            "$ref": "#/components/responses/error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/error503"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Organization"
+        ],
+        "security": [
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/Organization/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/basic/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/golden/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/gov/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/datasets/:getone"
+            ]
+          },
+          {
+            "UAPI_auth": [
+              "uapi:/:getone"
+            ]
+          }
+        ],
+        "summary": "Get a single object by given {id}.",
+        "description": "Retrieve a single specific object based on its unique object identifier {id}\n",
+        "operationId": "getOneOrganization",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id_Organization"
+          },
+          {
+            "$ref": "#/components/parameters/traceparent"
+          },
+          {
+            "$ref": "#/components/parameters/tracestate"
+          },
+          {
+            "$ref": "#/components/parameters/If-None-Match"
+          },
+          {
+            "$ref": "#/components/parameters/Accept-Language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Content-Type": {
+                "$ref": "#/components/headers/Content-Type"
+              },
+              "Content-Length": {
+                "$ref": "#/components/headers/Content-Length"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Organization"
+                }
+              }
+            }
+          },
+          "301": {
+            "description": "Moved Permanently. The identifier was moved to another one, which `Location` gives.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/error500"
+          },
+          "429": {
+            "$ref": "#/components/responses/error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/error503"
+          }
+        }
+      }
+    }
+  }
+}

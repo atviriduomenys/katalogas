@@ -1,9 +1,5 @@
 {% extends "base.html" %}
-{% load i18n %}
-
-{% block meta %}
-    {% if not is_failed %}<meta http-equiv="refresh" content="3">{% endif %}
-{% endblock %}
+{% load i18n static %}
 
 {% block current_title %}
     <span>{% translate "Versijos struktūros apdorojimas" %}</span>
@@ -11,22 +7,29 @@
 
 {% block content %}
 <div class="columns no-margin-bottom">
-    <div class="column">
-        {% if is_failed %}
+    <div class="column" id="manifest-status" data-state-url="{{ state_url }}" data-failed="{{ is_failed|yesno:'true,false' }}">
+        <div id="manifest-status-running"{% if is_failed %} hidden{% endif %}>
+            <p>{% translate "Versijos struktūra apdorojama. Puslapis atsinaujins automatiškai." %}</p>
+            <progress id="manifest-progress" class="progress is-primary m-t-sm"{% if progress is None %} hidden{% endif %} value="{{ progress|default:0 }}" max="100">{{ progress|default:0 }}%</progress>
+            <p class="m-t-sm">{% translate "Būsena" %}: <span id="manifest-state-label">{{ manifest.get_state_display }}</span> <span id="manifest-elapsed" class="has-text-grey">{% if seconds_in_state is not None %}({{ seconds_in_state }} s){% endif %}</span></p>
+            <div id="manifest-waiting" class="notification is-warning m-t-sm"{% if not waiting %} hidden{% endif %}>{% translate "Darbas stovi eilėje ilgiau nei minutę ir dar nepradėtas. Patikrinkite, ar veikia Celery darbuotojas." %}</div>
+        </div>
+        <div id="manifest-status-failed"{% if not is_failed %} hidden{% endif %}>
             <div class="message is-danger">
                 <div class="message-body">
                     <p>{% translate "Struktūros apdorojimas nepavyko." %}</p>
-                    {% if manifest.error %}<p>{{ manifest.error }}</p>{% endif %}
+                    <p id="manifest-error">{% if is_failed %}{{ manifest.error|default:"" }}{% endif %}</p>
                 </div>
             </div>
             <form method="post" action="{{ retry_url }}?next={{ next_url|urlencode }}">
                 {% csrf_token %}
                 <button type="submit" class="button is-primary">{% translate "Bandyti dar kartą" %}</button>
             </form>
-        {% else %}
-            <p>{% translate "Versijos struktūra apdorojama. Puslapis atsinaujins automatiškai." %}</p>
-            <p class="m-t-sm">{% translate "Būsena" %}: {{ manifest.get_state_display }}</p>
-        {% endif %}
+        </div>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'vitrina/structure/js/manifest_status.js' %}" defer></script>
 {% endblock %}

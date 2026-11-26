@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from django.core.management import call_command
 from django.db import transaction
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from tests.structure.test_manifest import _version
 from vitrina.comments.models import Comment
@@ -100,6 +102,26 @@ def test_job__starts_queued_and_stale(start):
     manifest = _manifest(version)
     assert manifest.state == ManifestState.QUEUED
     assert manifest.stale is True
+
+
+@pytest.mark.django_db
+def test_job__stamps_the_time_of_each_state(start):
+    version = _version(*BASIC)
+    job_id = start(version)
+    queued_at = _manifest(version).state_at
+    seen = {}
+    real_check = adapter.check
+
+    def spy_check(doc, **kwargs):
+        seen["checking_at"] = _manifest(version).state_at
+        return real_check(doc, **kwargs)
+
+    with patch.object(adapter, "check", side_effect=spy_check):
+        run_manifest_job(version.pk, job_id)
+
+    assert queued_at is not None
+    assert seen["checking_at"] > queued_at
+    assert _manifest(version).state_at > seen["checking_at"]
 
 
 @pytest.mark.django_db
@@ -290,7 +312,7 @@ def test_status_page_redirects_to_next_when_done(app):
 
 
 @pytest.mark.django_db
-def test_status_page_refreshes_while_the_job_runs(app, start):
+def test_status_page_polls_the_state_while_the_job_runs(app, start):
     version = _version(*BASIC)
     start(version)
     url = reverse("version-manifest-status", args=[version.dataset.pk, version.pk])
@@ -298,8 +320,137 @@ def test_status_page_refreshes_while_the_job_runs(app, start):
     response = app.get(url, {"next": "/somewhere/"})
 
     assert response.status_code == 200
-    assert 'http-equiv="refresh"' in response.text
+    assert 'http-equiv="refresh"' not in response.text
+    assert reverse("version-manifest-state", args=[version.dataset.pk, version.pk]) in response.text
     assert str(ManifestState.QUEUED.label) in response.text
+
+
+@pytest.mark.django_db
+def test_state_endpoint_reports_progress_and_time_in_state(app):
+    version = _version(*BASIC)
+    Manifest.objects.update_or_create(
+        version=version,
+        defaults={
+            "state": ManifestState.CHECKING,
+            "stale": True,
+            "task_id": "job",
+            "state_at": timezone.now() - timedelta(seconds=20),
+        },
+    )
+    url = reverse("version-manifest-state", args=[version.dataset.pk, version.pk])
+
+    data = app.get(url).json
+
+    assert data["progress"] == 67
+    assert 20 <= data["seconds_in_state"] <= 30
+    assert data["waiting"] is False
+
+
+@pytest.mark.django_db
+def test_state_endpoint_warns_when_a_job_waits_in_the_queue(app):
+    version = _version(*BASIC)
+    Manifest.objects.update_or_create(
+        version=version,
+        defaults={
+            "state": ManifestState.QUEUED,
+            "stale": True,
+            "task_id": "job",
+            "state_at": timezone.now() - timedelta(minutes=5),
+        },
+    )
+    url = reverse("version-manifest-state", args=[version.dataset.pk, version.pk])
+
+    data = app.get(url).json
+
+    assert data["progress"] == 0
+    assert data["waiting"] is True
+
+
+@pytest.mark.django_db
+def test_state_endpoint_of_a_fresh_queued_job_is_not_waiting(app, start):
+    version = _version(*BASIC)
+    start(version)
+    url = reverse("version-manifest-state", args=[version.dataset.pk, version.pk])
+
+    assert app.get(url).json["waiting"] is False
+
+
+@pytest.mark.django_db
+def test_status_page_shows_the_progress_bar_and_the_queue_warning(app, start):
+    version = _version(*BASIC)
+    start(version)
+    url = reverse("version-manifest-status", args=[version.dataset.pk, version.pk])
+
+    response = app.get(url, {"next": "/somewhere/"})
+
+    assert 'id="manifest-progress"' in response.text
+    assert 'id="manifest-waiting"' in response.text
+
+
+@pytest.mark.django_db
+def test_state_endpoint_reports_a_running_job_as_not_ready(app, start):
+    version = _version(*BASIC)
+    start(version)
+    url = reverse("version-manifest-state", args=[version.dataset.pk, version.pk])
+
+    data = app.get(url, {"next": "/somewhere/"}).json
+
+    assert data["state"] == ManifestState.QUEUED
+    assert data["state_label"] == str(ManifestState.QUEUED.label)
+    assert data["ready"] is False
+    assert data["is_failed"] is False
+    assert data["next_url"] == "/somewhere/"
+
+
+@pytest.mark.django_db
+def test_state_endpoint_reports_a_done_job_as_ready(app):
+    version = _version(*BASIC)
+    build_manifest(version)
+    url = reverse("version-manifest-state", args=[version.dataset.pk, version.pk])
+
+    data = app.get(url, {"next": "/somewhere/"}).json
+
+    assert data["ready"] is True
+    assert data["next_url"] == "/somewhere/"
+
+
+@pytest.mark.django_db
+def test_state_endpoint_reports_a_failed_job_with_its_error(app):
+    version = _version(*BASIC)
+    Manifest.objects.update_or_create(
+        version=version, defaults={"state": ManifestState.FAILED, "error": "Spinta is down", "stale": True}
+    )
+    url = reverse("version-manifest-state", args=[version.dataset.pk, version.pk])
+
+    data = app.get(url).json
+
+    assert data["is_failed"] is True
+    assert data["error"] == "Spinta is down"
+    assert data["ready"] is False
+
+
+@pytest.mark.django_db
+def test_state_endpoint_of_a_stale_done_manifest_starts_the_job(app):
+    version = _version(*BASIC)
+    build_manifest(version)
+    Manifest.objects.filter(version=version).update(stale=True)
+    url = reverse("version-manifest-state", args=[version.dataset.pk, version.pk])
+
+    data = app.get(url).json
+
+    assert _manifest(version).state == ManifestState.QUEUED
+    assert data["ready"] is False
+
+
+@pytest.mark.django_db
+def test_state_endpoint_ignores_a_next_url_to_another_host(app):
+    version = _version(*BASIC)
+    build_manifest(version)
+    url = reverse("version-manifest-state", args=[version.dataset.pk, version.pk])
+
+    data = app.get(url, {"next": "https://evil.example/"}).json
+
+    assert "evil.example" not in data["next_url"]
 
 
 @pytest.mark.django_db

@@ -1,7 +1,6 @@
 import hashlib
 import subprocess
 import tempfile
-from io import StringIO
 
 from django.conf import settings
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
@@ -15,7 +14,7 @@ import yaml
 
 from vitrina.api_example.forms import YamlFileUploadForm
 from vitrina.orgs.services import has_perm, Action
-from vitrina.structure.services import export_dataset_structure
+from vitrina.structure.manifest_build import structure_csv
 from vitrina.structure.views import DatasetStructureMixin
 
 from ..orgs.models import Representative
@@ -157,12 +156,7 @@ class YamlFileImportView(
         return True
 
     def collect_and_save_to_temp_file(self) -> str:
-        generator = export_dataset_structure(self.dataset)
-
-        string_io = StringIO()
-
-        for chunk in generator:
-            string_io.write(chunk)
+        csv_text = structure_csv(self.dataset.latest_version()).decode("utf-8")
 
         with tempfile.NamedTemporaryFile(
             delete=False,
@@ -172,7 +166,7 @@ class YamlFileImportView(
             prefix="manifest",
             suffix=".csv",
         ) as temp_file:
-            temp_file.write(string_io.getvalue())
+            temp_file.write(csv_text)
 
             temp_file_path = temp_file.name
 

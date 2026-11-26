@@ -656,6 +656,7 @@ class Manifest(models.Model):
     stale = models.BooleanField(default=True)
     built_at = models.DateTimeField(blank=True, null=True)
     state = models.CharField(max_length=20, choices=ManifestState.choices, default=ManifestState.QUEUED)
+    state_at = models.DateTimeField(blank=True, null=True, help_text="When the current state was set.")
     task_id = models.CharField(max_length=255, blank=True, null=True)
     error = models.TextField(blank=True, null=True)
 

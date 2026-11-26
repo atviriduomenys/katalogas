@@ -19,9 +19,10 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Func, F, Value, TextField, Max
 from django.forms import BaseForm
-from django.http import Http404, HttpRequest, StreamingHttpResponse, JsonResponse, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpRequest, JsonResponse, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.template.loader import render_to_string
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.urls import reverse
 from django.utils.functional import cached_property
@@ -78,11 +79,10 @@ from vitrina.structure.models import (
     ManifestState,
 )
 from vitrina.structure.models import Version as _Version
-from vitrina.structure.manifest_build import start_manifest_job
+from vitrina.structure import spinta as spinta_adapter
+from vitrina.structure.manifest_build import ready_manifest, start_manifest_job
 from vitrina.structure.services import (
     get_data_from_spinta,
-    export_dataset_structure,
-    _export_dataset_structure_to_stringio,
     _get_manifest_datasets_to_process,
     get_model_name,
     get_srid,
@@ -1764,13 +1764,21 @@ class ChangesApiView(ApiView):
         return crumbs
 
 
+def _manifest_status_redirect(request: HttpRequest, version: _Version) -> HttpResponseRedirect:
+    """Send the request to the status page of the Manifest job, which resumes this request after it is done (6.5)."""
+    status_url = reverse("version-manifest-status", kwargs={"pk": version.dataset_id, "version_id": version.pk})
+    return redirect(f"{status_url}?{urlencode({'next': request.get_full_path()})}")
+
+
 class DatasetStructureExportView(DatasetStructureMixin, PermissionRequiredMixin, View):
     def has_permission(self):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     def get(self, request, *args, **kwargs):
         version = self.metadata_version or self.dataset.latest_version()
-        stream = export_dataset_structure(self.dataset, version=version)
+        manifest = ready_manifest(version)
+        if manifest is None:
+            return _manifest_status_redirect(request, version)
 
         filename = (
             "dsa_manifest_draft.csv"
@@ -1780,7 +1788,7 @@ class DatasetStructureExportView(DatasetStructureMixin, PermissionRequiredMixin,
             else "dsa_manifest.csv"
         )
 
-        response = StreamingHttpResponse(stream, content_type="text/csv")
+        response = HttpResponse(spinta_adapter.copy(manifest.document, "csv"), content_type="text/csv")
         response["Content-Disposition"] = f"attachment; filename={filename}"
         return response
 
@@ -1791,7 +1799,11 @@ class DatasetStructureExportOpenAPIView(DatasetStructureMixin, PermissionRequire
 
     def get(self, request, *args, **kwargs):
         version = self.metadata_version or self.dataset.latest_version()
-        manifest_stream = _export_dataset_structure_to_stringio(self.dataset, version=version)
+        manifest = ready_manifest(version)
+        if manifest is None:
+            return _manifest_status_redirect(request, version)
+
+        manifest_stream = StringIO(spinta_adapter.copy(manifest.document, "csv").decode("utf-8"))
         main_dataset_name = self._get_main_dataset_name(manifest_stream, self.dataset)
 
         manifest_stream.seek(0)
@@ -4718,10 +4730,41 @@ class ModelScopeDetailView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Tem
         return context
 
 
-class VersionManifestStatusView(PermissionRequiredMixin, TemplateView):
-    """Shows the post-processing job of a version and refreshes until it is done, then goes to `next` (spec 6.5)."""
+def _follow_manifest_job(version: _Version) -> Manifest | None:
+    """The Manifest the status pages follow. Starts the job when it is missing or stale after a finished job (6.5)."""
+    manifest = Manifest.objects.filter(version=version).first()
+    if manifest is None or (manifest.stale and manifest.state == ManifestState.DONE):
+        start_manifest_job(version)
+        manifest = Manifest.objects.filter(version=version).first()
+    return manifest
 
-    template_name = "vitrina/structure/manifest_status.html"
+
+def _manifest_finished(manifest: Manifest | None) -> bool:
+    return manifest is None or (manifest.state == ManifestState.DONE and not manifest.stale)
+
+
+MANIFEST_PROGRESS = {
+    ManifestState.QUEUED: 0,
+    ManifestState.RESOLVING: 33,
+    ManifestState.CHECKING: 67,
+    ManifestState.DONE: 100,
+}
+QUEUE_WARNING_SECONDS = 60
+
+
+def _manifest_progress(manifest: Manifest | None) -> dict:
+    """Progress of the job: percent, seconds in the current state, and whether it waits in the queue too long."""
+    if manifest is None or manifest.state not in MANIFEST_PROGRESS:
+        return {"progress": None, "seconds_in_state": None, "waiting": False}
+    seconds = int((timezone.now() - manifest.state_at).total_seconds()) if manifest.state_at else None
+    return {
+        "progress": MANIFEST_PROGRESS[manifest.state],
+        "seconds_in_state": seconds,
+        "waiting": manifest.state == ManifestState.QUEUED and seconds is not None and seconds >= QUEUE_WARNING_SECONDS,
+    }
+
+
+class _VersionManifestMixin(PermissionRequiredMixin):
     version: _Version
 
     def dispatch(self, request, *args, **kwargs):
@@ -4731,20 +4774,22 @@ class VersionManifestStatusView(PermissionRequiredMixin, TemplateView):
     def has_permission(self):
         return has_perm(self.request.user, Action.VIEW, self.version.dataset)
 
-    def get(self, request, *args, **kwargs):
-        manifest = Manifest.objects.filter(version=self.version).first()
-        if manifest is None or (manifest.stale and manifest.state == ManifestState.DONE):
-            start_manifest_job(self.version)
-            manifest = Manifest.objects.filter(version=self.version).first()
-        if manifest is None or (manifest.state == ManifestState.DONE and not manifest.stale):
-            return redirect(self.get_next_url())
-        return super().get(request, *args, **kwargs)
-
     def get_next_url(self) -> str:
         next_url = self.request.GET.get("next", "")
         if url_has_allowed_host_and_scheme(next_url, allowed_hosts={self.request.get_host()}):
             return next_url
         return self.version.get_absolute_url()
+
+
+class VersionManifestStatusView(_VersionManifestMixin, TemplateView):
+    """Shows the post-processing job of a version. The page polls its state and goes to `next` when done (spec 6.5)."""
+
+    template_name = "vitrina/structure/manifest_status.html"
+
+    def get(self, request, *args, **kwargs):
+        if _manifest_finished(_follow_manifest_job(self.version)):
+            return redirect(self.get_next_url())
+        return super().get(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -4755,7 +4800,12 @@ class VersionManifestStatusView(PermissionRequiredMixin, TemplateView):
                 "version": self.version,
                 "manifest": manifest,
                 "is_failed": manifest.state == ManifestState.FAILED,
+                **_manifest_progress(manifest),
                 "next_url": self.get_next_url(),
+                "state_url": reverse(
+                    "version-manifest-state",
+                    kwargs={"pk": self.version.dataset_id, "version_id": self.version.pk},
+                ),
                 "retry_url": reverse(
                     "version-manifest-retry",
                     kwargs={"pk": self.version.dataset_id, "version_id": self.version.pk},
@@ -4763,6 +4813,24 @@ class VersionManifestStatusView(PermissionRequiredMixin, TemplateView):
             }
         )
         return context
+
+
+class VersionManifestStateView(_VersionManifestMixin, View):
+    """The state of the post-processing job as JSON, polled by the status page (spec 6.5)."""
+
+    def get(self, request, *args, **kwargs):
+        manifest = _follow_manifest_job(self.version)
+        return JsonResponse(
+            {
+                "state": manifest.state if manifest else None,
+                "state_label": manifest.get_state_display() if manifest else "",
+                "is_failed": manifest is not None and manifest.state == ManifestState.FAILED,
+                "error": manifest.error if manifest else None,
+                **_manifest_progress(manifest),
+                "ready": _manifest_finished(manifest),
+                "next_url": self.get_next_url(),
+            }
+        )
 
 
 class VersionManifestRetryView(PermissionRequiredMixin, View):

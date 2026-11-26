@@ -1756,44 +1756,6 @@ DATASET = [
 ]
 
 
-class IterableFile:
-    def __init__(self):
-        self.writes = []
-
-    def __iter__(self):
-        yield from self.writes
-        self.writes = []
-
-    def write(self, data):
-        self.writes.append(data)
-
-
-def export_dataset_structure(dataset: Dataset, version: Version | None = None) -> StringIO:
-    if not version:
-        version = dataset.latest_version()
-    cols = DATASET
-    rows = datasets_to_tabular(dataset, version=version)
-    rows = ({c: row[c] for c in cols} for row in rows)
-    stream = IterableFile()
-    writer = csv.DictWriter(stream, fieldnames=cols)
-    writer.writeheader()
-    for row in rows:
-        writer.writerow(row)
-        yield from stream
-
-
-def _export_dataset_structure_to_stringio(dataset: Dataset, version: Version) -> StringIO:
-    """Wrapper that converts the generator output to StringIO"""
-
-    result = StringIO()
-
-    for chunk in export_dataset_structure(dataset, version):
-        result.write(chunk)
-
-    result.seek(0)
-    return result
-
-
 def datasets_to_tabular(dataset: Dataset, version: Version | None = None) -> Generator:
     if dataset.current_structure:
         yield from _prefixes_to_tabular(dataset.current_structure, separator=True, version=version)
@@ -2632,9 +2594,11 @@ def _mermaid_safe(value: str | None) -> str | None:
 
 
 def generate_mermaid_diagram(dataset: Dataset, version: Version) -> str:
+    from vitrina.structure.manifest_build import structure_csv  # manifest_build imports this module
+
     context = create_context("cli")
 
-    stream = _export_dataset_structure_to_stringio(dataset, version)
+    stream = StringIO(structure_csv(version).decode("utf-8"))
     manifest_path = ManifestPath(type="tabular", path=None, file=stream)
     manifest = _read_and_return_manifest(
         context,

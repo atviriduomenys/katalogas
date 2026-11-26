@@ -15,10 +15,14 @@ from tests.structure.test_golden_export import (  # noqa: F401 (the fixture seed
     _seeded_uuids,
     _structure_errors,
 )
+from django.contrib.contenttypes.models import ContentType
+
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
 from vitrina.structure import services
 from vitrina.structure import spinta as adapter
+from vitrina.structure.factories import MetadataFactory
 from vitrina.structure.manifest import COLUMNS, render_manifest
+from vitrina.structure.models import Prefix
 
 MANIFEST_SECTIONS = ("spinta", "manifest")
 
@@ -146,6 +150,30 @@ def test_render_manifest__model_names_its_base_element():
     assert "base" not in doc["model"]["datasets/gov/golden/base/Country"]
     rows = csv.DictReader(io.StringIO(adapter.copy(doc, "csv").decode("utf-8")))
     assert [row["base"] for row in rows if row["base"] not in ("", "/")] == ["Location"]
+
+
+@pytest.mark.django_db
+def test_render_manifest__prefix_without_name_is_not_rendered():
+    version = _version("base_model", "datasets/gov/golden/base", "Base", "Base description")
+    locn = Prefix.objects.get(metadata_version=version, name="locn")
+    blank = Prefix.objects.create(
+        name="", uri="", content_type=locn.content_type, object_id=locn.object_id, metadata_version=version
+    )
+    MetadataFactory(
+        content_type=ContentType.objects.get_for_model(Prefix),
+        object_id=blank.pk,
+        dataset=version.dataset,
+        metadata_version=version,
+        name="",
+        uri="",
+        order=99,
+    )
+
+    doc = render_manifest(version)
+
+    assert any(path.split("/")[-1] == "locn" for path in doc["prefix"])
+    assert [path for path in doc["prefix"] if path.split("/")[-1] == ""] == []
+    adapter.copy(doc, "csv")
 
 
 @pytest.mark.django_db

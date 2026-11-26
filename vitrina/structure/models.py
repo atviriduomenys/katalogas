@@ -636,6 +636,26 @@ class ModelScope(models.Model):
     metadata_version = models.ForeignKey("Version", models.CASCADE, verbose_name=_("Versija"))
 
 
+class ManifestState(models.TextChoices):
+    QUEUED = "queued", _("Eilėje")
+    RESOLVING = "resolving", _("Sprendžiama")
+    CHECKING = "checking", _("Tikrinama")
+    DONE = "done", _("Baigta")
+    FAILED = "failed", _("Klaida")
+
+
+class Manifest(models.Model):
+    """Cached `simple` document of one version, built from its own rows (spec 6.5)."""
+
+    version = models.OneToOneField(Version, on_delete=models.CASCADE, related_name="manifest")
+    spinta_version = models.CharField(max_length=50, blank=True, null=True)
+    document = models.JSONField(blank=True, null=True)
+    stale = models.BooleanField(default=True)
+    built_at = models.DateTimeField(blank=True, null=True)
+    state = models.CharField(max_length=20, choices=ManifestState.choices, default=ManifestState.QUEUED)
+    task_id = models.CharField(max_length=255, blank=True, null=True)
+
+
 class ValidationStatus(models.TextChoices):
     PENDING = "PENDING", _("Pending")
     VALID = "VALID", _("Valid")

@@ -1,0 +1,4 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description
+,datasets/gov/golden/own,,,,,,,,,,,,,,,,Own,
+,,,,Country,,,id,,,,,,public,,,,,
+,,,,,id,integer,,,,5,,,,open,,,,

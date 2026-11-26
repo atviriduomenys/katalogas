@@ -1,0 +1,465 @@
+"""Own rows of a version as a Spinta `simple` document (spec 6.5). No CSV: `datasets_to_tabular` is not used.
+
+Elements are numbered in the order of the CSV that `datasets_to_tabular` writes, so that `copy(doc, "csv")` gives
+the same table. Phase 1 reads `Metadata`; tasks 26-35 switch each element type to `VersionElement`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+from django.contrib.contenttypes.models import ContentType
+from django.db.models import F
+from django.utils.translation import get_language
+
+from vitrina.comments.models import Comment
+from vitrina.resources.models import DatasetDistribution
+from vitrina.structure import spinta as spinta_adapter
+from vitrina.structure.helpers import get_type_repr
+from vitrina.structure.models import (
+    Base,
+    Enum,
+    EnumItem,
+    Metadata,
+    Model,
+    ModelScope,
+    Param,
+    ParamItem,
+    Prefix,
+    Property,
+    PropertyList,
+    Version,
+    VersionStatus,
+)
+
+# The `manifest` element of the document. Its path is the `source` of the input (exchange 4.1).
+SOURCE = "<memory>"
+# The `spinta.format` of the document (exchange 4.1).
+FORMAT = 1
+# The header of the table, in the order of `datasets_to_tabular` (exchange 4.1, `manifest.columns`).
+COLUMNS = [
+    "id",
+    "dataset",
+    "resource",
+    "base",
+    "model",
+    "property",
+    "type",
+    "ref",
+    "source",
+    "source.type",
+    "prepare",
+    "origin",
+    "count",
+    "level",
+    "status",
+    "visibility",
+    "access",
+    "uri",
+    "eli",
+    "title",
+    "description",
+]
+
+# An element that is already in the document: its type and its path.
+Ref = tuple[str, str]
+MANIFEST: Ref = ("manifest", SOURCE)
+
+
+def render_manifest(version: Version) -> dict[str, Any]:
+    """The own rows of `version` as a `simple` document, with `implied` null and the index kept (6.5)."""
+    return _Renderer(version).render()
+
+
+class _Renderer:
+    def __init__(self, version: Version) -> None:
+        self.version = version
+        self.dataset = version.dataset
+        self.elements: dict[str, dict[str, dict[str, Any]]] = {}
+        self.index = 0
+
+    def render(self) -> dict[str, Any]:
+        if structure := self.dataset.current_structure:
+            self._prefixes(structure, MANIFEST)
+        dataset = self._dataset()
+        self._prefixes(self.dataset, dataset)
+        self._enums(self.dataset, dataset)
+        self._params(self.dataset, dataset)
+        self._resources_without_models(dataset)
+        self._models(dataset)
+        doc: dict[str, Any] = {
+            "spinta": {"version": spinta_adapter.version(), "format": FORMAT},
+            "manifest": {
+                SOURCE: {
+                    "index": None,
+                    "parent": None,
+                    "given": None,
+                    "implied": None,
+                    "errors": [],
+                    "type": "simple",
+                    "source": SOURCE,
+                    "columns": list(COLUMNS),
+                }
+            },
+        }
+        doc.update(self.elements)
+        return doc
+
+    # Elements
+
+    def _add(self, type_: str, path: str, parent: Ref, cells: dict[str, Any]) -> Ref:
+        """Add an element with the next index. A repeated path gets a `#n` suffix, so no element is lost."""
+        taken = self.elements.setdefault(type_, {})
+        path = _unique(path, taken)
+        self.index += 1
+        taken[path] = {
+            "index": self.index,
+            "parent": {"type": parent[0], "path": parent[1]},
+            "given": {key: str(value) for key, value in cells.items() if value not in (None, "")},
+            "implied": None,
+            "errors": [],
+        }
+        return (type_, path)
+
+    def _dataset(self) -> Ref:
+        if lang := get_language():
+            self.dataset.set_current_language(lang)
+        meta = self._first(self.dataset.metadata)
+        if meta is None:
+            raise ValueError(f"Version {self.version.pk} has no dataset metadata.")
+        name = meta.name
+        if self.version.status != VersionStatus.DRAFT and self.version.major is not None:
+            name = f"{meta.name}/{self.version.major}"
+        return self._add(
+            "dataset",
+            name,
+            MANIFEST,
+            {
+                "id": meta.uuid,
+                "level": meta.level_given,
+                "access": _access(meta.access),
+                "title": self.dataset.title,
+                "description": self.dataset.description,
+            },
+        )
+
+    def _prefixes(self, obj: Any, owner: Ref) -> None:
+        prefixes = Prefix.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
+        for _prefix, meta in self._sorted(prefixes):
+            self._add(
+                "prefix",
+                _child(owner, meta.name),
+                owner,
+                {"id": meta.uuid, "uri": meta.uri, "title": meta.title, "description": meta.description},
+            )
+
+    def _enums(self, obj: Any, owner: Ref) -> None:
+        enums = Enum.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
+        for enum in enums.order_by("pk"):
+            # The items of a property's enum have no enum name in the table (`ref` is written for other owners only).
+            named = bool(enum.name) and not isinstance(obj, Property)
+            items = EnumItem.objects.filter(enum=enum, metadata_version=self.version).order_by("pk")
+            for _item, meta in self._with_metadata(items):
+                item = _escape(meta.prepare or "")
+                path = _child(owner, f"{_escape(enum.name)}/{item}" if named else item)
+                self._add(
+                    "enum",
+                    path,
+                    owner,
+                    {
+                        "id": meta.uuid,
+                        "source": meta.source,
+                        "prepare": meta.prepare,
+                        "level": meta.level_given,
+                        "access": _access(meta.access),
+                        "title": meta.title,
+                        "description": meta.description,
+                        "status": _status(meta.status),
+                        "visibility": _visibility(meta.visibility),
+                        "eli": meta.eli,
+                        "count": meta.count,
+                    },
+                )
+
+    def _params(self, obj: Any, owner: Ref) -> None:
+        params = Param.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
+        for param in params.order_by("pk"):
+            items = ParamItem.objects.filter(param=param, metadata_version=self.version).order_by("pk")
+            head: Ref | None = None
+            continuation = 1
+            for _item, meta in self._with_metadata(items):
+                cells = {
+                    "id": meta.uuid,
+                    "source": meta.source,
+                    "prepare": meta.prepare,
+                    "access": _access(meta.access),
+                    "title": meta.title,
+                    "description": meta.description,
+                    "status": _status(meta.status),
+                    "visibility": _visibility(meta.visibility),
+                    "eli": meta.eli,
+                    "count": meta.count,
+                }
+                if head is None:
+                    # A param keeps its `type` keyword in `given`, as the table reads it (exchange 4.5).
+                    head = self._add("param", _child(owner, param.name), owner, {"type": "param", **cells})
+                else:
+                    continuation += 1
+                    self._add("append", f"{head[1]}#{continuation}", head, cells)
+
+    def _resources_without_models(self, dataset: Ref) -> None:
+        with_models = Model.objects.filter(
+            dataset=self.dataset, metadata_version=self.version, distribution__isnull=False
+        ).values_list("distribution_id", flat=True)
+        distributions = DatasetDistribution.objects.filter(dataset=self.dataset, metadata_version=self.version)
+        for distribution in sorted(distributions.exclude(pk__in=with_models), key=self._distribution_key):
+            self._resource(distribution, dataset)
+
+    def _distribution_key(self, distribution: DatasetDistribution) -> tuple:
+        return _order_key(self._first(distribution.metadata), distribution.pk)
+
+    def _resource(self, distribution: DatasetDistribution, dataset: Ref) -> Ref | None:
+        ref = None
+        if meta := self._first(distribution.metadata):
+            ref = self._add(
+                "resource",
+                _child(dataset, meta.name),
+                dataset,
+                {
+                    "id": meta.uuid,
+                    "source": meta.source,
+                    "prepare": meta.prepare,
+                    "type": meta.type,
+                    "ref": meta.ref,
+                    "level": meta.level_given,
+                    "access": _access(meta.access),
+                    "title": distribution.title,
+                    "description": distribution.description,
+                },
+            )
+            self._params(distribution, ref)
+        if ref is not None:
+            # Comments need an element to hang on, so a resource without its own metadata has none.
+            self._comments(distribution, ref)
+        return ref
+
+    def _base(self, base: Base, dataset: Ref) -> Ref | None:
+        if meta := self._first(base.metadata):
+            ref = self._add(
+                "base",
+                _child(dataset, _relative(meta.name, meta.dataset.name)),
+                dataset,
+                {"id": meta.uuid, "ref": meta.ref},
+            )
+            self._comments(base, ref)
+            return ref
+        return None
+
+    def _models(self, dataset: Ref) -> None:
+        models = Model.objects.filter(dataset=self.dataset, metadata_version=self.version)
+        models = models.select_related("distribution", "base").order_by("pk")
+        resource_id = None
+        base_id = None
+        base_ref = None
+        for model in sorted(models, key=lambda m: _order_key(self._first(m.metadata), m.pk)):
+            if model.distribution_id != resource_id:
+                if model.distribution is not None:
+                    self._resource(model.distribution, dataset)
+                resource_id = model.distribution_id
+            if model.base_id != base_id:
+                base_ref = self._base(model.base, dataset) if model.base is not None else None
+                base_id = model.base_id
+
+            if meta := self._first(model.metadata):
+                ref = self._add(
+                    "model",
+                    _child(dataset, _relative(meta.name, self.dataset.name)),
+                    dataset,
+                    {
+                        "id": meta.uuid,
+                        "level": meta.level_given,
+                        "access": _access(meta.access),
+                        "title": meta.title,
+                        "description": meta.description,
+                        "uri": meta.uri,
+                        "source": meta.source,
+                        "status": _status(meta.status),
+                        "visibility": _visibility(meta.visibility),
+                        "count": meta.count,
+                        "eli": meta.eli,
+                        "prepare": meta.prepare,
+                        "ref": ", ".join(sorted(self._property_names(model))) or (meta.ref or ""),
+                    },
+                )
+                if base_ref is not None:
+                    # The model's `base` key is the path of its base element (spec 6.9).
+                    self.elements["model"][ref[1]]["base"] = base_ref[1]
+                self._comments(model, ref)
+                self._params(model, ref)
+                self._scopes(model, ref)
+                self._properties(model, ref)
+
+    def _scopes(self, model: Model, model_ref: Ref) -> None:
+        for scope in ModelScope.objects.filter(model=model, metadata_version=self.version).order_by("pk"):
+            if meta := self._first(scope.metadata):
+                self._add(
+                    "scope",
+                    _child(model_ref, meta.ref or ""),
+                    model_ref,
+                    {
+                        "id": meta.uuid,
+                        "prepare": meta.prepare,
+                        "title": meta.title,
+                        "description": meta.description,
+                        "eli": meta.eli,
+                    },
+                )
+
+    def _properties(self, model: Model, model_ref: Ref) -> None:
+        props = Property.objects.filter(model=model, given=True, metadata_version=self.version).order_by("pk")
+        for prop, meta in self._sorted(props):
+            ref = self._add(
+                "property",
+                _child(model_ref, meta.name),
+                model_ref,
+                {
+                    "id": meta.uuid,
+                    "type": get_type_repr(meta),
+                    "level": meta.level_given,
+                    "access": _access(meta.access),
+                    "uri": meta.uri,
+                    "title": meta.title,
+                    "description": meta.description,
+                    "source": meta.source,
+                    "prepare": meta.prepare,
+                    "ref": self._prop_ref(prop, meta),
+                    "status": _status(meta.status),
+                    "visibility": _visibility(meta.visibility),
+                    "eli": meta.eli,
+                    "count": meta.count,
+                },
+            )
+            self._comments(prop, ref)
+            self._enums(prop, ref)
+
+    def _comments(self, obj: Any, owner: Ref) -> None:
+        comments = Comment.objects.filter(content_type=_ct(obj), object_id=obj.pk, type=Comment.STRUCTURE)
+        number = 0
+        for comment in comments:
+            if meta := self._first(comment.metadata):
+                number += 1
+                self._add(
+                    "comment",
+                    f"{owner[1]}/#{number}",
+                    owner,
+                    {
+                        "id": meta.uuid,
+                        "ref": meta.ref,
+                        "source": meta.source,
+                        "prepare": meta.prepare,
+                        "level": meta.level_given,
+                        "status": _status(meta.status),
+                        "visibility": _visibility(meta.visibility),
+                        "access": _access(meta.access),
+                        "uri": meta.uri,
+                        "title": meta.title,
+                        "description": meta.description,
+                    },
+                )
+
+    # Helpers
+
+    def _first(self, rows: Any) -> Metadata | None:
+        """The first Metadata row of the version, by `order` (nulls last), as the table reads it."""
+        return rows.filter(metadata_version=self.version).order_by(F("order").asc(nulls_last=True), "pk").first()
+
+    def _sorted(self, objs: Any) -> list[tuple[Any, Metadata]]:
+        """Objects with a Metadata row of the version, in `order`, as the table writes them."""
+        pairs = self._with_metadata(objs)
+        return sorted(pairs, key=lambda pair: _order_key(pair[1], pair[0].pk))
+
+    def _with_metadata(self, objs: Iterable[Any]) -> list[tuple[Any, Metadata]]:
+        pairs = []
+        for obj in objs:
+            if meta := self._first(obj.metadata):
+                pairs.append((obj, meta))
+        return pairs
+
+    def _property_names(self, obj: Any) -> list[str]:
+        """Names of the properties that the object lists in `PropertyList` (the key of a model)."""
+        links = PropertyList.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
+        names = []
+        for link in links.select_related("property").order_by("order", "pk"):
+            if meta := self._first(link.property.metadata):
+                names.append(meta.name)
+        return names
+
+    def _prop_ref(self, prop: Property, meta: Metadata) -> str:
+        """The `ref` cell of a property: a reference is `Model[key, ...]`, as the table writes it."""
+        if meta.type != "ref":
+            return meta.ref
+        ref_model = _relative(meta.ref, meta.dataset.name)
+        ref_props = self._property_names(prop)
+        if ref_props:
+            return f"{ref_model}[{', '.join(ref_props)}]"
+        return ref_model
+
+
+def _ct(obj: Any) -> ContentType:
+    return ContentType.objects.get_for_model(obj)
+
+
+def _child(owner: Ref, name: str) -> str:
+    """The path of an element named `name` under `owner`. At the manifest, the path is the name."""
+    return name if owner[0] == "manifest" else f"{owner[1]}/{name}"
+
+
+def _relative(name: str, dataset_name: str) -> str:
+    """A model or base name without its dataset, as the table writes it."""
+    prefix = f"{dataset_name}/"
+    if dataset_name and name.startswith(prefix):
+        return name[len(prefix) :]
+    return name
+
+
+def _unique(path: str, taken: dict[str, Any]) -> str:
+    if path not in taken:
+        return path
+    number = 2
+    while f"{path}#{number}" in taken:
+        number += 1
+    return f"{path}#{number}"
+
+
+def _escape(value: str) -> str:
+    """A value in a path: `%`, `/` and `#` are escaped, so the path has one segment per name (exchange 4.3)."""
+    return value.replace("%", "%25").replace("/", "%2F").replace("#", "%23")
+
+
+def _order_key(meta: Metadata | None, pk: int) -> tuple[bool, int, int]:
+    """Metadata `order`, nulls last, then the primary key."""
+    order = meta.order if meta is not None else None
+    return (order is None, order or 0, pk)
+
+
+def _access(value: int | None) -> str:
+    return {
+        Metadata.PRIVATE: "private",
+        Metadata.PROTECTED: "protected",
+        Metadata.PUBLIC: "public",
+        Metadata.OPEN: "open",
+    }.get(value, "")
+
+
+def _visibility(value: int | None) -> str:
+    return {
+        Metadata.PRIVATE: "private",
+        Metadata.PROTECTED: "protected",
+        Metadata.PACKAGE: "package",
+        Metadata.VISIBILITY_PUBLIC: "public",
+    }.get(value, "")
+
+
+def _status(status: Any) -> str:
+    return "" if status is None else status.codename

@@ -7,6 +7,7 @@ from django.urls import reverse
 from django_webtest import DjangoTestApp
 from factory.django import FileField
 
+from tests.structure.helpers import import_structure
 from vitrina.classifiers.models import Status
 from vitrina.cms.factories import FilerFileFactory
 from vitrina.comments.factories import CommentFactory
@@ -33,6 +34,7 @@ from vitrina.structure.models import (
     Version,
 )
 from vitrina.datasets import structure as struct
+from vitrina.structure.manifest_build import build_manifest
 from vitrina.structure.services import (
     FrozenVersionError,
     _create_or_update_metadata,
@@ -1877,10 +1879,10 @@ def test_structure_export__prefixes(app: DjangoTestApp, use_version):
 
     if use_version:
         metadata_version = VersionFactory(dataset=structure.dataset)
-        create_structure_objects(structure, metadata_version)
+        import_structure(structure, metadata_version)
         resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, metadata_version.pk]))
     else:
-        create_structure_objects(structure)
+        import_structure(structure)
         resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
 
     assert resp.text == (
@@ -1918,7 +1920,7 @@ def test_structure_export__with_resource_params(app: DjangoTestApp):
     structure.dataset.save()
 
     version = structure.dataset.metadata.first().metadata_version
-    create_structure_objects(structure, version)
+    import_structure(structure, version)
 
     resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, version.pk]))
     assert resp.text == (
@@ -1964,7 +1966,7 @@ def test_structure_export__multiple_versions(app: DjangoTestApp):
     )
     dataset.current_structure = structure_v1
     dataset.save()
-    create_structure_objects(structure_v1, version1)
+    import_structure(structure_v1, version1)
 
     # Version 2: Add another prefix, enum item, param item, property to Person, and add City model
     version2 = VersionFactory(dataset=dataset, version=2)
@@ -1988,7 +1990,7 @@ def test_structure_export__multiple_versions(app: DjangoTestApp):
     )
     dataset.current_structure = structure_v2
     dataset.save()
-    create_structure_objects(structure_v2, version2)
+    import_structure(structure_v2, version2)
 
     # Version 3: Add another prefix, enum, param, property to City, and add Country model
     version3 = VersionFactory(dataset=dataset, version=3)
@@ -2018,7 +2020,7 @@ def test_structure_export__multiple_versions(app: DjangoTestApp):
     )
     dataset.current_structure = structure_v3
     dataset.save()
-    create_structure_objects(structure_v3, version3)
+    import_structure(structure_v3, version3)
 
     version_expectations = {
         version1: {
@@ -2137,10 +2139,10 @@ def test_structure_export__models_and_props(app: DjangoTestApp, use_version):
 
     if use_version:
         metadata_version = VersionFactory(dataset=structure.dataset)
-        create_structure_objects(structure, metadata_version)
+        import_structure(structure, metadata_version)
         resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, metadata_version.pk]))
     else:
-        create_structure_objects(structure)
+        import_structure(structure)
         resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
 
     assert resp.text == expected_output
@@ -2188,10 +2190,10 @@ def test_structure_export__base_model(app: DjangoTestApp, use_version):
 
     if use_version:
         metadata_version = VersionFactory(dataset=structure.dataset)
-        create_structure_objects(structure, metadata_version)
+        import_structure(structure, metadata_version)
         resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, metadata_version.pk]))
     else:
-        create_structure_objects(structure)
+        import_structure(structure)
         resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
 
     assert resp.text == expected_output
@@ -2240,10 +2242,10 @@ def test_structure_export__property_ref(app: DjangoTestApp, use_version):
 
     if use_version:
         metadata_version = VersionFactory(dataset=structure.dataset)
-        create_structure_objects(structure, metadata_version)
+        import_structure(structure, metadata_version)
         resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, metadata_version.pk]))
     else:
-        create_structure_objects(structure)
+        import_structure(structure)
         resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
 
     assert resp.text == expected_output
@@ -2287,10 +2289,10 @@ def test_structure_export__model_ref(app: DjangoTestApp, use_version):
 
     if use_version:
         metadata_version = VersionFactory(dataset=structure.dataset)
-        create_structure_objects(structure, metadata_version)
+        import_structure(structure, metadata_version)
         resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, metadata_version.pk]))
     else:
-        create_structure_objects(structure)
+        import_structure(structure)
         resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
 
     assert resp.text == expected_output
@@ -2316,7 +2318,7 @@ def test_structure_export__comments(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    create_structure_objects(structure)
+    import_structure(structure)
 
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
     assert resp.text == (
@@ -2381,10 +2383,10 @@ def test_structure_export__enums(app: DjangoTestApp, use_version):
 
     if use_version:
         metadata_version = VersionFactory(dataset=structure.dataset)
-        create_structure_objects(structure, metadata_version)
+        import_structure(structure, metadata_version)
         resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, metadata_version.pk]))
     else:
-        create_structure_objects(structure)
+        import_structure(structure)
         resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
 
     assert resp.text == expected_output
@@ -2436,10 +2438,10 @@ def test_structure_export__params(app: DjangoTestApp, use_version):
 
     if use_version:
         metadata_version = VersionFactory(dataset=structure.dataset)
-        create_structure_objects(structure, metadata_version)
+        import_structure(structure, metadata_version)
         resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, metadata_version.pk]))
     else:
-        create_structure_objects(structure)
+        import_structure(structure)
         resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
 
     assert resp.text == expected_output
@@ -2638,7 +2640,7 @@ def test_structure_export_after_changing_model_name(app: DjangoTestApp):
 
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
 
     model = Model.objects.get(dataset=structure.dataset, metadata__name="dataset/org/test/test_dataset/Model")
     form = app.get(reverse("model-update", args=[structure.dataset.pk, version.pk, model.name])).forms["model-form"]
@@ -2658,6 +2660,7 @@ def test_structure_export_after_changing_model_name(app: DjangoTestApp):
     assert model.ref_model_properties.count() == 1
     assert model.ref_model_properties.first().metadata.first().ref == "dataset/org/test/test_dataset/Salis"
 
+    build_manifest(version)  # the post-processing job runs after the change (spec 6.5)
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
     assert resp.text == (
         "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r\n"
@@ -2697,7 +2700,7 @@ def test_structure_export_after_changing_dataset_title_and_description(app: Djan
     structure.dataset.organization = representative.content_object
     structure.dataset.save()
     WhitelistedCodeNameFactory(organization=representative.content_object, code_name="dataset/org/test/")
-    version = create_structure_objects(structure, structure.dataset.metadata.first().metadata_version)
+    version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
 
     form = app.get(reverse("dataset-change", kwargs={"pk": structure.dataset.pk})).forms["dataset-form"]
     form["title"] = "Edited title"
@@ -2709,6 +2712,7 @@ def test_structure_export_after_changing_dataset_title_and_description(app: Djan
     assert structure.dataset.metadata.first().title == "Edited title"
     assert structure.dataset.metadata.first().description == "Edited description"
 
+    build_manifest(version)  # the post-processing job runs after the change (spec 6.5)
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
     assert resp.text == (
         "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r\n"
@@ -2738,7 +2742,7 @@ def test_structure_export_after_changing_distribution_title_and_description(app:
 
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
     dist_format = FileFormat()
 
     distribution = DatasetDistribution.objects.first()
@@ -2756,6 +2760,7 @@ def test_structure_export_after_changing_distribution_title_and_description(app:
     assert distribution.metadata.first().title == "Edited title"
     assert distribution.metadata.first().description == "Edited description"
 
+    build_manifest(version)  # the post-processing job runs after the change (spec 6.5)
     resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, version.pk]))
     assert resp.text == (
         "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r\n"
@@ -2788,7 +2793,7 @@ def test_structure_export_after_changing_distribution_level(app: DjangoTestApp):
 
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
     dist_format = FileFormat()
 
     distribution = DatasetDistribution.objects.first()
@@ -2804,6 +2809,7 @@ def test_structure_export_after_changing_distribution_level(app: DjangoTestApp):
     assert distribution.metadata.count() == 1
     assert distribution.metadata.first().level_given == 2
 
+    build_manifest(version)  # the post-processing job runs after the change (spec 6.5)
     resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, version.pk]))
     assert resp.text == (
         "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r\n"
@@ -2841,7 +2847,7 @@ def test_structure_export__visibility_row(app: DjangoTestApp):
 
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    create_structure_objects(structure, structure.dataset.metadata.first().metadata_version)
+    import_structure(structure, structure.dataset.metadata.first().metadata_version)
 
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
     assert resp.text == (
@@ -2883,7 +2889,7 @@ def test_structure_export__eli_row(app: DjangoTestApp):
 
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    create_structure_objects(structure, structure.dataset.metadata.first().metadata_version)
+    import_structure(structure, structure.dataset.metadata.first().metadata_version)
 
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
     assert resp.text == (
@@ -2925,7 +2931,7 @@ def test_structure_export__status_row(app: DjangoTestApp, setup_default_status_d
 
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    create_structure_objects(structure, structure.dataset.metadata.first().metadata_version)
+    import_structure(structure, structure.dataset.metadata.first().metadata_version)
 
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
     assert resp.text == (
@@ -3467,21 +3473,23 @@ def test_generate_mermaid(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
     mermaid = generate_mermaid_diagram(structure.dataset, version)
     assert (
         """
 classDiagram
-class `datasets/gov/ivpk/adp/Licence`["Licence"]:::Entity {
+class `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence`["Licence"]:::Entity {
 «optional»
 id : integer [0..1]
 }
-class `datasets/gov/ivpk/adp/Catalog`["Catalog"]:::Entity {
+class `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog`["Catalog"]:::Entity {
 «optional»
 id : integer [0..1]
 }
 
-`datasets/gov/ivpk/adp/Licence` --> "[0..1]" `datasets/gov/ivpk/adp/Catalog` : catalog<br/>«optional»
+`datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence` --> "[0..1]" `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog` : catalog<br/>«optional»
+classDef Concept stroke:#8FB58F,fill:#F0FDF0,color:#000000;
+classDef Entity stroke:#9D8787,fill:#F5E8DF,color:#000000;
 """
         in mermaid
     )
@@ -3490,11 +3498,11 @@ id : integer [0..1]
     dataset_pk = structure.dataset.pk
     version_pk = version.pk
     assert (
-        f"click `datasets/gov/ivpk/adp/Licence` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Licence/"'
     ) in mermaid
     assert (
-        f"click `datasets/gov/ivpk/adp/Catalog` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Catalog/"'
     ) in mermaid
 
@@ -3516,7 +3524,7 @@ def test_generate_mermaid_model_click_links(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
 
     result = _generate_mermaid_model_click_links(structure.dataset, version)
 
@@ -3524,11 +3532,11 @@ def test_generate_mermaid_model_click_links(app: DjangoTestApp):
     dataset_pk = structure.dataset.pk
     version_pk = version.pk
     assert (
-        f"click `datasets/gov/ivpk/adp/Licence` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Licence/"'
     ) in result
     assert (
-        f"click `datasets/gov/ivpk/adp/Catalog` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Catalog/"'
     ) in result
 
@@ -3550,7 +3558,7 @@ def test_generate_mermaid_with_base_chain_across_datasets(app: DjangoTestApp):
     )
     grandparent_structure.dataset.current_structure = grandparent_structure
     grandparent_structure.dataset.save()
-    grandparent_version = create_structure_objects(grandparent_structure)
+    grandparent_version = import_structure(grandparent_structure)
     grandparent_version.status = VersionStatus.STABLE
     grandparent_version.save()
 
@@ -3571,7 +3579,7 @@ def test_generate_mermaid_with_base_chain_across_datasets(app: DjangoTestApp):
     )
     parent_structure.dataset.current_structure = parent_structure
     parent_structure.dataset.save()
-    parent_version = create_structure_objects(parent_structure)
+    parent_version = import_structure(parent_structure)
     parent_version.status = VersionStatus.STABLE
     parent_version.save()
 
@@ -3594,7 +3602,7 @@ def test_generate_mermaid_with_base_chain_across_datasets(app: DjangoTestApp):
     )
     main_structure.dataset.current_structure = main_structure
     main_structure.dataset.save()
-    main_version = create_structure_objects(main_structure)
+    main_version = import_structure(main_structure)
 
     mermaid = generate_mermaid_diagram(main_structure.dataset, main_version)
 
@@ -3602,24 +3610,24 @@ def test_generate_mermaid_with_base_chain_across_datasets(app: DjangoTestApp):
         """
 classDiagram
 namespace `datasets/gov/grand/dataset` {
-class `datasets/gov/grand/dataset/GrandparentModel`["GrandparentModel"]:::Entity {
+class `datasets_x2f_gov_x2f_grand_x2f_dataset_x2f_GrandparentModel`["GrandparentModel"]:::Entity {
 «optional»
 id : integer [0..1]
 }
 }
 namespace `datasets/gov/parent/dataset` {
-class `datasets/gov/parent/dataset/ParentModel`["ParentModel"]:::Entity {
+class `datasets_x2f_gov_x2f_parent_x2f_dataset_x2f_ParentModel`["ParentModel"]:::Entity {
 «optional»
 id : integer [0..1]
 }
 }
-class `datasets/gov/main/dataset/ChildModel`["ChildModel"]:::Entity {
+class `datasets_x2f_gov_x2f_main_x2f_dataset_x2f_ChildModel`["ChildModel"]:::Entity {
 «optional»
 id : integer [0..1]
 }
 
-`datasets/gov/main/dataset/ChildModel` --|> `datasets/gov/parent/dataset/ParentModel`
-`datasets/gov/parent/dataset/ParentModel` --|> `datasets/gov/grand/dataset/GrandparentModel`
+`datasets_x2f_gov_x2f_main_x2f_dataset_x2f_ChildModel` --|> `datasets_x2f_gov_x2f_parent_x2f_dataset_x2f_ParentModel`
+`datasets_x2f_gov_x2f_parent_x2f_dataset_x2f_ParentModel` --|> `datasets_x2f_gov_x2f_grand_x2f_dataset_x2f_GrandparentModel`
 """
         in mermaid
     )
@@ -3641,9 +3649,12 @@ id : integer [0..1]
             "model": "GrandparentModel",
         },
     )
-    assert f'click `datasets/gov/main/dataset/ChildModel` href "{base_url}{child_url}"' in mermaid
-    assert f'click `datasets/gov/parent/dataset/ParentModel` href "{base_url}{parent_url}"' in mermaid
-    assert f'click `datasets/gov/grand/dataset/GrandparentModel` href "{base_url}{grandparent_url}"' in mermaid
+    assert f'click `datasets_x2f_gov_x2f_main_x2f_dataset_x2f_ChildModel` href "{base_url}{child_url}"' in mermaid
+    assert f'click `datasets_x2f_gov_x2f_parent_x2f_dataset_x2f_ParentModel` href "{base_url}{parent_url}"' in mermaid
+    assert (
+        f'click `datasets_x2f_gov_x2f_grand_x2f_dataset_x2f_GrandparentModel` href "{base_url}{grandparent_url}"'
+        in mermaid
+    )
 
 
 @pytest.mark.django_db
@@ -3676,10 +3687,10 @@ def test_structure_export__scopes(app: DjangoTestApp, use_version):
 
     if use_version:
         metadata_version = VersionFactory(dataset=structure.dataset)
-        create_structure_objects(structure, metadata_version)
+        import_structure(structure, metadata_version)
         resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, metadata_version.pk]))
     else:
-        create_structure_objects(structure)
+        import_structure(structure)
         resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
 
     assert resp.text == expected_output
@@ -3707,7 +3718,7 @@ def test_generate_mermaid_click_link_escapes_malicious_name(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
 
     result = _generate_mermaid_model_click_links(structure.dataset, version)
 
@@ -3716,7 +3727,7 @@ def test_generate_mermaid_click_link_escapes_malicious_name(app: DjangoTestApp):
     version_pk = version.pk
 
     assert (
-        f"click `datasets/gov/ivpk/ev#125;il/Bad` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_ev_x7d_il_x2f_Bad` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Bad/"'
     ) in result
     assert "ev}il" not in result

@@ -50,12 +50,30 @@ GOLDEN_CASES = [
     ("uapi_data_service", "datasets/gov/golden/service", "Service", "Service description"),
 ]
 
-# The byte-level check fails for reasons in Spinta's CSV writer, not in the rows (see the test below).
-WRITER_GAPS = (
-    "Spinta's CSV writer differs from the Katalogas export: it regenerates blank and `/` rows, writes "
-    "string literals in single quotes (spyna.unparse), leaves status out of comments and params, and drops "
-    "the comment `create(...)`. Fix the writer (a Spinta change) and remove this xfail."
-)
+# The byte-level check fails for these cases, because of Spinta's CSV writer (a Spinta change, then remove the xfail).
+CSV_GAPS = {
+    "models_properties_enums": "Spinta's CSV writer writes `/` separator rows (defect 1).",
+    "base_model": "Spinta's CSV writer writes `/` separator rows (defect 1), and gives City the uri of its base.",
+    "resource_params": "Spinta's CSV writer writes `/` separator rows (defect 1), and drops the `id` of params.",
+    "uapi_data_service": "Spinta's CSV writer writes `/` separator rows (defect 1), and drops the `id` of params.",
+}
+# The round trip fails for these cases, because the writer or the reader changes an element.
+ROUND_TRIP_GAPS = {
+    "base_model": "Spinta's CSV writer gives City the uri of its base Location.",
+    "dotted_properties": "Spinta's reader nests `contact.name` under `contact`, so its parent changes.",
+    "resource_params": "Spinta's CSV writer drops the `id` of params.",
+    "uapi_data_service": "Spinta's CSV writer drops the `id` of params.",
+}
+
+
+def _with_gaps(gaps: dict[str, str]) -> list:
+    """The golden cases, each marked xfail (strict) when one of `gaps` makes it fail."""
+    return [
+        pytest.param(*case, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=gaps[case[0]]))
+        if case[0] in gaps
+        else case
+        for case in GOLDEN_CASES
+    ]
 
 
 def _version(name: str, dataset_name: str, title: str, description: str):
@@ -69,6 +87,11 @@ def _golden_bytes(name: str) -> bytes:
     return (GOLDEN_DIR / f"{name}.export.csv").read_bytes()
 
 
+def _manifest_golden_bytes(name: str) -> bytes:
+    """The CSV that Spinta writes for the Manifest: the blank rows of the writer, and no `/` rows (defect 2)."""
+    return (GOLDEN_DIR / f"{name}.manifest.csv").read_bytes()
+
+
 def _golden_rows(name: str) -> list[dict[str, str]]:
     """The rows of a golden export that have an `id`, that is the element rows (blank and `/` rows have none)."""
     text = _golden_bytes(name).decode("utf-8")
@@ -80,6 +103,11 @@ def _elements(doc: dict):
         if type_ not in MANIFEST_SECTIONS:
             for path, element in elements.items():
                 yield type_, path, element
+
+
+def _content(doc: dict) -> dict[tuple[str, str], tuple[dict, dict]]:
+    """The `given` and the parent of each element, by type and path. The index and `implied` are left out."""
+    return {(type_, path): (element["given"], element["parent"]) for type_, path, element in _elements(doc)}
 
 
 def _by_uuid(doc: dict) -> dict[str, tuple[str, str, dict]]:
@@ -121,12 +149,20 @@ def test_render_manifest_rows_match_golden_export(name, dataset_name, title, des
 
 
 @pytest.mark.django_db
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=WRITER_GAPS)
-@pytest.mark.parametrize(("name", "dataset_name", "title", "description"), GOLDEN_CASES)
-def test_csv_of_render_manifest_equals_golden_export(name, dataset_name, title, description):
+@pytest.mark.parametrize(("name", "dataset_name", "title", "description"), _with_gaps(CSV_GAPS))
+def test_csv_of_render_manifest_equals_manifest_golden(name, dataset_name, title, description):
     version = _version(name, dataset_name, title, description)
 
-    assert adapter.copy(render_manifest(version), "csv") == _golden_bytes(name)
+    assert adapter.copy(render_manifest(version), "csv") == _manifest_golden_bytes(name)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("name", "dataset_name", "title", "description"), _with_gaps(ROUND_TRIP_GAPS))
+def test_round_trip_of_csv_of_render_manifest(name, dataset_name, title, description):
+    version = _version(name, dataset_name, title, description)
+    doc = render_manifest(version)
+
+    assert _content(adapter.copy(adapter.copy(doc, "csv"), "csv")) == _content(doc)
 
 
 @pytest.mark.django_db

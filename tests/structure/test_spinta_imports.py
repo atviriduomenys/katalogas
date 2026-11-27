@@ -54,8 +54,8 @@ def test_only_the_adapter_and_legacy_modules_import_spinta():
     assert not stale, f"remove these from LEGACY, they no longer import spinta: {sorted(stale)}"
 
 
-def test_adapter_imports_only_spinta_lib_and_not_the_private_loader():
+def test_adapter_imports_only_spinta_lib_and_spyna_and_not_the_private_loader():
     source = (ROOT / ADAPTER).read_text(encoding="utf-8")
 
-    assert _spinta_imports(ast.parse(source)) == {"spinta.lib"}
+    assert _spinta_imports(ast.parse(source)) == {"spinta.lib", "spinta.spyna"}
     assert not [name for name in PRIVATE_LOADER if name in source]

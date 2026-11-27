@@ -21,7 +21,8 @@ from lark import ParseError
 from vitrina.classifiers.models import Status
 from vitrina.datasets.structure import Dataset
 from vitrina.resources.models import DatasetDistribution
-from vitrina.structure import spyna, AccessType
+from vitrina.structure import AccessType
+from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.helpers import is_time_unit, is_si_unit
 from vitrina.structure.models import (
     EnumItem,
@@ -240,7 +241,7 @@ class EnumForm(forms.ModelForm):
             return value
 
         try:
-            spyna.parse(value)
+            spinta_adapter.parse_expression(value)
         except ParseError as e:
             raise ValidationError(e)
 
@@ -701,7 +702,7 @@ class ModelCreateForm(forms.ModelForm):
             props = []
         if prepare:
             try:
-                prepare_ast = spyna.parse(prepare)
+                prepare_ast = spinta_adapter.parse_expression(prepare)
             except ParseError as e:
                 raise ValidationError(e)
             _check_prepare_ast(prepare_ast, props)
@@ -1210,7 +1211,7 @@ class PropertyForm(forms.ModelForm):
         props = self.model.model_properties.values_list("metadata__name", flat=True)
         if prepare:
             try:
-                prepare_ast = spyna.parse(prepare)
+                prepare_ast = spinta_adapter.parse_expression(prepare)
             except ParseError as e:
                 raise ValidationError(e)
             _check_prepare_ast(prepare_ast, props)
@@ -1337,7 +1338,7 @@ class ParamForm(forms.ModelForm):
         prepare = self.cleaned_data.get("prepare")
         if prepare:
             try:
-                spyna.parse(prepare)
+                spinta_adapter.parse_expression(prepare)
             except ParseError as e:
                 raise ValidationError(e)
         return prepare

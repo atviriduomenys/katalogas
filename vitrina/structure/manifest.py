@@ -113,6 +113,12 @@ class _Renderer:
         taken = self.elements.setdefault(type_, {})
         path = _unique(path, taken)
         self.index += 1
+        if type_ != "comment":
+            # Spinta writes an expression in its own form, but a comment body as it is.
+            cells = {
+                key: spinta_adapter.canonical_expression(value) if key == "prepare" else value
+                for key, value in cells.items()
+            }
         taken[path] = {
             "index": self.index,
             "parent": {"type": parent[0], "path": parent[1]},
@@ -164,7 +170,7 @@ class _Renderer:
             named = bool(enum.name) and not isinstance(obj, Property)
             items = EnumItem.objects.filter(enum=enum, metadata_version=self.version).order_by("pk")
             for _item, meta in self._with_metadata(items):
-                item = _escape(meta.prepare or "")
+                item = _escape(spinta_adapter.canonical_expression(meta.prepare))
                 path = _child(owner, f"{_escape(enum.name)}/{item}" if named else item)
                 self._add(
                     "enum",

@@ -42,16 +42,18 @@ def test_update_uml_diagram():
     assert (
         """
 classDiagram
-class `datasets/gov/ivpk/adp/Licence`["Licence"]:::Entity {
+class `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence`["Licence"]:::Entity {
 «optional»
 id : integer [0..1]
 }
-class `datasets/gov/ivpk/adp/Catalog`["Catalog"]:::Entity {
+class `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog`["Catalog"]:::Entity {
 «optional»
 id : integer [0..1]
 }
 
-`datasets/gov/ivpk/adp/Licence` --> "[0..1]" `datasets/gov/ivpk/adp/Catalog` : catalog<br/>«optional»
+`datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence` --> "[0..1]" `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog` : catalog<br/>«optional»
+classDef Concept stroke:#8FB58F,fill:#F0FDF0,color:#000000;
+classDef Entity stroke:#9D8787,fill:#F5E8DF,color:#000000;
 """
         in uml_diagram.mermaid
     )
@@ -60,11 +62,11 @@ id : integer [0..1]
     dataset_pk = structure.dataset.pk
     version_pk = version.pk
     assert (
-        f"click `datasets/gov/ivpk/adp/Licence` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Licence/"'
     ) in uml_diagram.mermaid
     assert (
-        f"click `datasets/gov/ivpk/adp/Catalog` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Catalog/"'
     ) in uml_diagram.mermaid
 

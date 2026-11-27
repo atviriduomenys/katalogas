@@ -35,7 +35,7 @@ from vitrina.orgs.services import (
 )
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.settings import SPINTA_SERVER_URL
-from vitrina.structure import spyna
+from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.models import (
@@ -994,7 +994,7 @@ def _create_errors(errors: List[str], obj: models.Model):
 def _parse_prepare(prepare: str, meta: struct.Metadata) -> dict:
     if prepare:
         try:
-            return spyna.parse(prepare)
+            return spinta_adapter.parse_expression(prepare)
         except BaseException as e:
             if hasattr(meta, "errors"):
                 meta.errors.append(_(f'Klaida skaitant formulę "{prepare}"": {e}'))
@@ -1935,7 +1935,7 @@ def _dependent_models_to_tabular(dependent_models: list) -> Generator:
                         "title": prop_meta.title,
                         "description": prop_meta.description,
                         "source": prop_meta.source,
-                        "prepare": prop_meta.prepare,
+                        "prepare": spinta_adapter.canonical_expression(prop_meta.prepare),
                         "ref": _prop_ref_to_tabular(prop, prop_meta),
                         "status": _get_title(prop_meta.status),
                         "visibility": _get_visibility(prop_meta.visibility),
@@ -1999,7 +1999,7 @@ def _dependent_models_to_tabular(dependent_models: list) -> Generator:
                     "visibility": _get_visibility(base_meta.visibility),
                     "count": base_meta.count,
                     "eli": base_meta.eli,
-                    "prepare": base_meta.prepare,
+                    "prepare": spinta_adapter.canonical_expression(base_meta.prepare),
                     "ref": base_meta.ref or "",
                 },
             )
@@ -2038,7 +2038,7 @@ def _dependent_models_to_tabular(dependent_models: list) -> Generator:
                     "visibility": _get_visibility(meta.visibility),
                     "count": meta.count,
                     "eli": meta.eli,
-                    "prepare": meta.prepare,
+                    "prepare": spinta_adapter.canonical_expression(meta.prepare),
                     "ref": meta.ref or "",
                 },
             )
@@ -2164,7 +2164,7 @@ def _enums_to_tabular(obj: models.Model, separator: bool = False, version: Versi
                         "type": "enum" if first else "",
                         "ref": enum.name if (first and not isinstance(obj, Property)) else "",
                         "source": meta.source,
-                        "prepare": meta.prepare,
+                        "prepare": spinta_adapter.canonical_expression(meta.prepare),
                         "level": meta.level_given,
                         "access": _get_access(meta.access),
                         "title": meta.title,
@@ -2214,7 +2214,7 @@ def _params_to_tabular(
                         "type": "param" if first else "",
                         "ref": param.name if first else "",
                         "source": meta.source,
-                        "prepare": meta.prepare,
+                        "prepare": spinta_adapter.canonical_expression(meta.prepare),
                         "access": _get_access(meta.access),
                         "title": meta.title,
                         "description": meta.description,
@@ -2254,7 +2254,7 @@ def _scopes_to_tabular(model: Model, version: Version | None = None) -> Generato
                 "id": meta.uuid,
                 "type": "scope",
                 "ref": meta.ref,
-                "prepare": meta.prepare,
+                "prepare": spinta_adapter.canonical_expression(meta.prepare),
                 "title": meta.title,
                 "description": meta.description,
                 "eli": meta.eli,
@@ -2335,7 +2335,7 @@ def _models_to_tabular(dataset: Dataset, separator: bool = False, version: Versi
                     "visibility": _get_visibility(meta.visibility),
                     "count": meta.count,
                     "eli": meta.eli,
-                    "prepare": meta.prepare,
+                    "prepare": spinta_adapter.canonical_expression(meta.prepare),
                     "ref": ", ".join(sorted(prop_names)) if prop_names else (meta.ref or ""),
                 },
             )
@@ -2412,7 +2412,7 @@ def _resource_models_to_tabular(
                     "description": meta.description,
                     "uri": meta.uri,
                     "source": meta.source,
-                    "prepare": meta.prepare,
+                    "prepare": spinta_adapter.canonical_expression(meta.prepare),
                     "ref": ", ".join(sorted(prop_names)) if prop_names else (meta.ref or ""),
                 },
             )
@@ -2434,7 +2434,7 @@ def _resource_to_tabular(resource: DatasetDistribution, version: Version | None 
                 "id": meta.uuid,
                 "resource": meta.name,
                 "source": meta.source,
-                "prepare": meta.prepare,
+                "prepare": spinta_adapter.canonical_expression(meta.prepare),
                 "type": meta.type,
                 "ref": meta.ref,
                 "level": meta.level_given,
@@ -2520,7 +2520,7 @@ def _properties_to_tabular(model: Model, version: Version | None = None) -> Gene
                     "title": meta.title,
                     "description": meta.description,
                     "source": meta.source,
-                    "prepare": meta.prepare,
+                    "prepare": spinta_adapter.canonical_expression(meta.prepare),
                     "ref": _prop_ref_to_tabular(prop, meta),
                     "status": _get_title(meta.status),
                     "visibility": _get_visibility(meta.visibility),
@@ -2644,6 +2644,19 @@ def _mermaid_safe(value: str | None) -> str | None:
     return value.translate(_MMD_ENCODE)
 
 
+# _mermaid_id is a duplicate of Spinta's, which class ids and click targets must both use.
+def _mermaid_id(name: str) -> str:
+    parts = []
+    for char in name:
+        if char.isascii() and char.isalnum():
+            parts.append(char)
+        elif char == "_":
+            parts.append("_u")
+        else:
+            parts.append(f"_x{ord(char):x}_")
+    return "".join(parts)
+
+
 def generate_mermaid_diagram(dataset: Dataset, version: Version) -> str:
     from vitrina.structure.manifest_build import structure_csv  # manifest_build imports this module
 
@@ -2698,6 +2711,6 @@ def _generate_mermaid_model_click_links(dataset: Dataset, version: Version) -> s
                 "model": basename,
             },
         )
-        click_lines.append(f'click `{_mermaid_safe(full_name)}` href "{base_url}{path}"')
+        click_lines.append(f'click `{_mermaid_id(full_name)}` href "{base_url}{path}"')
 
     return "\n".join(click_lines)

@@ -21,6 +21,7 @@ from pygments.lexers.special import TextLexer
 from pygments.styles import get_style_by_name
 from reversion.models import Version
 
+from tests.structure.helpers import import_structure
 from vitrina.classifiers.models import Status
 from vitrina.cms.factories import FilerFileFactory
 from vitrina.comments.models import Comment
@@ -82,7 +83,7 @@ class BaseTestCreateManifest:
         )
         structure.dataset.current_structure = structure
         structure.dataset.save()
-        create_structure_objects(structure)
+        import_structure(structure)
         dataset.refresh_from_db()
         return dataset
 
@@ -899,7 +900,7 @@ def test_private_model(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
 
     resp = app.get(reverse("dataset-structure", args=[structure.dataset.pk, version.pk]))
     assert list(resp.context["models"].values_list("metadata__name", flat=True)) == ["datasets/gov/ivpk/adp/Country"]
@@ -927,7 +928,7 @@ def test_private_model_with_access(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
 
     ct = ContentType.objects.get_for_model(structure.dataset)
     representative = RepresentativeFactory(
@@ -3972,7 +3973,7 @@ def test_visibility_without_access(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
 
     resp = app.get(reverse("dataset-structure", args=[structure.dataset.pk, version.pk]))
     assert list(resp.context["models"].values_list("metadata__name", flat=True)) == [
@@ -4093,7 +4094,7 @@ def test_model_visibility_with_manager_access(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
 
     ct = ContentType.objects.get_for_model(structure.dataset)
     representative = RepresentativeFactory(
@@ -4222,7 +4223,7 @@ def test_model_visibility_with_open_data_representative_access(app: DjangoTestAp
     structure.dataset.organization = organization
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
     representative = RepresentativeFactory(
         content_type=ContentType.objects.get_for_model(structure.dataset.organization),
         object_id=structure.dataset.organization.pk,
@@ -4349,7 +4350,7 @@ def test_model_visibility_with_information_system_representative_access(app: Dja
     structure.dataset.organization = organization
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
 
     representative = RepresentativeFactory(
         content_type=ContentType.objects.get_for_model(structure.dataset.organization),
@@ -5017,7 +5018,7 @@ def test_manifest_export_openapi(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure, structure.dataset.metadata.first().metadata_version)
+    version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
     version.external_version = "1.0.0"
     version.save()
 
@@ -5082,7 +5083,7 @@ def test_manifest_export_openapi_with_dependent_models(app: DjangoTestApp):
     )
     city_structure.dataset.current_structure = city_structure
     city_structure.dataset.save()
-    create_structure_objects(city_structure, city_structure.dataset.metadata.first().metadata_version)
+    import_structure(city_structure, city_structure.dataset.metadata.first().metadata_version)
 
     main_manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -5099,7 +5100,7 @@ def test_manifest_export_openapi_with_dependent_models(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure, structure.dataset.metadata.first().metadata_version)
+    version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
 
     ct = ContentType.objects.get_for_model(structure.dataset)
     representative = RepresentativeFactory(
@@ -5139,7 +5140,7 @@ def test_manifest_export_openapi_soap_params(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure)
+    version = import_structure(structure)
 
     ct = ContentType.objects.get_for_model(structure.dataset)
     representative = RepresentativeFactory(
@@ -5174,7 +5175,7 @@ def test_manifest_export_openapi_with_scopes(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure, structure.dataset.metadata.first().metadata_version)
+    version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
 
     ct = ContentType.objects.get_for_model(structure.dataset)
     representative = RepresentativeFactory(content_type=ct, object_id=structure.dataset.pk)
@@ -5214,7 +5215,7 @@ def test_manifest_export_openapi_empty_visibility_is_public(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = create_structure_objects(structure, structure.dataset.metadata.first().metadata_version)
+    version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
 
     ct = ContentType.objects.get_for_model(structure.dataset)
     representative = RepresentativeFactory(content_type=ct, object_id=structure.dataset.pk)
@@ -7636,7 +7637,7 @@ class TestStructure(BaseTestCreateManifest):
         )
         dataset.current_structure = structure
         dataset.save()
-        create_structure_objects(structure, metadata_version=version)
+        import_structure(structure, metadata_version=version)
 
         response = app.get(reverse("dataset-structure-export", args=[dataset.pk, version.pk]))
 
@@ -8601,7 +8602,7 @@ class TestStructureUMLviews(BaseTestCreateManifest):
         )
         structure.dataset.current_structure = structure
         structure.dataset.save()
-        version = create_structure_objects(structure)
+        version = import_structure(structure)
         UMLDiagramFactory(metadata_version=version, **uml_kwargs)
         return structure, version
 
@@ -8624,7 +8625,7 @@ class TestStructureUMLviews(BaseTestCreateManifest):
         )
         structure.dataset.current_structure = structure
         structure.dataset.save()
-        version = create_structure_objects(structure)
+        version = import_structure(structure)
         assert not UMLDiagram.objects.filter(metadata_version=version).exists()
 
         with patch("vitrina.structure.tasks.update_uml_diagram.delay") as mock_task:
@@ -8653,7 +8654,7 @@ class TestStructureUMLviews(BaseTestCreateManifest):
         )
         structure.dataset.current_structure = structure
         structure.dataset.save()
-        version = create_structure_objects(structure)
+        version = import_structure(structure)
         error_message = "Failed task error message"
         UMLDiagramFactory(
             metadata_version=version,
@@ -8686,7 +8687,7 @@ class TestStructureUMLviews(BaseTestCreateManifest):
         )
         structure.dataset.current_structure = structure
         structure.dataset.save()
-        version = create_structure_objects(structure)
+        version = import_structure(structure)
         mermaid = generate_mermaid_diagram(structure.dataset, version)
 
         UMLDiagramFactory(metadata_version=version, status=UMLDiagramStatus.UP_TO_DATE, mermaid=mermaid)
@@ -8725,7 +8726,7 @@ class TestStructureUMLviews(BaseTestCreateManifest):
         )
         structure.dataset.current_structure = structure
         structure.dataset.save()
-        version = create_structure_objects(structure)
+        version = import_structure(structure)
         mermaid = generate_mermaid_diagram(structure.dataset, version)
         UMLDiagramFactory(metadata_version=version, status=UMLDiagramStatus.UP_TO_DATE, mermaid=mermaid)
 

@@ -48,7 +48,6 @@ from vitrina.orgs.services import has_perm, Action
 from vitrina.projects.models import Project
 from vitrina.resources.models import DatasetDistribution
 from vitrina.settings import SPINTA_SERVER_URL
-from vitrina.structure import spyna
 from vitrina.structure.forms import (
     EnumForm,
     ModelCreateForm,
@@ -1832,7 +1831,9 @@ class DatasetStructureExportOpenAPIView(DatasetStructureMixin, PermissionRequire
         for row in reader:
             if row.get("type") == "scope":
                 continue
-            if not row.get("visibility"):
+            # A blank separator row must stay blank. spinta reads it as an append to the open resource,
+            # and any value there is an update, which spinta rejects.
+            if not row.get("visibility") and any(row.values()):
                 row["visibility"] = "public"
             writer.writerow(row)
         prepared.seek(0)
@@ -1961,7 +1962,7 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
             visibility=visibility,
             status=status,
             eli=eli,
-            prepare_ast=spyna.parse(value),
+            prepare_ast=spinta_adapter.parse_expression(value),
             source=form.cleaned_data.get("source"),
             access=form.cleaned_data.get("access") or None,
             title=form.cleaned_data.get("title"),
@@ -2085,7 +2086,7 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
 
         if metadata := self.object.metadata.first():
             metadata.prepare = value
-            metadata.prepare_ast = spyna.parse(value)
+            metadata.prepare_ast = spinta_adapter.parse_expression(value)
             metadata.source = form.cleaned_data.get("source")
             metadata.access = form.cleaned_data.get("access") or None
             metadata.title = form.cleaned_data.get("title")
@@ -2286,7 +2287,7 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
         else:
             self.object.level = self.object.level_given
         if self.object.prepare:
-            self.object.prepare_ast = spyna.parse(self.object.prepare)
+            self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         else:
             self.object.prepare_ast = ""
         self.object.save()
@@ -2455,7 +2456,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
         else:
             self.object.level = self.object.level_given
         if self.object.prepare:
-            self.object.prepare_ast = spyna.parse(self.object.prepare)
+            self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         else:
             self.object.prepare_ast = ""
         self.object.ref = ", ".join(model_ref.values_list("metadata__name", flat=True)) if model_ref else ""
@@ -2661,7 +2662,7 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
         self.object.version = 1
         self.object.level_given = self.object.level
         if self.object.prepare:
-            self.object.prepare_ast = spyna.parse(self.object.prepare)
+            self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         else:
             self.object.prepare_ast = ""
         if self.object.type == "ref":
@@ -2792,7 +2793,7 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
         self.object.level_given = self.object.level
         self.object.status = form.cleaned_data.get("status") or form.initial.get("status")
         if self.object.prepare:
-            self.object.prepare_ast = spyna.parse(self.object.prepare)
+            self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         else:
             self.object.prepare_ast = ""
         if self.object.type == "ref":
@@ -3016,7 +3017,7 @@ class ParamCreateView(PermissionRequiredMixin, CreateView):
         self.object.uuid = str(uuid.uuid4())
         self.object.version = 1
         self.object.ref = self.object.name
-        self.object.prepare_ast = spyna.parse(self.object.prepare)
+        self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         self.object.save()
 
         # Save history
@@ -3079,7 +3080,7 @@ class ParamUpdateView(PermissionRequiredMixin, UpdateView):
 
         self.object.version += 1
         self.object.ref = self.object.name
-        self.object.prepare_ast = spyna.parse(self.object.prepare)
+        self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         self.object.save()
 
         # Save history
@@ -4529,7 +4530,7 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
         self.object.version = 1
         self.object.level_given = self.object.level
         if self.object.prepare:
-            self.object.prepare_ast = spyna.parse(self.object.prepare)
+            self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         else:
             self.object.prepare_ast = ""
 
@@ -4613,7 +4614,7 @@ class ModelScopeUpdateView(PermissionRequiredMixin, UpdateView):
         if not self.object.title:
             self.object.title = self.object.ref
         if self.object.prepare:
-            self.object.prepare_ast = spyna.parse(self.object.prepare)
+            self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         else:
             self.object.prepare_ast = ""
         self.object.save()

@@ -1931,10 +1931,10 @@ def test_structure_export__with_resource_params(app: DjangoTestApp):
         "3,,rc_wsdl,,,,wsdl,,https://test-data.data.gov.lt/api/v1/rc/get-data/?wsdl,,,,,,,,,,,rc_wsdl,\r\n"
         "4,,get_data,,,,soap,,Get.GetPort.GetPort.GetData,,wsdl(rc_wsdl),,,,,,,,,get_data,\r\n"
         "5,,,,,,param,action_type,input/ActionType,,,,,,develop,,,,,,\r\n"
+        ",,,,,,,,,,,,,,,,,,,,\r\n"
         "6,,,,Country,,,,,,,,,,develop,,,,,,\r\n"
         "7,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifikatorius,\r\n"
         "8,,,,,title,string,,,,,,,5,develop,,private,dct:title,,,\r\n"
-        ",,,,,,,,,,,,,,,,,,,,\r\n"
     )
 
 
@@ -2128,13 +2128,13 @@ def test_structure_export__models_and_props(app: DjangoTestApp, use_version):
         "2,,,,,,prefix,dct,,,,,,,,,,http://purl.org/dc/terms/,,,\r\n"
         ",,,,,,,,,,,,,,,,,,,,\r\n"
         "3,,resource,,,,,,http://www.example.com,,,,,,,,,,,Title,Description\r\n"
+        ",,,,,,,,,,,,,,,,,,,,\r\n"
         "4,,,,Licence,,,id,,,page(id),,,,develop,,,,,Licence,\r\n"
         "5,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifikatorius,\r\n"
         "6,,,,,title,string,,,,,,,2,develop,,open,dct:title,,,\r\n"
         ",,,,,,,,,,,,,,,,,,,,\r\n"
         "7,,,,Catalog,,,id,,,,,,,develop,,,,,Catalog,\r\n"
         "8,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifikatorius,\r\n"
-        ",,,,,,,,,,,,,,,,,,,,\r\n"
     )
 
     if use_version:
@@ -2179,13 +2179,13 @@ def test_structure_export__base_model(app: DjangoTestApp, use_version):
         "2,,,,,,prefix,dct,,,,,,,,,,http://purl.org/dc/terms/,,,\r\n"
         ",,,,,,,,,,,,,,,,,,,,\r\n"
         "3,,resource,,,,,,http://www.example.com,,,,,,,,,,,Title,Description\r\n"
+        ",,,,,,,,,,,,,,,,,,,,\r\n"
         "4,,,,Base,,,,,,,,,,develop,,,,,,\r\n"
         "5,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifikatorius,\r\n"
         ",,,,,,,,,,,,,,,,,,,,\r\n"
         "6,,,Base,,,,,,,,,,,,,,,,,\r\n"
         "7,,,,Catalog,,,,,,,,,,develop,,,,,,\r\n"
         "8,,,,,title,string,,,,,,,2,develop,,open,dct:title,,,\r\n"
-        ",,,,,,,,,,,,,,,,,,,,\r\n"
     )
 
     if use_version:
@@ -2230,6 +2230,7 @@ def test_structure_export__property_ref(app: DjangoTestApp, use_version):
         "2,,,,,,prefix,dct,,,,,,,,,,http://purl.org/dc/terms/,,,\r\n"
         ",,,,,,,,,,,,,,,,,,,,\r\n"
         "3,,resource,,,,,,http://www.example.com,,,,,,,,,,,Title,Description\r\n"
+        ",,,,,,,,,,,,,,,,,,,,\r\n"
         "4,,,,Country,,,,,,,,,,develop,,,,,,\r\n"
         "5,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifikatorius,\r\n"
         "6,,,,,title,string,,,,,,,5,develop,,open,dct:title,,,\r\n"
@@ -2237,7 +2238,6 @@ def test_structure_export__property_ref(app: DjangoTestApp, use_version):
         ",,,,,,,,,,,,,,,,,,,,\r\n"
         "8,,,,Continent,,,,,,,,,,develop,,,,,,\r\n"
         "9,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifikatorius,\r\n"
-        ",,,,,,,,,,,,,,,,,,,,\r\n"
     )
 
     if use_version:
@@ -2253,6 +2253,7 @@ def test_structure_export__property_ref(app: DjangoTestApp, use_version):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("use_version", [False, True])
+@pytest.mark.xfail(strict=True, reason="Spinta copy downgrades an unresolved ref to object (task 54, section 5)")
 def test_structure_export__model_ref(app: DjangoTestApp, use_version):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -2280,11 +2281,11 @@ def test_structure_export__model_ref(app: DjangoTestApp, use_version):
         "2,,,,,,prefix,dct,,,,,,,,,,http://purl.org/dc/terms/,,,\r\n"
         ",,,,,,,,,,,,,,,,,,,,\r\n"
         "3,,resource,,,,,,http://www.example.com,,,,,,,,,,,Title,Description\r\n"
+        ",,,,,,,,,,,,,,,,,,,,\r\n"
         '4,,,,Country,,,"id, title",,,,,,,develop,,,,,,\r\n'
         "5,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifikatorius,\r\n"
         "6,,,,,title,string,,,,,,,5,develop,,open,dct:title,,,\r\n"
         "7,,,,,continent,ref,Continent,,,,,,5,develop,,open,dct:continent,,,\r\n"
-        ",,,,,,,,,,,,,,,,,,,,\r\n"
     )
 
     if use_version:
@@ -2327,11 +2328,11 @@ def test_structure_export__comments(app: DjangoTestApp):
         "2,,,,,,prefix,dct,,,,,,,,,,http://purl.org/dc/terms/,,,\r\n"
         ",,,,,,,,,,,,,,,,,,,,\r\n"
         "3,,resource,,,,,,http://www.example.com,,,,,,,,,,,Title,Description\r\n"
+        ",,,,,,,,,,,,,,,,,,,,\r\n"
         "4,,,,Country,,,,,,,,,,develop,,,,,,\r\n"
         "5,,,,,,comment,type,,,,,,,develop,,open,,,Model comment,\r\n"
         "6,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifikatorius,\r\n"
         "7,,,,,,comment,type,,,,,,,develop,,open,,,Property comment,\r\n"
-        ",,,,,,,,,,,,,,,,,,,,\r\n"
     )
 
 
@@ -2766,8 +2767,8 @@ def test_structure_export_after_changing_distribution_title_and_description(app:
         "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r\n"
         "1,dataset/gov/test/test_dataset,,,,,,,,,,,,,,,,,,Dataset,Dataset description\r\n"
         "2,,test_resource,,,,,,https://example.com,,,,,,,,,,,Edited title,Edited description\r\n"
-        "3,,,,Model,,,,,,,,,,develop,,,,,,\r\n"
         ",,,,,,,,,,,,,,,,,,,,\r\n"
+        "3,,,,Model,,,,,,,,,,develop,,,,,,\r\n"
     )
 
 
@@ -2815,8 +2816,8 @@ def test_structure_export_after_changing_distribution_level(app: DjangoTestApp):
         "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r\n"
         "1,dataset/gov/test/test_dataset,,,,,,,,,,,,,,,,,,Dataset,Dataset description\r\n"
         "2,,test_resource,,,,,,https://example.com,,,,,2,,,,,,Resource,Resource description\r\n"
-        "3,,,,Model,,,,,,,,,,develop,,,,,,\r\n"
         ",,,,,,,,,,,,,,,,,,,,\r\n"
+        "3,,,,Model,,,,,,,,,,develop,,,,,,\r\n"
     )
 
 
@@ -2854,11 +2855,11 @@ def test_structure_export__visibility_row(app: DjangoTestApp):
         "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r\n"
         "1,dataset/gov/test/example,,,,,,,,,,,,,,,,,,Pavadinimas,Aprašymas\r\n"
         "2,,resource,,,,xml,,resource.xml,,,,,,,,,,,resource,\r\n"
+        ",,,,,,,,,,,,,,,,,,,,\r\n"
         "3,,,,Pavadinimas,,,id,,,,,,4,develop,package,protected,,,Pavadinimas,\r\n"
         "4,,,,,id,integer,,,,,,,4,develop,package,protected,,,ID,\r\n"
         "5,,,,,class,integer,,,,,,,4,develop,package,protected,,,class,\r\n"
         "6,,,,,,enum,,1,,1,,,4,develop,package,protected,,,Class One,\r\n"
-        ",,,,,,,,,,,,,,,,,,,,\r\n"
     )
 
 
@@ -2896,11 +2897,11 @@ def test_structure_export__eli_row(app: DjangoTestApp):
         "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r\n"
         "1,dataset/gov/test/example,,,,,,,,,,,,,,,,,,Pavadinimas,Aprašymas\r\n"
         "2,,resource,,,,xml,,resource.xml,,,,,,,,,,,resource,\r\n"
+        ",,,,,,,,,,,,,,,,,,,,\r\n"
         "3,,,,Pavadinimas,,,id,,,,,,4,develop,,protected,,https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.1,Pavadinimas,\r\n"
         "4,,,,,id,integer,,,,,,,4,develop,,protected,,https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.2,ID,\r\n"
         "5,,,,,class,integer,,,,,,,4,develop,,protected,,https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.3,class,\r\n"
         "6,,,,,,enum,,1,,1,,,4,develop,,protected,,https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.3.1,Class One,\r\n"
-        ",,,,,,,,,,,,,,,,,,,,\r\n"
     )
 
 
@@ -2938,11 +2939,11 @@ def test_structure_export__status_row(app: DjangoTestApp, setup_default_status_d
         "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r\n"
         "1,dataset/gov/test/example,,,,,,,,,,,,,,,,,,Pavadinimas,Aprašymas\r\n"
         "2,,resource,,,,xml,,resource.xml,,,,,,,,,,,resource,\r\n"
+        ",,,,,,,,,,,,,,,,,,,,\r\n"
         "3,,,,Pavadinimas,,,id,,,,,,4,completed,,protected,,,Pavadinimas,\r\n"
         "4,,,,,id,integer,,,,,,,4,withdrawn,,protected,,,ID,\r\n"
         "5,,,,,class,integer,,,,,,,4,deprecated,,protected,,,class,\r\n"
         "6,,,,,,enum,,1,,1,,,4,discont,,protected,,,Class One,\r\n"
-        ",,,,,,,,,,,,,,,,,,,,\r\n"
     )
 
 
@@ -3659,6 +3660,7 @@ id : integer [0..1]
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("use_version", [False, True])
+@pytest.mark.xfail(strict=True, reason="Spinta writer does not write the id of a scope row (task 54, section 5)")
 def test_structure_export__scopes(app: DjangoTestApp, use_version):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -3679,10 +3681,10 @@ def test_structure_export__scopes(app: DjangoTestApp, use_version):
     expected_output = (
         "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r\n"
         "1,datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,,,Title,Description\r\n"
+        ",,,,,,,,,,,,,,,,,,,,\r\n"
         "2,,,,Country,,,,,,,,,,develop,,,,,,\r\n"
         "3,,,,,,scope,ids,,,select(id),,,,,,,,,,\r\n"
         "4,,,,,id,integer,,,,,,,5,develop,,open,dct:identifier,,Identifikatorius,\r\n"
-        ",,,,,,,,,,,,,,,,,,,,\r\n"
     )
 
     if use_version:

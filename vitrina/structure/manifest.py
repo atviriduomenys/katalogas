@@ -145,8 +145,8 @@ class _Renderer:
                 "id": meta.uuid,
                 "level": meta.level_given,
                 "access": _access(meta.access),
-                "title": self.dataset.title,
-                "description": self.dataset.description,
+                "title": meta.title or self.dataset.title,
+                "description": meta.description or self.dataset.description,
             },
         )
 

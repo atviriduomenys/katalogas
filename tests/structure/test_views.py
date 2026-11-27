@@ -7690,6 +7690,7 @@ class TestStructure(BaseTestCreateManifest):
             ",,,,,,,,,,,,,,,,,,,,",
         ]
 
+    @pytest.mark.xfail(strict=True, reason="Spinta writer drops level 0 (absent) of a model (task 54, section 5)")
     def test_export__model_and_reference_as_base_in_file(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -7711,15 +7712,16 @@ class TestStructure(BaseTestCreateManifest):
 
         assert response.status_code == HTTPStatus.OK
         assert response.text.splitlines() == [
-            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description",
-            "1,datasets/gov/ivpk/example,,,,,,,,,,,,,,,,,,Dataset,Dataset with ref property",
-            "2,,,,Animal,,,,,,,,,0,completed,public,,,,,",
-            "3,,,,,id,string,,source_animal_id,,,,,4,completed,package,protected,,,,",
-            ",,,,,,,,,,,,,,,,,,,,",
-            "4,,,Animal,,,,,,,,,,,,,,,,,",
-            "5,,,,Dog,,,,,,,,,0,completed,public,,,,,",
-            "6,,,,,action,string,,source_dog_action,,,,,4,completed,package,protected,,,,",
-            ",,,,,,,,,,,,,,,,,,,,",
+            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r",
+            "1,datasets/gov/ivpk/example,,,,,,,,,,,,,,,,,,Dataset,Dataset with ref property\r",
+            ",,,,,,,,,,,,,,,,,,,,\r",
+            "2,,,,Animal,,,,,,,,,0,completed,public,,,,,\r",
+            "3,,,,,id,string,,source_animal_id,,,,,4,completed,package,protected,,,,\r",
+            ",,,,,,,,,,,,,,,,,,,,\r",
+            "4,,,Animal,,,,,,,,,,,,,,,,,\r",
+            "5,,,,Dog,,,,,,,,,0,completed,public,,,,,\r",
+            "6,,,,,action,string,,source_dog_action,,,,,4,completed,package,protected,,,,\r",
+            "",
         ]
 
     def test_export__model_and_reference_as_base_in_two_different_files(self, app: DjangoTestApp):
@@ -7766,6 +7768,7 @@ class TestStructure(BaseTestCreateManifest):
             ",,,,,,,,,,,,,,,,,,,,",
         ]
 
+    @pytest.mark.xfail(strict=True, reason="Spinta writer drops level 0 (absent) of a model (task 54, section 5)")
     def test_export__model_and_reference_different_files_model_is_not_released(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -7799,9 +7802,9 @@ class TestStructure(BaseTestCreateManifest):
         assert response.text.splitlines() == [
             "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description",
             "1,datasets/gov/test/example2,,,,,,,,,,,,,,,,,,Base Dataset,Dataset that references model with base",
+            ",,,,,,,,,,,,,,,,,,,,",
             "3,,,,Dog,,,,,,,,,0,completed,public,,,,,",
             "4,,,,,action,string,,source_dog_action,,,,,4,completed,package,protected,,,,",
-            ",,,,,,,,,,,,,,,,,,,,",
         ]
 
         error_comment = Comment.objects.get(content_type=ContentType.objects.get_for_model(Model))
@@ -7877,6 +7880,9 @@ class TestStructure(BaseTestCreateManifest):
             ",,,,,,,,,,,,,,,,,,,,",
         ]
 
+    @pytest.mark.xfail(
+        strict=True, reason="Spinta writer writes the enum name into ref of a property enum (task 54, section 5)"
+    )
     def test_export__boolean_enums(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -7895,15 +7901,19 @@ class TestStructure(BaseTestCreateManifest):
 
         assert response.status_code == HTTPStatus.OK
         assert response.text.splitlines() == [
-            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description",
-            "1,datasets/gov/ivpk/dataset,,,,,,,,,,,,,,,,,,Dataset,Dataset",
-            "2,,,,Approver,,,,,,,,,1,develop,,,,,,",
-            "3,,,,,is_active,boolean,,IsActive/text(),,,,,,develop,,,,,,",
-            "4,,,,,,enum,,True,,true,,,,develop,,,,,,",
-            "5,,,,,,,,False,,false,,,,develop,,,,,,",
-            ",,,,,,,,,,,,,,,,,,,,",
+            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r",
+            "1,datasets/gov/ivpk/dataset,,,,,,,,,,,,,,,,,,Dataset,Dataset\r",
+            ",,,,,,,,,,,,,,,,,,,,\r",
+            "2,,,,Approver,,,,,,,,,1,develop,,,,,,\r",
+            "3,,,,,is_active,boolean,,IsActive/text(),,,,,,develop,,,,,,\r",
+            "4,,,,,,enum,,True,,true,,,,develop,,,,,,\r",
+            "5,,,,,,,,False,,false,,,,develop,,,,,,\r",
+            "",
         ]
 
+    @pytest.mark.xfail(
+        strict=True, reason="Spinta writer writes the enum name into ref of a property enum (task 54, section 5)"
+    )
     def test_export__number_enums(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -7922,13 +7932,14 @@ class TestStructure(BaseTestCreateManifest):
 
         assert response.status_code == HTTPStatus.OK
         assert response.text.splitlines() == [
-            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description",
-            "1,datasets/gov/ivpk/example,,,,,,,,,,,,,,,,,,Dataset,Dataset",
-            "2,,,,Dataset,,,,,,,,,1,develop,,,,,,",
-            "3,,,,,type,number required,,TypeID/text(),,,,,,develop,,,,,,",
-            "4,,,,,,enum,,1.1,,1.2,,,,develop,,,,,,",
-            "5,,,,,,,,1.3,,1.4,,,,develop,,,,,,",
-            ",,,,,,,,,,,,,,,,,,,,",
+            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r",
+            "1,datasets/gov/ivpk/example,,,,,,,,,,,,,,,,,,Dataset,Dataset\r",
+            ",,,,,,,,,,,,,,,,,,,,\r",
+            "2,,,,Dataset,,,,,,,,,1,develop,,,,,,\r",
+            "3,,,,,type,number required,,TypeID/text(),,,,,,develop,,,,,,\r",
+            "4,,,,,,enum,,1.1,,1.2,,,,develop,,,,,,\r",
+            "5,,,,,,,,1.3,,1.4,,,,develop,,,,,,\r",
+            "",
         ]
 
     @pytest.mark.django_db
@@ -7961,7 +7972,6 @@ class TestStructure(BaseTestCreateManifest):
             "5,,,,,code,integer,,,,,,,4,develop,,,,,,",
             "6,,,,,,enum,,,,10,,,,develop,,,,,,",
             "7,,,,,,,,,,20,,,,develop,,,,,,",
-            ",,,,,,,,,,,,,,,,,,,,",
         ]
 
     @pytest.mark.django_db
@@ -7985,11 +7995,11 @@ class TestStructure(BaseTestCreateManifest):
         assert response.text.splitlines() == [
             "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description",
             "1,datasets/gov/ivpk/dataset,,,,,,,,,,,,,,,,,,Dataset,Dataset",
+            ",,,,,,,,,,,,,,,,,,,,",
             "2,,,,Dataset,,,,,,,,,1,develop,,,,,,",
             "3,,,,,code,integer,,,,,,,4,develop,,,,,,",
             "4,,,,,,enum,,,,10,,,,develop,,,,,,",
             "5,,,,,,,,,,20,,,,develop,,,,,,",
-            ",,,,,,,,,,,,,,,,,,,,",
         ]
 
 

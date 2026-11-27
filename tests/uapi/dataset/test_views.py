@@ -22,7 +22,8 @@ from vitrina.orgs.factories import OrganizationFactory
 from vitrina.orgs.models import Organization
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import MetadataFactory
-from vitrina.structure.models import Metadata
+from vitrina.structure.manifest_build import build_manifest
+from vitrina.structure.models import Manifest, Metadata
 from vitrina.structure.services import create_structure_objects
 from vitrina.uapi.serializers.uapi_serializers import TYPE_PREFIX_TO_REMOVE
 
@@ -1070,6 +1071,35 @@ class TestActionUploadDatasetStructure:
 
 
 class TestActionGetDatasetStructure:
+    def test_manifest_spinta_cannot_write_is_a_conflict(
+        self,
+        app: DjangoTestApp,
+        dataset: Dataset,
+        dsa: str,
+        url_dataset_structure: str,
+        valid_token: str,
+    ):
+        structure = DatasetStructureFactory(
+            dataset=dataset,
+            file=FilerFileFactory(file=FileField(filename=f"dataset_{dataset.id}_structure.csv", data=dsa)),
+        )
+        dataset.current_structure = structure
+        dataset.save()
+        version = create_structure_objects(structure)
+        build_manifest(version)
+        doc = Manifest.objects.get(version=version).document
+        next(iter(doc["property"].values()))["given"]["type"] = "nosuchtype"
+        Manifest.objects.filter(version=version).update(document=doc)
+
+        response = app.get(
+            url_dataset_structure,
+            extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
+            expect_errors=True,
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert response.json["detail"].startswith("Spinta cannot write this Manifest as CSV")
+
     def test_success(
         self,
         app: DjangoTestApp,

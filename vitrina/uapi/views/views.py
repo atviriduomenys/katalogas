@@ -25,7 +25,7 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.smart_contracts import AgreementStatuses
 from vitrina.smart_contracts.models import Agreement
 from vitrina.structure.models import Metadata, Version
-from vitrina.structure.manifest_build import structure_csv
+from vitrina.structure.manifest_build import ManifestNotExportable, structure_csv
 from vitrina.structure.services import create_structure_objects
 from vitrina.uapi import HTTPMethods, PossibleResults
 from vitrina.uapi.models import AgentEnvironment, RequestHistory
@@ -256,7 +256,11 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        response = HttpResponse(structure_csv(dataset.latest_version()), content_type="text/csv")
+        try:
+            content = structure_csv(dataset.latest_version())
+        except ManifestNotExportable as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+        response = HttpResponse(content, content_type="text/csv")
         response["Content-Disposition"] = "attachment; filename=manifest.csv"
         return response
 

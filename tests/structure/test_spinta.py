@@ -126,3 +126,17 @@ def test_check_forwards_arguments(recorder):
 
     assert result == ["sentinel"]
     assert recorder.calls == [("check", ("doc",), {"strict_references": False, "code": "UnresolvedReference"})]
+
+
+def test_export_writes_a_document_with_errors():
+    consumer = adapter.copy(_read("consumer.csv"), "csv")
+    assert [error["code"] for error in adapter.check(consumer)] == ["UnresolvedReference"]
+
+    assert isinstance(adapter.export(consumer, "csv"), bytes)
+
+
+def test_export_returns_none_when_spinta_cannot_write_a_table():
+    doc = adapter.copy(_read("provider.csv"), "csv")
+    next(iter(doc["property"].values()))["given"]["type"] = "nosuchtype"
+
+    assert adapter.export(doc, "csv") is None

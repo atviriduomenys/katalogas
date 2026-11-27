@@ -79,7 +79,7 @@ from vitrina.structure.models import (
 )
 from vitrina.structure.models import Version as _Version
 from vitrina.structure import spinta as spinta_adapter
-from vitrina.structure.manifest_build import ready_manifest, start_manifest_job
+from vitrina.structure.manifest_build import ManifestNotExportable, export_csv, ready_manifest, start_manifest_job
 from vitrina.structure.services import (
     get_data_from_spinta,
     _get_manifest_datasets_to_process,
@@ -1770,6 +1770,10 @@ def _manifest_status_redirect(request: HttpRequest, version: _Version) -> HttpRe
     return redirect(f"{status_url}?{urlencode({'next': request.get_full_path()})}")
 
 
+def _not_exportable(exc: ManifestNotExportable) -> HttpResponse:
+    return HttpResponse(str(exc), status=409, content_type="text/plain; charset=utf-8")
+
+
 class DatasetStructureExportView(DatasetStructureMixin, PermissionRequiredMixin, View):
     def has_permission(self):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
@@ -1788,7 +1792,11 @@ class DatasetStructureExportView(DatasetStructureMixin, PermissionRequiredMixin,
             else "dsa_manifest.csv"
         )
 
-        response = HttpResponse(spinta_adapter.copy(manifest.document, "csv"), content_type="text/csv")
+        try:
+            content = export_csv(manifest.document)
+        except ManifestNotExportable as exc:
+            return _not_exportable(exc)
+        response = HttpResponse(content, content_type="text/csv")
         response["Content-Disposition"] = f"attachment; filename={filename}"
         return response
 
@@ -1803,7 +1811,10 @@ class DatasetStructureExportOpenAPIView(DatasetStructureMixin, PermissionRequire
         if manifest is None:
             return _manifest_status_redirect(request, version)
 
-        manifest_stream = StringIO(spinta_adapter.copy(manifest.document, "csv").decode("utf-8"))
+        try:
+            manifest_stream = StringIO(export_csv(manifest.document).decode("utf-8"))
+        except ManifestNotExportable as exc:
+            return _not_exportable(exc)
         main_dataset_name = self._get_main_dataset_name(manifest_stream, self.dataset)
 
         manifest_stream.seek(0)

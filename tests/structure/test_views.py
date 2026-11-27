@@ -58,8 +58,10 @@ from vitrina.structure.models import (
     Base,
     PropertyList,
     UMLDiagram,
+    Manifest,
 )
 from vitrina.datasets.structure import read
+from vitrina.structure.manifest_build import build_manifest
 from vitrina.structure.services import create_structure_objects, generate_mermaid_diagram
 from vitrina.users.factories import UserFactory
 from vitrina.structure.models import Version as _Version
@@ -9101,3 +9103,25 @@ class TestModelScopeDelete:
 
         assert post_resp.status_code == HTTPStatus.FOUND
         assert ModelScope.objects.filter(pk=scope.pk).exists()
+
+
+class TestExportNotWritable(BaseTestCreateManifest):
+    @pytest.mark.parametrize("url_name", ["dataset-structure-export", "dataset-structure-export-openapi"])
+    def test_export__409_when_spinta_cannot_write_the_manifest(self, app: DjangoTestApp, url_name: str):
+        app.set_user(UserFactory(is_staff=True))
+        manifest = (
+            "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
+            "1,datasets/gov/ivpk/dataset,,,,,,,,,,,,,,,,,\n"
+            ",,,,Country,,,,,,,,,,,,,,\n"
+            ",,,,,id,integer,,,,5,,,open,dct:identifier,,Identifikatorius,,\n"
+        )
+        dataset = self._create_manifest(manifest, "Dataset", "Dataset")
+        version = dataset.latest_version()
+        build_manifest(version)
+        doc = Manifest.objects.get(version=version).document
+        next(iter(doc["property"].values()))["given"]["type"] = "nosuchtype"
+        Manifest.objects.filter(version=version).update(document=doc)
+
+        response = app.get(reverse(url_name, args=[dataset.pk, version.pk]), expect_errors=True)
+
+        assert response.status_code == HTTPStatus.CONFLICT

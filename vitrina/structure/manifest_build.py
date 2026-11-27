@@ -52,10 +52,24 @@ def ready_manifest(version: Version) -> Manifest | None:
     return manifest
 
 
+class ManifestNotExportable(Exception):
+    """Spinta cannot write the Manifest as CSV, because one of its elements has no table form."""
+
+
 def structure_csv(version: Version) -> bytes:
     """The CSV of the Manifest of `version`. Builds the Manifest now if it is not current, for callers that cannot redirect."""
     manifest = ready_manifest(version) or build_manifest(version)
-    return spinta_adapter.copy(manifest.document, "csv")
+    return export_csv(manifest.document)
+
+
+def export_csv(document: dict[str, Any]) -> bytes:
+    """The CSV of a stored Manifest document. Raises `ManifestNotExportable` when Spinta cannot write it."""
+    text = spinta_adapter.export(document, "csv")
+    if text is None:
+        raise ManifestNotExportable(
+            "Spinta cannot write this Manifest as CSV, because one of its elements has no table form."
+        )
+    return text
 
 
 def start_manifest_job(version: Version) -> str | None:

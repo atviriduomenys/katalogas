@@ -8,7 +8,7 @@ from tests.structure.test_manifest import _version
 from vitrina.comments.models import Comment
 from vitrina.structure import spinta as adapter
 from vitrina.structure.manifest import render_manifest
-from vitrina.structure.manifest_build import build_manifest
+from vitrina.structure.manifest_build import ManifestNotExportable, build_manifest, structure_csv
 from vitrina.structure.models import Manifest, Metadata
 
 BASIC = ("models_properties_enums", "datasets/gov/golden/basic", "Basic", "Basic description")
@@ -115,3 +115,24 @@ def test_build_manifest__rebuild_after_fix_removes_the_structure_errors():
     build_manifest(version)
 
     assert _structure_errors(version) == []
+
+
+@pytest.mark.django_db
+def test_structure_csv__keeps_the_output_when_the_manifest_has_errors():
+    version = _version(*BASIC)
+    _break_reference(version)
+    build_manifest(version)
+
+    assert structure_csv(version).startswith(b"id,dataset,")
+
+
+@pytest.mark.django_db
+def test_structure_csv__raises_when_spinta_cannot_write_an_element():
+    version = _version(*BASIC)
+    build_manifest(version)
+    doc = Manifest.objects.get(version=version).document
+    next(iter(doc["property"].values()))["given"]["type"] = "nosuchtype"
+    Manifest.objects.filter(version=version).update(document=doc)
+
+    with pytest.raises(ManifestNotExportable):
+        structure_csv(version)

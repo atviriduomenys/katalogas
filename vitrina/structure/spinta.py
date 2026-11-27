@@ -30,6 +30,18 @@ def copy(
     return _spinta.copy(manifest, format, **options)
 
 
+def export(manifest: Manifests, format: WriteFormat) -> bytes | str | None:
+    """`Spinta.copy` for an export. Its errors are not reported: the Manifest job checks them on import (6.5).
+
+    `None` when Spinta cannot write a table, because one of its elements has no table form.
+    """
+    return _spinta.copy(manifest, format, on_error=_ignore_error)
+
+
+def _ignore_error(error: ManifestError, raised: bool) -> None:
+    """`on_error` that drops the errors of an export."""
+
+
 def check(manifest: Manifests, **options: Any) -> list[ManifestError]:
     """`Spinta.check`: the errors of a `simple` document, without a backend."""
     return _spinta.check(manifest, **options)

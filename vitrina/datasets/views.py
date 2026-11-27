@@ -162,6 +162,7 @@ from vitrina.statistics.models import DatasetStats, ModelDownloadStats
 from vitrina.statistics.views import StatsMixin
 from vitrina.structure.models import Metadata, Property, Model
 from vitrina.structure.services import (
+    create_draft,
     create_structure_objects,
     get_model_name,
     get_allowed_visibilities,
@@ -1054,12 +1055,7 @@ class DatasetCreateView(
         dataset_name = form.cleaned_data.get("name", "") or generate_unique_dataset_name(
             self.object.organization, self.object
         )
-        draft_metadata_version = _Version.objects.create(
-            dataset=self.object,
-            version=1,
-            status=VersionStatus.DRAFT,
-            draft=True,
-        )
+        draft_metadata_version = create_draft(self.object)
         Metadata.objects.create(
             uuid=str(uuid.uuid4()),
             dataset=self.object,

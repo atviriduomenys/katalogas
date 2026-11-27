@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 
 import requests
-from django.db.models import Q, Prefetch, QuerySet
+from django.db.models import Max, Q, Prefetch, QuerySet
 from pyproj import Transformer
 
 import vitrina.datasets.structure as struct
@@ -37,6 +37,7 @@ from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import spyna
 from vitrina.structure.helpers import get_type_repr
+from vitrina.structure.semver import VersionNumber
 from vitrina.structure.models import (
     Metadata,
     Model,
@@ -48,6 +49,8 @@ from vitrina.structure.models import (
     Param,
     ParamItem,
     Base,
+    Manifest,
+    ManifestState,
     Version,
     VersionStatus,
     MetadataVersion,
@@ -140,6 +143,57 @@ def open_root_draft(dataset: Dataset) -> Version | None:
     return Version.objects.filter(dataset=dataset, draft=True, parent__isnull=True).first()
 
 
+def latest_released_version(dataset: Dataset) -> Version | None:
+    """The released version with the highest number (spec 5.2). Drafts are never a default parent."""
+    return dataset.dataset_version.filter(draft=False).order_by("-major", "-minor", "-patch", "-id").first()
+
+
+def create_draft(resource: Dataset, parent: Version | None = None) -> Version:
+    """The open draft of `resource` on `parent`, created if there is none (spec 5.2, 6.2).
+
+    `parent=None` is the root draft when `resource` has no released version, else the latest released version.
+    An explicit parent must be a released version of `resource`.
+    """
+    with transaction.atomic():
+        # Locks the resource, so two requests cannot create the same draft.
+        Dataset.objects.select_for_update().get(pk=resource.pk)
+        if parent is None:
+            parent = latest_released_version(resource)
+        elif parent.dataset_id != resource.pk or parent.draft:
+            raise ValueError(f"Version {parent.pk} is not a released version of dataset {resource.pk}.")
+        if parent is None:
+            return open_root_draft(resource) or _new_draft(resource, None)
+        return Version.objects.filter(parent=parent, draft=True).first() or _new_draft(resource, parent)
+
+
+def _new_draft(resource: Dataset, parent: Version | None) -> Version:
+    """A draft with no elements yet. It takes the parent's numbers, base and Manifest."""
+    number = parent.number if parent else VersionNumber(0, 0, 0)
+    last_legacy_number = resource.dataset_version.aggregate(last=Max("version"))["last"] or 0
+    draft = Version.objects.create(
+        dataset=resource,
+        parent=parent,
+        draft=True,
+        status=VersionStatus.DRAFT,
+        version=last_legacy_number + 1,
+        major=number.major,
+        minor=number.minor,
+        patch=number.patch,
+        base_id=parent.base_id if parent else None,
+    )
+    if parent is not None and (parent_manifest := Manifest.objects.filter(version=parent).first()):
+        if parent_manifest.state == ManifestState.DONE:
+            Manifest.objects.create(
+                version=draft,
+                document=parent_manifest.document,
+                spinta_version=parent_manifest.spinta_version,
+                built_at=parent_manifest.built_at,
+                stale=False,
+                state=ManifestState.DONE,
+            )
+    return draft
+
+
 def _ensure_draft(version: Version) -> None:
     if not version.draft:
         raise FrozenVersionError(f"Version {version.pk} is not a draft; only drafts can be changed.")
@@ -174,17 +228,7 @@ def _create_structure_objects(structure: DatasetStructure, metadata_version: Ver
                     errors = state.errors
                 else:
                     if not metadata_version:
-                        metadata_version = open_root_draft(structure.dataset)
-                    if not metadata_version:
-                        latest_version = structure.dataset.latest_version()
-                        max_version = latest_version.version if latest_version else 0
-
-                        metadata_version = Version.objects.create(
-                            dataset=structure.dataset,
-                            status=VersionStatus.DRAFT,
-                            draft=True,
-                            version=max_version + 1,
-                        )
+                        metadata_version = create_draft(structure.dataset)
                     existing_structure_comments = list(
                         Comment.objects.filter(content_type=ct, object_id=structure.pk, type=Comment.STRUCTURE).only(
                             "pk", "object_id"

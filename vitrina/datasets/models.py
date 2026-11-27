@@ -966,7 +966,8 @@ class Dataset(Resource):
         return categories
 
     def latest_version(self) -> Version:
-        return self.dataset_version.order_by("-version").first()
+        """The version with the highest number, drafts included (spec 6.2). A draft ties with its parent and wins by id."""
+        return self.dataset_version.order_by("-major", "-minor", "-patch", "-id").first()
 
     @property
     def formats(self):

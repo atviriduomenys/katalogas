@@ -9,8 +9,8 @@ from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
 
 from vitrina.datasets.helpers import generate_unique_dataset_name
-from vitrina.structure import VersionStatus
-from vitrina.structure.models import Version as _Version, Metadata
+from vitrina.structure.models import Metadata
+from vitrina.structure.services import create_draft
 
 from django.utils.translation import gettext_lazy as _
 from reversion import set_user
@@ -254,12 +254,7 @@ class PostDatasetSerializer(DatasetSerializer):
             instance.category.add(*categories)
             instance.tags.add(*keywords)
 
-        draft_metadata_version = _Version.objects.create(
-            dataset=instance,
-            version=1,
-            status=VersionStatus.DRAFT,
-            draft=True,
-        )
+        draft_metadata_version = create_draft(instance)
         dataset_name = generate_unique_dataset_name(instance.organization, instance)
         Metadata.objects.create(
             uuid=str(uuid.uuid4()),

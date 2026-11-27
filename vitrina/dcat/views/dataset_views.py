@@ -54,9 +54,8 @@ from vitrina.dcat.forms.dataset_forms import (
 from vitrina.identifiers.models import Agency, Identifier
 from vitrina.orgs.models import Organization
 from vitrina.orgs.services import Action, has_perm
-from vitrina.structure import VersionStatus
-from vitrina.structure.models import Version as _Version, Metadata
-from vitrina.structure.services import get_model_name
+from vitrina.structure.models import Metadata
+from vitrina.structure.services import create_draft, get_model_name
 
 
 DCAT_SUBCLASS_FORM_MAP = {
@@ -297,12 +296,7 @@ class DcatDatasetCreateView(
             self.object.information_system_publishers.set(form.cleaned_data.get("information_system_publishers") or [])
 
             dataset_name = form.get_dataset_name()
-            draft_metadata_version = _Version.objects.create(
-                dataset=self.object,
-                version=1,
-                status=VersionStatus.DRAFT,
-                draft=True,
-            )
+            draft_metadata_version = create_draft(self.object)
             Metadata.objects.create(
                 uuid=str(uuid.uuid4()),
                 dataset=self.object,

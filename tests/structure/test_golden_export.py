@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from factory.django import FileField
+from faker import Faker
 
 from vitrina.cms.factories import FilerFileFactory
 from vitrina.comments.models import Comment
@@ -30,9 +31,13 @@ GOLDEN_WHITELIST = ["datasets/gov/golden/"]
 
 @pytest.fixture(autouse=True)
 def _seeded_uuids(monkeypatch):
-    """Imported rows without an id get a uuid4; seed it so exported ids are byte-stable."""
+    """Imported rows without an id get a uuid4; seed it so exported ids are byte-stable.
+
+    The open root draft is made by DatasetFactory, whose metadata id is a Faker uuid, so Faker is seeded too.
+    """
     rng = random.Random(0)
     monkeypatch.setattr(uuid, "uuid4", lambda: uuid.UUID(int=rng.getrandbits(128), version=4))
+    Faker.seed(0)
 
 
 def _read_fixture(name: str) -> str:
@@ -125,9 +130,9 @@ def test_golden_export__resource_params():
 
 @pytest.mark.django_db
 def test_golden_export__cross_dataset_reference():
-    _, version = _import("cross_dataset_provider", "datasets/gov/golden/provider", "Provider", "Provider description")
+    _import("cross_dataset_provider", "datasets/gov/golden/provider", "Provider", "Provider description")
     consumer, consumer_version = _import(
-        "cross_dataset_consumer", "datasets/gov/golden/consumer", "Consumer", "Consumer description", version
+        "cross_dataset_consumer", "datasets/gov/golden/consumer", "Consumer", "Consumer description"
     )
     _assert_golden(_export(consumer, consumer_version), "cross_dataset_consumer")
 

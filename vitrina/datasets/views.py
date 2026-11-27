@@ -1058,6 +1058,7 @@ class DatasetCreateView(
             dataset=self.object,
             version=1,
             status=VersionStatus.DRAFT,
+            draft=True,
         )
         Metadata.objects.create(
             uuid=str(uuid.uuid4()),

@@ -135,10 +135,14 @@ class FrozenVersionError(Exception):
     """Raised when a write targets a version that is not a draft."""
 
 
+def open_root_draft(dataset: Dataset) -> Version | None:
+    """The open root draft of `dataset`, if any. A dataset has at most one (spec 6.2)."""
+    return Version.objects.filter(dataset=dataset, draft=True, parent__isnull=True).first()
+
+
 def _ensure_draft(version: Version) -> None:
-    # Task 12 replaces the status check with the `draft` flag.
-    if not version.is_draft():
-        raise FrozenVersionError(f"Version {version.pk} has status {version.status!r}; only drafts can be changed.")
+    if not version.draft:
+        raise FrozenVersionError(f"Version {version.pk} is not a draft; only drafts can be changed.")
 
 
 def create_structure_objects(structure: DatasetStructure, metadata_version: Version = None) -> Version:
@@ -170,12 +174,15 @@ def _create_structure_objects(structure: DatasetStructure, metadata_version: Ver
                     errors = state.errors
                 else:
                     if not metadata_version:
+                        metadata_version = open_root_draft(structure.dataset)
+                    if not metadata_version:
                         latest_version = structure.dataset.latest_version()
                         max_version = latest_version.version if latest_version else 0
 
                         metadata_version = Version.objects.create(
                             dataset=structure.dataset,
                             status=VersionStatus.DRAFT,
+                            draft=True,
                             version=max_version + 1,
                         )
                     existing_structure_comments = list(

@@ -1428,14 +1428,15 @@ def test_structure_with_existing_dataset(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version2 = create_structure_objects(structure)
+    before = Metadata.objects.filter(dataset=structure.dataset).count()
+    create_structure_objects(structure)
     assert list(
         Comment.objects.filter(
             type=Comment.STRUCTURE_ERROR,
             content_type=ContentType.objects.get_for_model(structure),
         ).values_list("body", flat=True)
     ) == ['Duomenų išteklius "datasets/gov/ivpk/adp" jau egzistuoja.']
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=version2).count() == 0
+    assert Metadata.objects.filter(dataset=structure.dataset).count() == before
 
 
 @pytest.mark.django_db
@@ -1464,14 +1465,15 @@ def test_same_manifest_name_blocked_across_two_datasets(app: DjangoTestApp):
     )
     structure2.dataset.current_structure = structure2
     structure2.dataset.save()
-    version2 = create_structure_objects(structure2)
+    before = Metadata.objects.filter(dataset=structure2.dataset).count()
+    create_structure_objects(structure2)
     assert list(
         Comment.objects.filter(
             type=Comment.STRUCTURE_ERROR,
             content_type=ContentType.objects.get_for_model(structure2),
         ).values_list("body", flat=True)
     ) == ['Duomenų išteklius "datasets/gov/ivpk/adp" jau egzistuoja.']
-    assert Metadata.objects.filter(dataset=structure2.dataset, metadata_version=version2).count() == 0
+    assert Metadata.objects.filter(dataset=structure2.dataset).count() == before
 
 
 @pytest.mark.django_db
@@ -1842,9 +1844,12 @@ def test_structure_export__dataset_name(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = VersionFactory(dataset=structure.dataset, major=3, status=VersionStatus.DRAFT)
+    version = VersionFactory(dataset=structure.dataset, status=VersionStatus.DRAFT)
+    version.major = 3
+    version.save()
     create_structure_objects(structure, version)
     version.status = VersionStatus.PRE_RELEASE
+    version.draft = False
     version.save()
     resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, version.pk]))
     assert "datasets/gov/ivpk/adp/3" in resp.text
@@ -2453,12 +2458,15 @@ def test_import_structure_with_wrong_datasets_name(app: DjangoTestApp):
 
     structure.dataset.current_structure = structure
     structure.dataset.save()
+    before = Metadata.objects.filter(
+        dataset=structure.dataset, content_type=ContentType.objects.get_for_model(Dataset)
+    ).count()
     metadata_version = create_structure_objects(structure)
     metadata = Metadata.objects.filter(
         content_type=ContentType.objects.get_for_model(Dataset),
         metadata_version=metadata_version,
     )
-    assert metadata.count() == 0
+    assert metadata.count() == before
     comments = Comment.objects.filter(content_type=ContentType.objects.get_for_model(structure), object_id=structure.pk)
     assert comments.count() == 1
     assert "kodiniame pavadinime gali būti naudojamos tik lotyniškos raidės." in comments[0].body

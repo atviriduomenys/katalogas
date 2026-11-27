@@ -1019,6 +1019,7 @@ class TestActionUploadDatasetStructure:
     ):
         released = dataset.dataset_version.get()
         released.status = VersionStatus.STABLE
+        released.draft = False
         released.save()
         released_rows = list(Metadata.objects.filter(metadata_version=released).values_list("pk", "name"))
 

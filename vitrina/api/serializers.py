@@ -258,6 +258,7 @@ class PostDatasetSerializer(DatasetSerializer):
             dataset=instance,
             version=1,
             status=VersionStatus.DRAFT,
+            draft=True,
         )
         dataset_name = generate_unique_dataset_name(instance.organization, instance)
         Metadata.objects.create(

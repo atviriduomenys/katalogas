@@ -90,6 +90,7 @@ from vitrina.structure.services import (
     get_data_from_spinta_async,
     get_allowed_visibilities,
     build_rql_query,
+    open_root_draft,
 )
 from vitrina.datasets.structure import read as read_structure
 from vitrina.structure.utils import TYPE_CHECKER_MAP
@@ -2262,10 +2263,12 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
     def form_valid(self, form):
         self.object: Metadata = form.save(commit=False)
         if not self.metadata_version:
+            self.metadata_version = open_root_draft(self.dataset)
+        if not self.metadata_version:
             latest_version = self.dataset.latest_version()
             version_number = latest_version.version + 1 if latest_version else 1
             new_draft_version = _Version.objects.create(
-                dataset=self.dataset, status=VersionStatus.DRAFT, version=version_number
+                dataset=self.dataset, status=VersionStatus.DRAFT, draft=True, version=version_number
             )
             self.metadata_version = new_draft_version
         distribution = form.cleaned_data.get("distribution")
@@ -3660,6 +3663,7 @@ class PublishVersionView(PermissionRequiredMixin, CreateView):
         self.new_version = form.save(commit=False)
         self.new_version.dataset = self.dataset
         self.new_version.status = VersionStatus.PRE_RELEASE
+        self.new_version.draft = False
 
         based_on_version = form.cleaned_data.get("related_version")
         if self.new_version.version_type == "MAJOR":

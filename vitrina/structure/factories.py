@@ -4,6 +4,7 @@ import uuid
 from factory.django import DjangoModelFactory
 
 from vitrina.structure import VersionStatus
+from vitrina.structure.services import open_root_draft
 from vitrina.structure.models import (
     Model,
     ModelScope,
@@ -26,14 +27,27 @@ class VersionFactory(DjangoModelFactory):
 
     dataset = factory.SubFactory("vitrina.datasets.factories.DatasetFactory")
     status = VersionStatus.DRAFT
+    draft = factory.LazyAttribute(lambda o: o.status == VersionStatus.DRAFT)
     version = factory.Sequence(lambda n: n + 1)
+
+    @classmethod
+    def _create(cls, model_class, *args, **kwargs):
+        # A dataset has one open root draft, and DatasetFactory already made it: return that one.
+        if kwargs.get("draft") and kwargs.get("parent") is None and (root := open_root_draft(kwargs["dataset"])):
+            return root
+        return super()._create(model_class, *args, **kwargs)
+
+
+def get_or_create_root_draft(dataset) -> Version:
+    """The open root draft of `dataset`, created if there is none."""
+    return open_root_draft(dataset) or VersionFactory(dataset=dataset, status=VersionStatus.DRAFT)
 
 
 class MetadataFactory(DjangoModelFactory):
     class Meta:
         model = Metadata
 
-    uuid = factory.LazyFunction(uuid.uuid4)
+    uuid = factory.LazyFunction(lambda: uuid.uuid4())  # looked up at call time, so tests can seed it
     dataset = factory.SubFactory("vitrina.datasets.factories.DatasetFactory")
     name = factory.Faker("word")
     title = factory.Faker("catch_phrase")
@@ -42,7 +56,7 @@ class MetadataFactory(DjangoModelFactory):
     access = Metadata.OPEN
     visibility = Metadata.UNDEFINED
 
-    metadata_version = factory.SubFactory(VersionFactory, dataset=factory.SelfAttribute("..dataset"))
+    metadata_version = factory.LazyAttribute(lambda o: get_or_create_root_draft(o.dataset))
     type = ""
     ref = ""
     source = ""

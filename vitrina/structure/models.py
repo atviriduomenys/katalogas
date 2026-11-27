@@ -15,6 +15,7 @@ from vitrina.classifiers.models import Status
 from vitrina.models import UUIDBaseModel
 from vitrina.structure import VersionStatus, VersionType, AccessType, UMLDiagramStatus
 from vitrina.structure.helpers import get_type_repr
+from vitrina.structure.semver import VersionNumber
 from vitrina.users.models import User
 from enum import Enum
 
@@ -150,7 +151,9 @@ class Base(models.Model):
     metadata = GenericRelation("Metadata")
     property_list = GenericRelation("PropertyList")
     objects = models.Manager()
-    metadata_version = models.ForeignKey("Version", models.SET_NULL, verbose_name=_("Versija"), null=True, blank=True)
+    metadata_version = models.ForeignKey(
+        "Version", models.SET_NULL, verbose_name=_("Versija"), null=True, blank=True, related_name="bases"
+    )
 
     class Meta:
         db_table = "base"
@@ -557,31 +560,83 @@ class Version(models.Model):
     )
     version = models.IntegerField(_("Versija"), null=True, blank=True)
     created = models.DateTimeField(_("Sukūrimo data"), auto_now_add=True)
-    released = models.DateField(_("Išleidimo data"), null=True, blank=True)
+    released = models.DateTimeField(_("Išleidimo data"), null=True, blank=True)
     description = models.TextField(_("Aprašymas"), null=True, blank=True)
     deployed = models.DateTimeField(_("Įkėlimo į saugyklą data"), null=True, blank=True)
+    discontinued = models.DateField(_("Palaikymo pabaigos data"), null=True, blank=True)
     status = models.CharField(_("Versijos būsena"), max_length=20, choices=VersionStatus.choices, null=True)
     version_type = models.CharField(
         _("Versijos tipas"), max_length=20, choices=VersionType.choices, null=True, blank=True
     )
     external_version = models.CharField(_("Versijos numeris"), max_length=50, null=True, blank=True)
-    major = models.IntegerField(_("Pagrindinis versijos numeris"), null=True, blank=True)
-    minor = models.IntegerField(_("Papildomas versijos numeris"), null=True, blank=True)
-    patch = models.IntegerField(_("Pataisos versijos numeris"), null=True, blank=True)
+    # A draft stores its parent's numbers, the root draft 0.0.0 (spec 5.1).
+    major = models.IntegerField(_("Pagrindinis versijos numeris"), default=0)
+    minor = models.IntegerField(_("Papildomas versijos numeris"), default=0)
+    patch = models.IntegerField(_("Pataisos versijos numeris"), default=0)
+    draft = models.BooleanField(_("Juodraštis"), default=False)
+    parent = models.ForeignKey(
+        "self",
+        models.RESTRICT,
+        verbose_name=_("Tėvinė versija"),
+        related_name="children",
+        null=True,
+        blank=True,
+    )
+    base = models.ForeignKey(
+        "self",
+        models.SET_NULL,
+        verbose_name=_("Bazinė versija"),
+        related_name="based_versions",
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         db_table = "version"
         verbose_name = _("Versija")
         unique_together = (("dataset", "version"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["dataset", "major", "minor", "patch"],
+                condition=Q(draft=False),
+                name="version_unique_released_number",
+            ),
+            models.UniqueConstraint(
+                fields=["parent"],
+                condition=Q(draft=True, parent__isnull=False),
+                name="version_one_open_draft_per_parent",
+            ),
+            models.UniqueConstraint(
+                fields=["dataset"],
+                condition=Q(draft=True, parent__isnull=True),
+                name="version_one_root_draft",
+            ),
+        ]
 
     def get_absolute_url(self):
         return reverse("version-detail", kwargs={"pk": self.dataset.pk, "version_id": self.pk})
 
     def is_draft(self) -> bool:
-        return self.status == VersionStatus.DRAFT
+        return self.draft
 
     def __str__(self):
         return f"v{self.version}"
+
+    @property
+    def number(self) -> VersionNumber:
+        return VersionNumber(self.major, self.minor, self.patch)
+
+    @property
+    def label(self) -> str:
+        """The number, with the draft marker for a draft: `1.2.3 (Juodraštis)`."""
+        if self.draft:
+            return f"{self.number} ({_('Juodraštis')})"
+        return str(self.number)
+
+    @property
+    def sort_key(self) -> tuple[int, int, int, int]:
+        """Orders versions by number, then by id (spec 6.2)."""
+        return (self.major, self.minor, self.patch, self.pk)
 
     @property
     def title(self) -> str:

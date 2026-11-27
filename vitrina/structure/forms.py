@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Case, When, Q, Count
 from django.forms import CheckboxSelectMultiple
 from django.forms.models import ModelChoiceIterator
+from django.utils import timezone
 from django.utils.functional import lazy
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -1429,9 +1430,9 @@ class PublishForm(forms.ModelForm):
         if released < (datetime.datetime.today().date() + datetime.timedelta(days=14)):
             raise ValidationError(_("Versija gali įsigalioti ne anksčiau kaip po 2 savaičių."))
         latest_version = self.dataset.dataset_version.exclude(status=VersionStatus.DRAFT).order_by("-created").first()
-        if latest_version and released < latest_version.released:
+        if latest_version and released < timezone.localdate(latest_version.released):
             raise ValidationError(_("Versija negali įsigalioti anksčiau už praėjusią versiją."))
-        return released
+        return timezone.make_aware(datetime.datetime.combine(released, datetime.time.min))
 
 
 class ModelScopeForm(forms.ModelForm):

@@ -1,3 +1,4 @@
+from django.utils import timezone
 from rest_framework import serializers
 
 from vitrina.api.serializers import DatasetSerializer, DatasetDistributionSerializer, PostDatasetSerializer
@@ -42,6 +43,11 @@ class UAPIAgentEnvSerializer(BaseUUIDObjectMixin, serializers.ModelSerializer):
 
 class UAPIVersionSerializer(BaseObjectMixin, serializers.ModelSerializer):
     dataset_id = serializers.IntegerField(read_only=True)
+    # `released` is a datetime; the API keeps its date format.
+    released = serializers.SerializerMethodField()
+
+    def get_released(self, obj: Version) -> str | None:
+        return timezone.localdate(obj.released).isoformat() if obj.released else None
 
     class Meta:
         model = Version

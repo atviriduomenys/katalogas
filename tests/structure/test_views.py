@@ -2456,12 +2456,8 @@ def test_new_version_with_released_date_earlier_than_last_version(app: DjangoTes
     app.set_user(user)
     version = VersionFactory()
 
-    dataset_metadata = MetadataFactory(
-        dataset=version.dataset,
-        metadata_version=version,
-        content_type=ContentType.objects.get_for_model(Dataset),
-        object_id=version.dataset.pk,
-    )
+    # VersionFactory() returns the dataset's open root draft, which already has the dataset's metadata.
+    dataset_metadata = version.metadata_set.get(content_type=ContentType.objects.get_for_model(Dataset))
 
     form = app.get(reverse("version-create", args=[version.dataset.pk, version.pk])).forms["version-form"]
     form["released"] = datetime.date.today() + datetime.timedelta(days=15)
@@ -5308,6 +5304,7 @@ def test_updating_metadata_in_not_draft_version_not_allowed(app: DjangoTestApp, 
     structure.dataset.save()
     version = create_structure_objects(structure)
     version.status = status
+    version.draft = False
     version.save()
     enum_meta = Metadata.objects.filter(dataset=structure.dataset, name="", metadata_version=version).first()
 
@@ -5825,12 +5822,8 @@ def test_minor_version_available_if_major_exists(app: DjangoTestApp):
     app.set_user(user)
     version = VersionFactory()
     dataset = version.dataset
-    dataset_metadata = MetadataFactory(
-        dataset=version.dataset,
-        metadata_version=version,
-        content_type=ContentType.objects.get_for_model(Dataset),
-        object_id=version.dataset.pk,
-    )
+    # VersionFactory() returns the dataset's open root draft, which already has the dataset's metadata.
+    dataset_metadata = version.metadata_set.get(content_type=ContentType.objects.get_for_model(Dataset))
 
     form = app.get(reverse("version-create", args=[dataset.pk, version.pk])).forms["version-form"]
     form["released"] = datetime.date.today() + datetime.timedelta(days=15)
@@ -5849,12 +5842,8 @@ def test_patch_version_available_if_minor_exists(app: DjangoTestApp):
     app.set_user(user)
     version = VersionFactory()
     dataset = version.dataset
-    dataset_metadata = MetadataFactory(
-        dataset=version.dataset,
-        metadata_version=version,
-        content_type=ContentType.objects.get_for_model(Dataset),
-        object_id=version.dataset.pk,
-    )
+    # VersionFactory() returns the dataset's open root draft, which already has the dataset's metadata.
+    dataset_metadata = version.metadata_set.get(content_type=ContentType.objects.get_for_model(Dataset))
     major_version_form = app.get(reverse("version-create", args=[dataset.pk, version.pk])).forms["version-form"]
     major_version_form["released"] = datetime.date.today() + datetime.timedelta(days=15)
     major_version_form["metadata"] = [dataset_metadata.pk]
@@ -5881,12 +5870,8 @@ def test_form_errors_if_major_not_selected(app: DjangoTestApp):
     app.set_user(user)
     version = VersionFactory()
     dataset = version.dataset
-    dataset_metadata = MetadataFactory(
-        dataset=version.dataset,
-        metadata_version=version,
-        content_type=ContentType.objects.get_for_model(Dataset),
-        object_id=version.dataset.pk,
-    )
+    # VersionFactory() returns the dataset's open root draft, which already has the dataset's metadata.
+    dataset_metadata = version.metadata_set.get(content_type=ContentType.objects.get_for_model(Dataset))
 
     major_version_form = app.get(reverse("version-create", args=[dataset.pk, version.pk])).forms["version-form"]
     major_version_form["released"] = datetime.date.today() + datetime.timedelta(days=15)
@@ -5910,12 +5895,8 @@ def test_form_errors_if_minor_not_selected(app: DjangoTestApp):
     app.set_user(user)
     version = VersionFactory()
     dataset = version.dataset
-    dataset_metadata = MetadataFactory(
-        dataset=version.dataset,
-        metadata_version=version,
-        content_type=ContentType.objects.get_for_model(Dataset),
-        object_id=version.dataset.pk,
-    )
+    # VersionFactory() returns the dataset's open root draft, which already has the dataset's metadata.
+    dataset_metadata = version.metadata_set.get(content_type=ContentType.objects.get_for_model(Dataset))
 
     major_version_form = app.get(reverse("version-create", args=[dataset.pk, version.pk])).forms["version-form"]
     major_version_form["released"] = datetime.date.today() + datetime.timedelta(days=15)
@@ -5948,12 +5929,8 @@ def test_multiple_major_versions_increment_external_version(app: DjangoTestApp):
     app.set_user(user)
     version = VersionFactory()
     dataset = version.dataset
-    dataset_metadata = MetadataFactory(
-        dataset=version.dataset,
-        metadata_version=version,
-        content_type=ContentType.objects.get_for_model(Dataset),
-        object_id=version.dataset.pk,
-    )
+    # VersionFactory() returns the dataset's open root draft, which already has the dataset's metadata.
+    dataset_metadata = version.metadata_set.get(content_type=ContentType.objects.get_for_model(Dataset))
 
     major_version_form = app.get(reverse("version-create", args=[dataset.pk, version.pk])).forms["version-form"]
     major_version_form["released"] = datetime.date.today() + datetime.timedelta(days=15)
@@ -5979,12 +5956,8 @@ def test_multiple_minor_versions_increment_external_version(app: DjangoTestApp):
     app.set_user(user)
     version = VersionFactory()
     dataset = version.dataset
-    dataset_metadata = MetadataFactory(
-        dataset=version.dataset,
-        metadata_version=version,
-        content_type=ContentType.objects.get_for_model(Dataset),
-        object_id=version.dataset.pk,
-    )
+    # VersionFactory() returns the dataset's open root draft, which already has the dataset's metadata.
+    dataset_metadata = version.metadata_set.get(content_type=ContentType.objects.get_for_model(Dataset))
 
     major_version_form = app.get(reverse("version-create", args=[dataset.pk, version.pk])).forms["version-form"]
     major_version_form["released"] = datetime.date.today() + datetime.timedelta(days=15)
@@ -6022,12 +5995,8 @@ def test_multiple_patch_versions_increment_external_version(app: DjangoTestApp):
     app.set_user(user)
     version = VersionFactory()
     dataset = version.dataset
-    dataset_metadata = MetadataFactory(
-        dataset=version.dataset,
-        metadata_version=version,
-        content_type=ContentType.objects.get_for_model(Dataset),
-        object_id=version.dataset.pk,
-    )
+    # VersionFactory() returns the dataset's open root draft, which already has the dataset's metadata.
+    dataset_metadata = version.metadata_set.get(content_type=ContentType.objects.get_for_model(Dataset))
 
     major_version_form = app.get(reverse("version-create", args=[dataset.pk, version.pk])).forms["version-form"]
     major_version_form["released"] = datetime.date.today() + datetime.timedelta(days=15)

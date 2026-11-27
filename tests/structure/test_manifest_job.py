@@ -254,7 +254,7 @@ def test_change_of_a_draft_marks_stale_and_schedules_the_job():
 @pytest.mark.django_db(transaction=True)
 def test_changes_in_one_commit_start_one_job(broker):
     version = VersionFactory(status=VersionStatus.DRAFT)
-    Manifest.objects.create(version=version, stale=False, state=ManifestState.DONE)
+    Manifest.objects.update_or_create(version=version, defaults={"stale": False, "state": ManifestState.DONE})
     broker.apply.reset_mock()  # the factories above start a job too
 
     with transaction.atomic():

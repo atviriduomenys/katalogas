@@ -47,8 +47,14 @@
           # GitHub CLI
           gh
 
+          # Runs local services from process-compose.yaml
+          process-compose
+
           # msgfmt for compilemessages
           gettext
+
+          # pg_dump for backups (match the postgres:18 server)
+          postgresql_18
 
           # Playwright (end-to-end browser tests)
           playwright

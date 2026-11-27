@@ -182,6 +182,26 @@ To run the development server:
 
     python manage.py runserver
 
+To run the Django development server (port 8002) and the Celery worker together
+with `process-compose`, run from project root:
+
+.. code:: sh
+
+    process-compose up
+
+Before starting, `process-compose` stops the `vitrina` and `celery` Docker
+containers (``docker compose stop vitrina celery``), so they do not clash with
+the local services. If Docker is not available, this step is skipped with a
+warning and the local services still start.
+
+Both processes restart automatically when a `.py` file under `vitrina/`
+changes. Stop everything with `Ctrl+C`. To start the Docker containers again
+after stopping `process-compose`, run:
+
+.. code:: sh
+
+    docker compose start vitrina celery
+
 To add new language translations (replace en with desired language):
 
 .. code:: sh

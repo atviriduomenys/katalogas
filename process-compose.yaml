@@ -1,0 +1,33 @@
+version: "0.5"
+
+processes:
+  # Stop the Docker containers that would clash with the local services.
+  # Always succeeds, so local services start even when Docker is unavailable.
+  docker-stop:
+    command: "docker compose stop vitrina celery || echo 'docker compose stop failed, continuing'"
+    availability:
+      restart: "no"
+
+  django:
+    command: python manage.py runserver 8002
+    depends_on:
+      docker-stop:
+        condition: process_completed_successfully
+    availability:
+      restart: on_failure
+    watch:
+      paths:
+        - path: ./vitrina
+          include: ["*.py"]
+
+  celery:
+    command: celery -A vitrina worker -l info
+    depends_on:
+      docker-stop:
+        condition: process_completed_successfully
+    availability:
+      restart: on_failure
+    watch:
+      paths:
+        - path: ./vitrina
+          include: ["*.py"]

@@ -50,31 +50,6 @@ GOLDEN_CASES = [
     ("uapi_data_service", "datasets/gov/golden/service", "Service", "Service description"),
 ]
 
-# The byte-level check fails for these cases, because of Spinta's CSV writer (a Spinta change, then remove the xfail).
-CSV_GAPS = {
-    "models_properties_enums": "Spinta's CSV writer writes `/` separator rows (defect 1).",
-    "base_model": "Spinta's CSV writer writes `/` separator rows (defect 1), and gives City the uri of its base.",
-    "resource_params": "Spinta's CSV writer writes `/` separator rows (defect 1), and drops the `id` of params.",
-    "uapi_data_service": "Spinta's CSV writer writes `/` separator rows (defect 1), and drops the `id` of params.",
-}
-# The round trip fails for these cases, because the writer or the reader changes an element.
-ROUND_TRIP_GAPS = {
-    "base_model": "Spinta's CSV writer gives City the uri of its base Location.",
-    "dotted_properties": "Spinta's reader nests `contact.name` under `contact`, so its parent changes.",
-    "resource_params": "Spinta's CSV writer drops the `id` of params.",
-    "uapi_data_service": "Spinta's CSV writer drops the `id` of params.",
-}
-
-
-def _with_gaps(gaps: dict[str, str]) -> list:
-    """The golden cases, each marked xfail (strict) when one of `gaps` makes it fail."""
-    return [
-        pytest.param(*case, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=gaps[case[0]]))
-        if case[0] in gaps
-        else case
-        for case in GOLDEN_CASES
-    ]
-
 
 def _version(name: str, dataset_name: str, title: str, description: str):
     """Import a golden fixture into a version of its own, as a dataset is imported in the app."""
@@ -88,7 +63,7 @@ def _golden_bytes(name: str) -> bytes:
 
 
 def _manifest_golden_bytes(name: str) -> bytes:
-    """The CSV that Spinta writes for the Manifest: the blank rows of the writer, and no `/` rows (defect 2)."""
+    """The CSV that Spinta writes for the Manifest, with its blank and `/` closer rows."""
     return (GOLDEN_DIR / f"{name}.manifest.csv").read_bytes()
 
 
@@ -114,6 +89,17 @@ def _by_uuid(doc: dict) -> dict[str, tuple[str, str, dict]]:
     return {element["given"]["id"]: (type_, path, element) for type_, path, element in _elements(doc)}
 
 
+def _name_of_path(doc: dict, type_: str, path: str, parent: dict) -> str:
+    """The name cell of an element: its path after the parent, or after the model for a nested property."""
+    if parent["type"] == "manifest":
+        return path
+    if type_ == "property" and parent["type"] == "property":
+        # `contact.name` is under `contact`, and its name is the path after the model.
+        model_path = doc["property"][parent["path"]]["parent"]["path"]
+        return path[len(model_path) + 1 :]
+    return path[len(parent["path"]) + 1 :]
+
+
 def _assert_rows_match_render(doc: dict, name: str) -> None:
     """Every golden row is an element of `doc`, with the same cells, the same name, and the same order (6.8).
 
@@ -129,8 +115,7 @@ def _assert_rows_match_render(doc: dict, name: str) -> None:
         given = {column: value for column, value in element["given"].items() if column != "id"}
         assert given == expected, (type_, path)
         if type_ in NAME_COLUMN and type_ != "enum":
-            parent_path = element["parent"]["path"]
-            name_of_path = path if element["parent"]["type"] == "manifest" else path[len(parent_path) + 1 :]
+            name_of_path = _name_of_path(doc, type_, path, element["parent"])
             assert row[NAME_COLUMN[type_]] == name_of_path, (type_, path)
 
     own = [row["id"] for row in rows if by_uuid[row["id"]][2]["index"] is not None]
@@ -149,7 +134,7 @@ def test_render_manifest_rows_match_golden_export(name, dataset_name, title, des
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(("name", "dataset_name", "title", "description"), _with_gaps(CSV_GAPS))
+@pytest.mark.parametrize(("name", "dataset_name", "title", "description"), GOLDEN_CASES)
 def test_csv_of_render_manifest_equals_manifest_golden(name, dataset_name, title, description):
     version = _version(name, dataset_name, title, description)
 
@@ -157,7 +142,7 @@ def test_csv_of_render_manifest_equals_manifest_golden(name, dataset_name, title
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(("name", "dataset_name", "title", "description"), _with_gaps(ROUND_TRIP_GAPS))
+@pytest.mark.parametrize(("name", "dataset_name", "title", "description"), GOLDEN_CASES)
 def test_round_trip_of_csv_of_render_manifest(name, dataset_name, title, description):
     version = _version(name, dataset_name, title, description)
     doc = render_manifest(version)

@@ -269,12 +269,12 @@ class _Renderer:
         models = Model.objects.filter(dataset=self.dataset, metadata_version=self.version)
         models = models.select_related("distribution", "base").order_by("pk")
         resource_id = None
+        resource_ref = None
         base_id = None
         base_ref = None
         for model in sorted(models, key=lambda m: _order_key(self._first(m.metadata), m.pk)):
             if model.distribution_id != resource_id:
-                if model.distribution is not None:
-                    self._resource(model.distribution, dataset)
+                resource_ref = self._resource(model.distribution, dataset) if model.distribution is not None else None
                 resource_id = model.distribution_id
             if model.base_id != base_id:
                 base_ref = self._base(model.base, dataset) if model.base is not None else None
@@ -301,6 +301,9 @@ class _Renderer:
                         "ref": ", ".join(sorted(self._property_names(model))) or (meta.ref or ""),
                     },
                 )
+                # The scope the row is read in: its resource and base, as the reader sets them (4.2).
+                if resource_ref is not None:
+                    self.elements["model"][ref[1]]["resource"] = resource_ref[1]
                 if base_ref is not None:
                     # The model's `base` key is the path of its base element (spec 6.9).
                     self.elements["model"][ref[1]]["base"] = base_ref[1]
@@ -327,11 +330,14 @@ class _Renderer:
 
     def _properties(self, model: Model, model_ref: Ref) -> None:
         props = Property.objects.filter(model=model, given=True, metadata_version=self.version).order_by("pk")
+        refs: dict[str, Ref] = {}
         for prop, meta in self._sorted(props):
+            # A nested property (`contact.name`) is under its parent property (`contact`), as the reader reads it.
+            owner = refs.get(meta.name.rpartition(".")[0], model_ref) if "." in meta.name else model_ref
             ref = self._add(
                 "property",
                 _child(model_ref, meta.name),
-                model_ref,
+                owner,
                 {
                     "id": meta.uuid,
                     "type": get_type_repr(meta),
@@ -349,6 +355,7 @@ class _Renderer:
                     "count": meta.count,
                 },
             )
+            refs[meta.name] = ref
             self._comments(prop, ref)
             self._enums(prop, ref)
 

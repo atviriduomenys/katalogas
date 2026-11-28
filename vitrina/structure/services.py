@@ -27,6 +27,7 @@ from django.utils.translation import gettext, gettext_lazy as _, get_language
 from vitrina import settings
 from vitrina.classifiers.models import Status
 from vitrina.comments.models import Comment
+from vitrina.datasets.form_helpers import UAPI_CONCEPT_CODE
 from vitrina.datasets.models import DatasetStructure, Dataset, DatasetRelation, DCATResourceSubclass, Relation
 from vitrina.datasets.structure import detect_read_errors, read
 from vitrina.helpers import none_to_string, get_encoding
@@ -61,6 +62,7 @@ from vitrina.structure.models import (
     VersionStatus,
     MetadataVersion,
     ModelScope,
+    ServiceMember,
     VersionElement,
 )
 from vitrina.tasks.models import Task
@@ -275,6 +277,95 @@ def _share_elements(parent: Version, draft: Version) -> None:
 def _ensure_draft(version: Version) -> None:
     if not version.draft:
         raise FrozenVersionError(f"Version {version.pk} is not a draft; only drafts can be changed.")
+
+
+# UAPI data service membership (spec 5.5, 5.7). A legacy service has no versions and no members.
+
+
+class ServiceMemberConflict(ValueError):
+    """The service draft already has a draft of another version of the same dataset as its member (spec 5.7)."""
+
+
+def is_uapi_service(resource: Dataset) -> bool:
+    return (
+        resource.subclass.name == DCATResourceSubclass.SERVICE
+        and resource.conforms_to is not None
+        and resource.conforms_to.code == UAPI_CONCEPT_CODE
+    )
+
+
+def service_of(dataset: Dataset) -> Dataset | None:
+    """The UAPI data service that is the MP_Node parent of the child dataset `dataset`, or None (spec 5.7)."""
+    if dataset.subclass.name != DCATResourceSubclass.DATASET:
+        return None
+    parent = dataset.get_parent()
+    if parent is None or not is_uapi_service(parent):
+        return None
+    return parent
+
+
+def open_draft_on(resource: Dataset, parent: Version | None) -> Version | None:
+    """The open draft that `create_draft(resource, parent)` returns, or None when it would create one."""
+    if parent is None:
+        parent = latest_released_version(resource)
+    if parent is None:
+        return open_root_draft(resource)
+    return Version.objects.filter(parent=parent, draft=True).first()
+
+
+def check_member_conflict(service_draft: Version, version: Version) -> None:
+    """Refuses a service draft that holds another draft of `version.dataset`. A released member is replaced."""
+    conflict = (
+        ServiceMember.objects.filter(service_version=service_draft, object=version.dataset)
+        .exclude(version=version)
+        .select_related("version")
+        .first()
+    )
+    if conflict is not None and conflict.version.draft:
+        raise ServiceMemberConflict(
+            f"Service draft {service_draft.pk} already has draft {conflict.version.pk} of dataset {version.dataset_id}."
+        )
+
+
+def join_service(version: Version, service_version: Version | None = None) -> ServiceMember:
+    """Makes the draft `version` a member of the service draft on `service_version` (spec 5.7).
+
+    `service_version` is a released version of the service. None selects the latest one, or the service's root draft
+    when it has none. The service draft is created or reused. A member that is a released version of the same dataset
+    is replaced. A draft of another version of the dataset is refused. A membership in another service draft is moved.
+    """
+    _ensure_draft(version)
+    service = service_of(version.dataset)
+    if service is None:
+        raise ValueError(f"Dataset {version.dataset_id} is not a child of a UAPI data service.")
+    with transaction.atomic():
+        service_draft = create_draft(service, service_version)
+        check_member_conflict(service_draft, version)
+        _leave_service_drafts(version, keep=service_draft)
+        member, _ = ServiceMember.objects.update_or_create(
+            service_version=service_draft,
+            object=version.dataset,
+            defaults={"version": version},
+        )
+        Manifest.objects.filter(version=service_draft).update(stale=True)
+    return member
+
+
+def _leave_service_drafts(version: Version, keep: Version) -> None:
+    """Removes `version` from the service drafts other than `keep`. Each gets back its parent's member, if any (spec 5.7)."""
+    memberships = ServiceMember.objects.filter(version=version).exclude(service_version=keep)
+    for membership in memberships.select_related("service_version__parent"):
+        old_draft = membership.service_version
+        membership.delete()
+        if old_draft.parent_id is not None:
+            parent_member = ServiceMember.objects.filter(
+                service_version_id=old_draft.parent_id, object=version.dataset
+            ).first()
+            if parent_member is not None:
+                ServiceMember.objects.create(
+                    service_version=old_draft, version=parent_member.version, object=version.dataset
+                )
+        Manifest.objects.filter(version=old_draft).update(stale=True)
 
 
 # Reading history of one `uuid` (spec 6.2). Each question is one row of `version`, or none.

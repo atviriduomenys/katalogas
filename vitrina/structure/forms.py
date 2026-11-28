@@ -24,6 +24,14 @@ from vitrina.structure import AccessType
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.helpers import is_time_unit, is_si_unit
 from vitrina.structure.release_checks import minimum_number, release_problems
+from vitrina.structure.services import (
+    ServiceMemberConflict,
+    check_member_conflict,
+    open_draft_on,
+    join_service,
+    latest_released_version,
+    service_of,
+)
 from vitrina.structure.semver import InvalidVersionNumber, VersionNumber, parse_version_number
 from vitrina.structure.models import (
     EnumItem,
@@ -31,6 +39,7 @@ from vitrina.structure.models import (
     Property,
     Model,
     Prefix,
+    ServiceMember,
     Version,
     VersionStatus,
     Enum,
@@ -1506,3 +1515,47 @@ class ModelScopeForm(forms.ModelForm):
             elif not ref.isascii():
                 raise ValidationError(_("Kodiniame pavadinime gali būti naudojamos tik lotyniškos raidės."))
         return ref
+
+
+class ServiceVersionChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj) -> str:
+        return obj.label
+
+
+class ServiceVersionForm(forms.Form):
+    """Selects the service version of a dataset draft (spec 5.7). Blank is the root draft, when there is no release."""
+
+    service_version = ServiceVersionChoiceField(
+        label=_("Paslaugos versija"),
+        help_text=_("Duomenų rinkinio juodraštis bus paslaugos pasirinktos versijos juodraštyje."),
+        queryset=Version.objects.none(),
+        required=False,
+    )
+
+    def __init__(self, version: Version, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.version = version
+        self.service = service_of(version.dataset)
+        if self.service is None:
+            raise ValueError(f"Dataset {version.dataset_id} is not a child of a UAPI data service.")
+        released = self.service.dataset_version.filter(draft=False).order_by("-major", "-minor", "-patch", "-id")
+        field = self.fields["service_version"]
+        field.queryset = released
+        field.required = released.exists()
+        field.empty_label = None if field.required else _("Šaknies juodraštis")
+        field.initial = latest_released_version(self.service)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if "service_version" in self.errors:
+            return cleaned_data
+        if (target := open_draft_on(self.service, cleaned_data.get("service_version"))) is not None:
+            try:
+                check_member_conflict(target, self.version)
+            except ServiceMemberConflict as exc:
+                message = _("Paslaugos juodraštyje jau yra kita šio duomenų rinkinio versija.")
+                raise ValidationError({"service_version": message}) from exc
+        return cleaned_data
+
+    def save(self) -> ServiceMember:
+        return join_service(self.version, self.cleaned_data.get("service_version"))

@@ -705,6 +705,39 @@ class VersionElement(models.Model):
         ]
 
 
+class ServiceMember(models.Model):
+    """A dataset version that is a member of a UAPI data service version (spec 5.7, 6.2)."""
+
+    service_version = models.ForeignKey(
+        Version,
+        models.CASCADE,
+        verbose_name=_("Paslaugos versija"),
+        related_name="members",
+    )
+    version = models.ForeignKey(
+        Version,
+        models.CASCADE,
+        verbose_name=_("Duomenų rinkinio versija"),
+        related_name="service_memberships",
+    )
+    object = models.ForeignKey(
+        "vitrina_datasets.Dataset",
+        models.CASCADE,
+        verbose_name=_("Duomenų rinkinys"),
+        related_name="service_memberships",
+    )
+
+    class Meta:
+        db_table = "service_member"
+        verbose_name = _("Paslaugos narys")
+        constraints = [
+            models.UniqueConstraint(fields=["service_version", "object"], name="service_member_unique_object"),
+        ]
+        indexes = [
+            models.Index(fields=["version"], name="service_member_version_idx"),
+        ]
+
+
 class MetadataVersion(models.Model):
     UNDEFINED = None
     PRIVATE = 0

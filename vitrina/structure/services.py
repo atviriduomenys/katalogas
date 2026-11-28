@@ -23,7 +23,7 @@ from django.utils.translation import gettext, gettext_lazy as _, get_language
 from vitrina import settings
 from vitrina.classifiers.models import Status
 from vitrina.comments.models import Comment
-from vitrina.datasets.models import DatasetStructure, Dataset, DatasetRelation, Relation
+from vitrina.datasets.models import DatasetStructure, Dataset, DatasetRelation, DCATResourceSubclass, Relation
 from vitrina.datasets.structure import detect_read_errors, read
 from vitrina.helpers import none_to_string, get_encoding
 from vitrina.orgs.services import (
@@ -148,6 +148,48 @@ def latest_released_version(dataset: Dataset) -> Version | None:
     return dataset.dataset_version.filter(draft=False).order_by("-major", "-minor", "-patch", "-id").first()
 
 
+# Only datasets and series take an information system as base (spec 5.8). A UAPI service takes none.
+BASED_SUBCLASSES = (DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES)
+
+
+def information_system_above(resource: Dataset) -> Dataset | None:
+    """The nearest information system ancestor of `resource` in the MP_Node tree, or None (spec 5.8).
+
+    `get_ancestors()` is root first, so the walk starts from the deepest one. A UAPI service above a dataset is skipped.
+    """
+    if resource.subclass is None or resource.subclass.name not in BASED_SUBCLASSES:
+        return None
+    for ancestor in resource.get_ancestors().order_by("-depth").select_related("subclass"):
+        if ancestor.subclass is not None and ancestor.subclass.is_information_system:
+            return ancestor
+    return None
+
+
+def default_base(resource: Dataset) -> Version | None:
+    """The latest released version of the information system above `resource` (spec 5.8, 6.9).
+
+    None when there is no such system, or it has no released version: the pin then waits for a draft to be chosen.
+    """
+    information_system = information_system_above(resource)
+    return latest_released_version(information_system) if information_system else None
+
+
+def pin_base(version: Version, base: Version | None) -> Version:
+    """Pins the information system version `base` as the base of the draft `version`, or clears it with None (spec 5.8).
+
+    `base` must be a version of the information system above `version.dataset`. A draft may pin a draft. A released
+    version is frozen, so its pin cannot change.
+    """
+    _ensure_draft(version)
+    if base is not None:
+        information_system = information_system_above(version.dataset)
+        if information_system is None or base.dataset_id != information_system.pk:
+            raise ValueError(f"Version {base.pk} is not a version of the information system of {version.dataset_id}.")
+    version.base = base
+    version.save(update_fields=["base"])
+    return version
+
+
 def create_draft(resource: Dataset, parent: Version | None = None) -> Version:
     """The open draft of `resource` on `parent`, created if there is none (spec 5.2, 6.2).
 
@@ -179,7 +221,7 @@ def _new_draft(resource: Dataset, parent: Version | None) -> Version:
         major=number.major,
         minor=number.minor,
         patch=number.patch,
-        base_id=parent.base_id if parent else None,
+        base=parent.base if parent else default_base(resource),
     )
     if parent is not None and (parent_manifest := Manifest.objects.filter(version=parent).first()):
         if parent_manifest.state == ManifestState.DONE:

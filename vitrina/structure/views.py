@@ -1,5 +1,6 @@
 import csv
 import datetime
+import logging
 import uuid
 import json
 from io import StringIO
@@ -10,13 +11,12 @@ from flags.decorators import flag_required
 from django.utils.decorators import method_decorator
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
-from django.db.models import Q, ForeignKey
+from django.db.models import Q
 from django.conf import settings
 from django.contrib.auth.mixins import PermissionRequiredMixin, LoginRequiredMixin
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
-from django.db import transaction
+from django.db import IntegrityError
 from django.db.models import Func, F, Value, TextField, Max
 from django.forms import BaseForm
 from django.http import Http404, HttpRequest, JsonResponse, HttpResponse, HttpResponseRedirect
@@ -25,7 +25,6 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.urls import reverse
-from django.utils.functional import cached_property
 from django.views import View
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import TemplateView, CreateView, UpdateView, DeleteView
@@ -67,10 +66,7 @@ from vitrina.structure.models import (
     Base,
     ParamItem,
     Param,
-    MetadataVersion,
-    StatusCode,
     VersionStatus,
-    Prefix,
     UMLDiagram,
     UMLDiagramStatus,
     ModelScope,
@@ -90,6 +86,7 @@ from vitrina.structure.services import (
     get_allowed_visibilities,
     build_rql_query,
     create_draft,
+    release_draft,
 )
 from vitrina.datasets.structure import read as read_structure
 from vitrina.structure.utils import TYPE_CHECKER_MAP
@@ -97,9 +94,6 @@ from vitrina.tasks.models import Task
 from spinta.manifests.open_api.helpers import create_openapi_manifest
 from spinta.manifests.components import ManifestPath
 from vitrina.views import HistoryMixin, PlanMixin, HistoryView
-from copy import deepcopy
-
-RELATED_OBJECT_TYPE = Model | Property | Base | EnumItem | Enum | Param | ParamItem | ModelScope
 
 EXCLUDED_COLS = ["_type", "_revision", "_base"]
 
@@ -108,6 +102,9 @@ FORMATS = {
     "json": "JSON",
     "rdf": "RDF",
 }
+
+
+logger = logging.getLogger(__name__)
 
 
 class StructureMixin:
@@ -3665,331 +3662,54 @@ class PublishVersionView(PermissionRequiredMixin, CreateView):
         if not self.metadata_version.is_draft():
             form.add_error(None, _("Publikuota versija negali būti publikuota dar kartą."))
             return self.form_invalid(form)
-        self.new_version = form.save(commit=False)
-        self.new_version.dataset = self.dataset
-        self.new_version.status = VersionStatus.PRE_RELEASE
-        self.new_version.draft = False
+        try:
+            release_draft(
+                self.metadata_version,
+                form.cleaned_data["number"],
+                form.cleaned_data["released"],
+                form.cleaned_data["description"],
+            )
+        except IntegrityError:
+            self.metadata_version.refresh_from_db()
+            form.add_error("number", _("Tokia versija jau išleista."))
+            return self.form_invalid(form)
+        except Exception:
+            logger.exception("Release of version %s failed", self.metadata_version.pk)
+            self.metadata_version.refresh_from_db()
+            form.add_error(None, _("Versijos išleisti nepavyko. Bandykite dar kartą."))
+            return self.form_invalid(form)
 
-        based_on_version = form.cleaned_data.get("related_version")
-        if self.new_version.version_type == "MAJOR":
-            max_major = _Version.objects.filter(dataset=self.dataset).aggregate(Max("major"))["major__max"]
-            self.new_version.major = max_major + 1 if max_major else 1
-            self.new_version.minor = 0
-            self.new_version.patch = 0
-        elif self.new_version.version_type == "MINOR":
-            self.new_version.major = based_on_version.major
-            self.new_version.minor = based_on_version.minor + 1
-            self.new_version.patch = 0
-        elif self.new_version.version_type == "PATCH":
-            self.new_version.major = based_on_version.major
-            self.new_version.minor = based_on_version.minor
-            self.new_version.patch = based_on_version.patch + 1
+        self._notify_release()
+        return redirect(reverse("dataset-structure", args=[self.dataset.pk, self.metadata_version.pk]))
 
-        self.new_version.external_version = (
-            f"{self.new_version.major}.{self.new_version.minor}.{self.new_version.patch}"
-        )
-
-        latest_version = self.dataset.dataset_version.order_by("-version").first()
-        if latest_version and latest_version.version:
-            self.new_version.version = latest_version.version + 1
-        else:
-            self.new_version.version = 1
-
-        rel_projects = Project.objects.filter(datasets=self.new_version.dataset)
+    def _notify_release(self) -> None:
+        version = self.metadata_version
+        rel_projects = Project.objects.filter(datasets=self.dataset)
         emails = []
-        version_content_type_list = []
+        version_content_type = ContentType.objects.get_for_model(version)
         for proj in rel_projects:
             emails.append(proj.user.email)
-            version_content_type = ContentType.objects.get_for_model(self.new_version)
-            version_content_type_list.append(version_content_type)
             Task.objects.create(
                 # FIXME: Maybe task title and describtion should be generated
                 #        on display.
-                title=(
-                    f"Sukurta nauja duomenų rinkinio struktūros versija: {version_content_type}, id: {self.new_version.pk}"
-                ),
+                title=(f"Sukurta nauja duomenų rinkinio struktūros versija: {version_content_type}, id: {version.pk}"),
                 description=("Sukurta nauja duomenų rinkinio struktūros versija."),
                 content_type=version_content_type,
-                object_id=self.new_version.pk,
+                object_id=version.pk,
                 user=proj.user,
                 status=Task.CREATED,
             )
 
-        url = f"{get_current_domain(self.request)}/datasets/{self.new_version.dataset.pk}/version/{self.new_version.pk}"
+        url = f"{get_current_domain(self.request)}/datasets/{self.dataset.pk}/version/{version.pk}"
         email(
             emails,
             "new-dataset-structure-version",
             "vitrina/structure/emails/new_version.md",
             {
-                "dataset": self.new_version.dataset.title,
+                "dataset": self.dataset.title,
                 "url": url,
             },
         )
-
-        selected_metadata = form.cleaned_data.get("metadata", [])
-
-        metadata_dataset = Metadata.objects.filter(
-            content_type=ContentType.objects.get_for_model(Dataset), metadata_version=self.metadata_version
-        ).first()
-
-        if not metadata_dataset or str(metadata_dataset.pk) not in selected_metadata:
-            form.add_error(None, _("Privalote publikuoti duomenų rinkinį."))
-            return self.form_invalid(form)
-
-        old_to_new_metadata_object_map = {}
-        with transaction.atomic():
-            self.new_version.save()
-
-            for meta in selected_metadata:
-                if meta := Metadata.objects.filter(pk=meta).first():
-                    old_metadata_instance, new_metadata_instance = self.create_metadata_duplicate(meta)
-
-                    if not (
-                        related_object_duplication_result := self.create_related_model_duplicate(old_metadata_instance)
-                    ):
-                        continue
-                    old_related_instance, new_related_instance = related_object_duplication_result
-
-                    if hasattr(old_related_instance, "base") and old_related_instance.base:
-                        base_pk = old_related_instance.base.pk
-                        base_metadata = Metadata.objects.filter(
-                            dataset=self.dataset,
-                            object_id=base_pk,
-                            content_type=ContentType.objects.get_for_model(Base),
-                        ).first()
-                        if base_metadata:
-                            old_base_metadata_instance, new_base_metadata_instance = self.create_metadata_duplicate(
-                                base_metadata
-                            )
-                            old_base_related_instance, new_base_related_instance = self.create_related_model_duplicate(
-                                old_base_metadata_instance
-                            )
-                            new_base_metadata_instance.object = new_base_related_instance
-                            new_base_metadata_instance.save()
-                            old_to_new_metadata_object_map[old_base_related_instance] = new_base_related_instance
-
-                    new_metadata_instance.object = new_related_instance
-                    new_metadata_instance.save()
-
-                    old_to_new_metadata_object_map[old_related_instance] = new_related_instance
-
-                    # TODO: remove and calculate diff by using metadata table
-                    MetadataVersion.objects.create(
-                        metadata=new_metadata_instance,
-                        version=self.new_version,
-                        name=new_metadata_instance.name if new_metadata_instance.name else None,
-                        type=new_metadata_instance.type if new_metadata_instance.type else None,
-                        required=new_metadata_instance.required,
-                        unique=new_metadata_instance.unique,
-                        type_args=new_metadata_instance.type_args if new_metadata_instance.type_args else None,
-                        ref=new_metadata_instance.ref if new_metadata_instance.ref else None,
-                        source=new_metadata_instance.source if new_metadata_instance.source else None,
-                        prepare=new_metadata_instance.prepare if new_metadata_instance.prepare else None,
-                        level_given=new_metadata_instance.level_given,
-                        access=new_metadata_instance.access,
-                        base=new_metadata_instance.object.base
-                        if isinstance(new_metadata_instance.object, Model)
-                        else None,
-                        status=new_metadata_instance.status if new_metadata_instance.status else None,
-                    )
-
-            already_created_fields = old_to_new_metadata_object_map
-            for old_related_instance, new_related_instance in list(old_to_new_metadata_object_map.items()):
-                try:
-                    already_created_fields = self.duplicate_foreign_key_relationships(
-                        new_related_instance, already_created_fields
-                    )
-                except ValidationError as e:
-                    transaction.set_rollback(True)
-                    form.add_error(None, e.message)
-                    return self.form_invalid(form)
-
-        version_pk = self.new_version.pk if self.new_version else self.metadata_version.pk
-        return redirect(reverse("dataset-structure", args=[self.dataset.pk, version_pk]))
-
-    def create_related_model_duplicate(self, old_metadata_instance: Metadata) -> tuple | None:
-        if isinstance(old_metadata_instance.object, Dataset):
-            return None
-        old_related_instance = old_metadata_instance.object
-        new_related_instance = deepcopy(old_related_instance)
-        new_related_instance.pk = None
-        new_related_instance.metadata_version = self.new_version
-        new_related_instance.save()
-
-        if isinstance(old_related_instance, DatasetDistribution):
-            for translation in old_related_instance.translations.all():
-                lang = translation.language_code
-                title = getattr(translation, "title", "") or ""
-                description = getattr(translation, "description", "") or ""
-                conditions = getattr(translation, "conditions", "") or ""
-
-                if hasattr(new_related_instance, "has_translation") and new_related_instance.has_translation(lang):
-                    new_related_instance.set_current_language(lang)
-                    if hasattr(new_related_instance, "title"):
-                        new_related_instance.title = title
-                    if hasattr(new_related_instance, "description"):
-                        new_related_instance.description = description
-                    if hasattr(new_related_instance, "conditions"):
-                        new_related_instance.conditions = conditions
-                    new_related_instance.save()
-                else:
-                    new_related_instance.create_translation(
-                        language_code=lang,
-                        title=title,
-                        description=description,
-                        conditions=conditions,
-                    )
-
-        return old_related_instance, new_related_instance
-
-    def create_metadata_duplicate(self, old_metadata_instance: Metadata) -> tuple:
-        new_metadata_instance = deepcopy(old_metadata_instance)
-        new_metadata_instance.pk = None
-        # TODO: column draft can be deprecated after full versioning is completed.
-        new_metadata_instance.draft = False
-        if old_metadata_instance.status and old_metadata_instance.status.codename == StatusCode.DEVELOP:
-            new_metadata_instance.status = self.get_status_completed
-
-        new_metadata_instance.metadata_version = self.new_version
-        new_metadata_instance.save()
-
-        return old_metadata_instance, new_metadata_instance
-
-    def duplicate_foreign_key_relationships(
-        self, new_related_object: RELATED_OBJECT_TYPE, already_created_fields: dict
-    ) -> dict:
-        needed_foreign_key_relationships = [
-            Base,
-            Model,
-            Property,
-            EnumItem,
-            ParamItem,
-            DatasetDistribution,
-            Enum,
-            Param,
-            Prefix,
-            ModelScope,
-        ]
-        for field in new_related_object._meta.get_fields():
-            if not self._should_process_foreign_key(field, needed_foreign_key_relationships):
-                continue
-
-            deeper_old_related_object = getattr(new_related_object, field.name)
-            if deeper_old_related_object:
-                self.validate_field_relationships(deeper_old_related_object, new_related_object, already_created_fields)
-
-            # EnumItem and ParamItem have an additional connection to a specific table which has to be checked.
-            if isinstance(deeper_old_related_object, (Enum, Param)):
-                deeper_new_related_object = deepcopy(deeper_old_related_object)
-                deeper_new_related_object.pk = None
-                deeper_new_related_object.metadata_version = self.new_version
-
-                if hasattr(deeper_new_related_object, "content_type_id"):
-                    if self._should_raise_unpublished_field_error_for_enum_param(
-                        deeper_new_related_object, already_created_fields
-                    ):
-                        error_field_name = (
-                            new_related_object.metadata.first().prepare or new_related_object.metadata.first()
-                        )
-                        error_msg = _(
-                            "Laukas {0} turi nuorodą į nepublikuojamą lauką tame pačiame duomenų ištekliuje.".format(
-                                error_field_name
-                            )
-                        )
-                        raise ValidationError(error_msg)
-
-                    if isinstance(deeper_old_related_object, (Enum, Param)):
-                        deeper_new_related_object.object = already_created_fields[deeper_new_related_object.object]
-
-                deeper_new_related_object.save()
-
-                already_created_fields[deeper_old_related_object] = deeper_new_related_object
-                setattr(new_related_object, field.name, deeper_new_related_object)
-                new_related_object.save()
-
-            elif deeper_old_related_object and deeper_old_related_object in already_created_fields:
-                value_to_set = already_created_fields[deeper_old_related_object]
-                setattr(new_related_object, field.name, value_to_set)
-                new_related_object.save()
-
-        return already_created_fields
-
-    def _should_process_foreign_key(self, field: object, needed_relationships: list) -> bool:
-        return isinstance(field, ForeignKey) and field.related_model in needed_relationships
-
-    def _should_raise_unpublished_field_error_for_enum_param(
-        self, enum_param_obj: Union[Enum, Param], already_created_fields: dict
-    ) -> bool:
-        related_model = type(enum_param_obj.object)
-        return (
-            related_model in [Property, Model, DatasetDistribution]
-            and enum_param_obj.object not in already_created_fields
-        )
-
-    def check_if_field_has_same_dataset(self, field: RELATED_OBJECT_TYPE) -> bool:
-        return field.metadata_version.dataset == self.dataset
-
-    def check_if_field_has_same_version(self, field: RELATED_OBJECT_TYPE) -> bool:
-        return field.metadata_version == self.metadata_version
-
-    def check_if_field_has_published_version(self, field: RELATED_OBJECT_TYPE) -> bool:
-        return field.metadata_version.status and field.metadata_version.status != VersionStatus.DRAFT
-
-    def validate_field_relationships(
-        self,
-        deeper_old_related_object: RELATED_OBJECT_TYPE,
-        new_related_object: RELATED_OBJECT_TYPE,
-        already_created_fields: dict,
-    ) -> None:
-        always_valid_fields = [Param, Enum]
-        if isinstance(deeper_old_related_object, tuple(always_valid_fields)):
-            return None
-        same_dataset = self.check_if_field_has_same_dataset(deeper_old_related_object)
-        same_version = self.check_if_field_has_same_version(deeper_old_related_object)
-        in_created = deeper_old_related_object in already_created_fields
-        published = self.check_if_field_has_published_version(deeper_old_related_object)
-        error_msg = None
-        deeper_name = (
-            getattr(deeper_old_related_object, "name", None)
-            or getattr(deeper_old_related_object, "title", None)
-            or (
-                deeper_old_related_object.metadata.first().ref
-                if isinstance(deeper_old_related_object, ModelScope)
-                else None
-            )
-            or deeper_old_related_object
-        )
-
-        new_name = (
-            getattr(new_related_object, "name", None)
-            or getattr(new_related_object, "title", None)
-            or getattr(new_related_object, "ref", None)
-            or (new_related_object.metadata.first().ref if isinstance(new_related_object, ModelScope) else None)
-            or new_related_object
-        )
-
-        if same_dataset and not same_version and not published:
-            error_msg = _(
-                "Laukas {0} turi nuorodą į nepublikuotą lauką {1} tame pačiame duomenų ištekliuje.".format(
-                    new_name, deeper_name
-                )
-            )
-
-        elif same_dataset and same_version and not in_created:
-            error_msg = _(
-                "Laukas {0} privalo būti publikuojamas, nes laukas {1} turi nuorodą į jį.".format(deeper_name, new_name)
-            )
-
-        elif not same_dataset and not published:
-            error_msg = _("Laukas {0} turi nuorodą į nepublikuotą lauką kitame duomenų ištekliuje.".format(new_name))
-
-        if error_msg:
-            raise ValidationError(error_msg)
-        return None
-
-    @cached_property
-    def get_status_completed(self) -> Status:
-        return get_object_or_404(Status, codename=StatusCode.COMPLETED)
 
 
 class VersionListView(

@@ -1499,14 +1499,12 @@ def test_reimport_after_publish_does_not_fail(app: DjangoTestApp):
     draft_version = create_structure_objects(structure)
     assert Comment.objects.filter(type=Comment.STRUCTURE_ERROR).count() == 0
 
-    metadata_ids = list(
-        Metadata.objects.filter(dataset=structure.dataset, metadata_version=draft_version).values_list("pk", flat=True)
-    )
     form = app.get(reverse("version-create", args=[structure.dataset.pk, draft_version.pk])).forms["version-form"]
+    form["number"] = "1.0.0"
     form["released"] = datetime.date.today() + datetime.timedelta(days=15)
-    form["version_type"] = "MAJOR"
-    form["metadata"] = metadata_ids
     form.submit()
+    draft_version.refresh_from_db()
+    assert draft_version.draft is False
 
     structure2 = DatasetStructureFactory(
         file=FilerFileFactory(file=FileField(filename="file.csv", data=manifest)),

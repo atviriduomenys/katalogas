@@ -1,4 +1,5 @@
 import csv
+import datetime
 import json
 import logging
 import uuid
@@ -239,6 +240,30 @@ def _new_draft(resource: Dataset, parent: Version | None) -> Version:
 def _ensure_draft(version: Version) -> None:
     if not version.draft:
         raise FrozenVersionError(f"Version {version.pk} is not a draft; only drafts can be changed.")
+
+
+def release_draft(
+    version: Version, number: VersionNumber, released: datetime.datetime, description: str | None
+) -> Version:
+    """Turns the open draft `version` into the released version `number`, in place (spec 5.4).
+
+    The row and its URL stay, and no element is copied. The Manifest is built in the same transaction, so a failing
+    build rolls the release back. Raises IntegrityError when `number` is already released.
+    """
+    from vitrina.structure.manifest_build import build_manifest  # manifest_build imports this module
+
+    _ensure_draft(version)
+    with transaction.atomic():
+        version.draft = False
+        # Not DRAFT, so the views and the Manifest that still read `status` treat it as released (task 25 removes that).
+        version.status = VersionStatus.PRE_RELEASE
+        version.major, version.minor, version.patch = number
+        version.external_version = str(number)
+        version.released = released
+        version.description = description
+        version.save()
+        build_manifest(version)
+    return version
 
 
 # Only these relations are pinned to a version (spec 6.4). SERVICE rows have no version.

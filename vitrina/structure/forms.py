@@ -8,7 +8,6 @@ from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db.models import Case, When, Q, Count
-from django.forms import CheckboxSelectMultiple
 from django.forms.models import ModelChoiceIterator
 from django.utils import timezone
 from django.utils.functional import lazy
@@ -24,6 +23,7 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import AccessType
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.helpers import is_time_unit, is_si_unit
+from vitrina.structure.semver import InvalidVersionNumber, VersionNumber, parse_version_number
 from vitrina.structure.models import (
     EnumItem,
     Metadata,
@@ -32,7 +32,6 @@ from vitrina.structure.models import (
     Prefix,
     Version,
     VersionStatus,
-    VersionType,
     Enum,
 )
 from vitrina.users.models import User
@@ -1355,76 +1354,42 @@ class ParamForm(forms.ModelForm):
 
 
 class PublishForm(forms.ModelForm):
+    number = forms.CharField(
+        label=_("Versijos numeris"),
+        help_text=_("Formatas pagrindinis.papildomas.pataisa, pvz. 1.2.0."),
+    )
     released = forms.DateField(label=_("Įsigalioja"), widget=forms.DateInput(attrs={"type": "date"}))
-    metadata = forms.MultipleChoiceField(label=_("Įtraukiama į versiją"), required=False, widget=CheckboxSelectMultiple)
-    version_type = forms.ChoiceField(
-        label=_("Versijos tipas"),
-        required=True,
-        choices=VersionType.choices,
-        widget=forms.RadioSelect(),
-        help_text=_("Pagal semantinio versijų numeravimo (SemVer) principą. Dokumentacija:")
-        + " https://atviriduomenys.readthedocs.io/latest/katalogas.html#versijos-tipas",
-    )
-    related_version = forms.ModelChoiceField(
-        label=_("Priklauso versijai"),
-        required=False,
-        queryset=Version.objects.none(),
-    )
 
     class Meta:
         model = Version
         fields = (
             "released",
             "description",
-            "version_type",
         )
 
     def __init__(self, dataset, metadata_version, *args, **kwargs):
         self.dataset = dataset
         self.metadata_version = metadata_version
         super().__init__(*args, **kwargs)
-        latest_versions = []
-        major_versions = Version.objects.filter(dataset=self.dataset, version_type=VersionType.MAJOR).order_by("major")
-
-        for major_version in major_versions:
-            latest_version_of_major = Version.objects.filter(dataset=self.dataset, major=major_version.major).last()
-            latest_versions.append(latest_version_of_major.id)
-
-        self.fields["related_version"].queryset = Version.objects.filter(id__in=latest_versions).order_by("major")
-
-        self.fields["related_version"].label_from_instance = lambda obj: obj.external_version
-
-        all_choices = set(VersionType.choices)
-        allowed_types = [VersionType.MAJOR]
-
-        if self.fields["related_version"].queryset.exists():
-            allowed_types.append(VersionType.MINOR)
-            allowed_types.append(VersionType.PATCH)
-
-        self.fields["version_type"].choices = sorted([choice for choice in all_choices if choice[0] in allowed_types])
+        # The root draft has no parent, so its suggestion is 1.0.0 (spec 6.7). Other drafts wait for task 18.
+        if metadata_version.parent_id is None:
+            self.fields["number"].initial = str(VersionNumber(1, 0, 0))
 
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "version-form"
         self.helper.layout = Layout(
+            Field("number"),
             Field("released"),
             Field("description"),
-            Field("version_type"),
-            Field("related_version"),
-            Field("metadata"),
             Submit("submit", _("Publikuoti"), css_class="button is-primary"),
         )
-        self.fields["metadata"].choices = self.dataset.get_metadata_objects_for_version(self.metadata_version)
 
-    def clean(self) -> dict:
-        cleaned_data = super().clean()
-        version_type = cleaned_data.get("version_type")
-        related_version = cleaned_data.get("related_version")
-
-        if (version_type == VersionType.MINOR or version_type == VersionType.PATCH) and not related_version:
-            self.add_error("related_version", _("Tėvinė versija turi būti pasirinkta"))
-
-        return cleaned_data
+    def clean_number(self) -> VersionNumber:
+        try:
+            return parse_version_number(self.cleaned_data["number"])
+        except InvalidVersionNumber:
+            raise ValidationError(_("Versijos numeris turi būti formatu pagrindinis.papildomas.pataisa, pvz. 1.2.0."))
 
     def clean_released(self):
         released = self.cleaned_data.get("released")

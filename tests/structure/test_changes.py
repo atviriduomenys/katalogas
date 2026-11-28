@@ -67,19 +67,39 @@ def test_kind_of_none_and_empty_change_are_none():
     assert kind_of({}) is None
 
 
-@pytest.mark.parametrize("field", ["name", "type", "type_args", "ref", "uri"])
+@pytest.mark.parametrize("field", ["name", "type", "type_args", "ref", "uri", "model_uuid", "enum_uuid", "param_uuid"])
 def test_major_fields(field):
     assert kind(field, "old", "new") == MAJOR
 
 
-@pytest.mark.parametrize("field", ["title", "description", "source", "prepare", "eli", "status", "level_given"])
+@pytest.mark.parametrize(
+    "field",
+    ["title", "description", "source", "prepare", "eli", "status", "level_given", "access", "visibility"],
+)
 def test_patch_fields(field):
     assert kind(field, "old", "new") == PATCH
 
 
 def test_field_not_listed_in_either_table_is_patch():
     assert kind("count", 1, 2) == PATCH
-    assert kind("model_uuid", "m1", "m2") == PATCH
+
+
+@pytest.mark.parametrize("field", ["model_uuid", "enum_uuid", "param_uuid"])
+def test_parent_link_moved_to_another_parent_is_major(field):
+    assert kind(field, "p1", "p2") == MAJOR
+
+
+@pytest.mark.parametrize("field", ["model_uuid", "enum_uuid", "param_uuid"])
+def test_parent_link_set_or_cleared_is_major(field):
+    assert kind(field, None, "p1") == MAJOR
+    assert kind(field, "p1", None) == MAJOR
+
+
+def test_parent_link_change_keeps_old_and_new_in_change():
+    change = diff({"model_uuid": "m1", "title": "A"}, {"model_uuid": "m2", "title": "A"})
+
+    assert change == {"model_uuid": {"old": "m1", "new": "m2"}}
+    assert kind_of(change) == MAJOR
 
 
 @pytest.mark.parametrize("field", ["required", "unique"])
@@ -101,21 +121,12 @@ def test_becoming_false_is_patch(field):
         (AccessType.PUBLIC, AccessType.PROTECTED),
         (AccessType.PROTECTED, AccessType.PRIVATE),
         (AccessType.OPEN, AccessType.PRIVATE),
-    ],
-)
-def test_access_narrowed_is_major(old, new):
-    assert kind("access", old, new) == MAJOR
-
-
-@pytest.mark.parametrize(
-    "old, new",
-    [
         (AccessType.PRIVATE, AccessType.PROTECTED),
         (AccessType.PROTECTED, AccessType.PUBLIC),
         (AccessType.PUBLIC, AccessType.OPEN),
     ],
 )
-def test_access_widened_is_patch(old, new):
+def test_access_change_is_patch(old, new):
     assert kind("access", old, new) == PATCH
 
 
@@ -125,33 +136,49 @@ def test_access_widened_is_patch(old, new):
         (Metadata.VISIBILITY_PUBLIC, Metadata.PACKAGE),
         (Metadata.PACKAGE, Metadata.PROTECTED),
         (Metadata.PROTECTED, Metadata.PRIVATE),
-    ],
-)
-def test_visibility_narrowed_is_major(old, new):
-    assert kind("visibility", old, new) == MAJOR
-
-
-@pytest.mark.parametrize(
-    "old, new",
-    [
         (Metadata.PRIVATE, Metadata.PROTECTED),
         (Metadata.PROTECTED, Metadata.PACKAGE),
         (Metadata.PACKAGE, Metadata.VISIBILITY_PUBLIC),
     ],
 )
-def test_visibility_widened_is_patch(old, new):
+def test_visibility_change_is_patch(old, new):
     assert kind("visibility", old, new) == PATCH
 
 
-def test_setting_or_clearing_access_is_major():
-    # Unset means inherited or defaulted (spec 5.8, 6.9), so the new effective level is not known from the row.
-    assert kind("access", None, AccessType.PRIVATE) == MAJOR
-    assert kind("access", AccessType.PUBLIC, None) == MAJOR
+def test_setting_or_clearing_access_is_patch():
+    assert kind("access", None, AccessType.PRIVATE) == PATCH
+    assert kind("access", AccessType.PUBLIC, None) == PATCH
 
 
-def test_setting_or_clearing_visibility_is_major():
-    assert kind("visibility", None, Metadata.PRIVATE) == MAJOR
-    assert kind("visibility", Metadata.VISIBILITY_PUBLIC, None) == MAJOR
+def test_setting_or_clearing_visibility_is_patch():
+    assert kind("visibility", None, Metadata.PRIVATE) == PATCH
+    assert kind("visibility", Metadata.VISIBILITY_PUBLIC, None) == PATCH
+
+
+def test_access_change_with_uri_change_is_major_and_lists_both():
+    change = diff(
+        {"access": AccessType.PUBLIC, "uri": "a", "title": "A"},
+        {"access": AccessType.PRIVATE, "uri": "b", "title": "A"},
+    )
+
+    assert change == {
+        "access": {"old": AccessType.PUBLIC, "new": AccessType.PRIVATE},
+        "uri": {"old": "a", "new": "b"},
+    }
+    assert kind_of(change) == MAJOR
+
+
+def test_visibility_change_with_uri_change_is_major_and_lists_both():
+    change = diff(
+        {"visibility": Metadata.VISIBILITY_PUBLIC, "uri": "a"},
+        {"visibility": Metadata.PRIVATE, "uri": "b"},
+    )
+
+    assert change == {
+        "visibility": {"old": Metadata.VISIBILITY_PUBLIC, "new": Metadata.PRIVATE},
+        "uri": {"old": "a", "new": "b"},
+    }
+    assert kind_of(change) == MAJOR
 
 
 def test_kind_is_highest_of_all_fields_in_change():

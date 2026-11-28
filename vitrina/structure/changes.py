@@ -6,8 +6,7 @@ Pure functions: no database access. The writer (task 22) stores their result on 
 from collections.abc import Mapping
 from typing import Any
 
-from vitrina.structure import AccessType, ChangeKind
-from vitrina.structure.models import Metadata
+from vitrina.structure import ChangeKind
 
 # Not part of the diff (6.2): identity, order, and values derived when the Manifest is built.
 NOT_COMPARED = frozenset({"uuid", "index", "level", "average_level", "prepare_ast"})
@@ -15,13 +14,11 @@ NOT_COMPARED = frozenset({"uuid", "index", "level", "average_level", "prepare_as
 # A field whose change is MAJOR whenever it changes (6.7). A rename is a change of `name`.
 MAJOR_FIELDS = frozenset({"name", "type", "type_args", "ref", "uri"})
 
+# A link to the owning element: a change moves the element to another parent (6.7). `prefix_uuid` is open (6.9).
+PARENT_LINK_FIELDS = frozenset({"model_uuid", "enum_uuid", "param_uuid"})
+
 # Boolean fields: only false (or unset) becoming true is MAJOR (6.7).
 TIGHTENED_FIELDS = frozenset({"required", "unique"})
-
-# Levels from the most restrictive to the most open (6.7). A move to an earlier level is a narrowing.
-ACCESS_LEVELS = (AccessType.PRIVATE, AccessType.PROTECTED, AccessType.PUBLIC, AccessType.OPEN)
-VISIBILITY_LEVELS = (Metadata.PRIVATE, Metadata.PROTECTED, Metadata.PACKAGE, Metadata.VISIBILITY_PUBLIC)
-LEVEL_FIELDS = {"access": ACCESS_LEVELS, "visibility": VISIBILITY_LEVELS}
 
 
 def diff(previous: Mapping[str, Any], current: Mapping[str, Any]) -> dict[str, dict[str, Any]] | None:
@@ -46,19 +43,10 @@ def kind_of(change: Mapping[str, Any] | None) -> ChangeKind | None:
 
 def _field_kind(field: str, values: Mapping[str, Any]) -> ChangeKind:
     old, new = values["old"], values["new"]
-    if field in MAJOR_FIELDS:
+    if field in MAJOR_FIELDS or field in PARENT_LINK_FIELDS:
         return ChangeKind.MAJOR
     if field in TIGHTENED_FIELDS:
         return ChangeKind.MAJOR if bool(new) and not bool(old) else ChangeKind.PATCH
-    if field in LEVEL_FIELDS:
-        return ChangeKind.MAJOR if _narrowed(LEVEL_FIELDS[field], old, new) else ChangeKind.PATCH
-    # Every other field (6.7): title, description, source, prepare, eli, status, level_given, and any new field.
+    # Every other field (6.7): title, description, source, prepare, eli, status, level_given, access, visibility,
+    # and any new field.
     return ChangeKind.PATCH
-
-
-def _narrowed(levels: tuple[int, ...], old: Any, new: Any) -> bool:
-    # Unset (None) or an unknown value has no known level. The effective level then depends on inheritance (5.8, 6.9),
-    # which the row does not hold, so the change counts as MAJOR.
-    if old not in levels or new not in levels:
-        return True
-    return levels.index(new) < levels.index(old)

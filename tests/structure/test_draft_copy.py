@@ -1,0 +1,174 @@
+"""A new draft shares the parent's elements, copied in one INSERT ... SELECT (spec 6.2, 6.3, 6.8 Phase 0 and 3).
+
+`Prefix` stands in for an element table until tasks 26-35 create the children.
+"""
+
+import pytest
+from django.contrib.contenttypes.models import ContentType
+from django.db import connection
+from django.forms.models import model_to_dict
+from django.test.utils import CaptureQueriesContext
+
+from vitrina.datasets.factories import DatasetFactory
+from vitrina.structure import ChangeKind, VersionStatus
+from vitrina.structure.factories import VersionFactory
+from vitrina.structure.models import Prefix, Version, VersionElement
+from vitrina.structure.services import create_draft
+
+UUID = "a1b2c3"
+OTHER = "d4e5f6"
+URI = "http://example.com/a/"
+
+
+@pytest.fixture
+def dataset():
+    return DatasetFactory()
+
+
+@pytest.fixture
+def released(dataset):
+    def make(major: int, minor: int = 0, patch: int = 0) -> Version:
+        return VersionFactory(
+            dataset=dataset,
+            draft=False,
+            status=VersionStatus.PRE_RELEASE,
+            major=major,
+            minor=minor,
+            patch=patch,
+        )
+
+    return make
+
+
+def _row(version, element, uuid=UUID, previous=None, origin=None, index=0, kind=None, change=None):
+    return VersionElement.objects.create(
+        version=version,
+        element_type=ContentType.objects.get_for_model(Prefix),
+        uuid=uuid,
+        current_id=element.pk,
+        previous_id=previous.pk if previous is not None else None,
+        kind=kind,
+        change=change,
+        origin=origin or version,
+        index=index,
+    )
+
+
+def _prefix(name: str = "a", uri: str = URI) -> Prefix:
+    return Prefix.objects.create(name=name, uri=uri)
+
+
+def _draft_rows(draft: Version) -> list[VersionElement]:
+    return list(VersionElement.objects.filter(version=draft).order_by("index", "pk"))
+
+
+def _rendered(version: Version) -> list[tuple]:
+    """The elements of `version` as a reader sees them: uuid, index and content, in index order."""
+    rows = VersionElement.objects.filter(version=version, current_id__isnull=False).order_by("index", "pk")
+    return [(row.uuid, row.index, model_to_dict(row.current, exclude=["id"])) for row in rows]
+
+
+def _insert_count(captured, table: str) -> int:
+    return sum(1 for query in captured if query["sql"].startswith(f'INSERT INTO "{table}"'))
+
+
+@pytest.mark.django_db
+def test_only_rows_with_current_are_copied(dataset, released):
+    parent = released(1)
+    kept = _prefix("kept")
+    gone = _prefix("gone")
+    _row(parent, kept, uuid="kept", index=0)
+    _row(parent, gone, uuid="gone", index=1)
+    # A deleted element: `current` is null, `previous` keeps the variation.
+    VersionElement.objects.create(
+        version=parent,
+        element_type=ContentType.objects.get_for_model(Prefix),
+        uuid="deleted",
+        current_id=None,
+        previous_id=gone.pk,
+        kind=ChangeKind.MAJOR,
+        origin=parent,
+        index=None,
+    )
+
+    draft = create_draft(dataset, parent=parent)
+
+    assert sorted(row.uuid for row in _draft_rows(draft)) == ["gone", "kept"]
+    assert not VersionElement.objects.filter(version=draft, uuid="deleted").exists()
+
+
+@pytest.mark.django_db
+def test_copied_row_shares_the_parent_variation(dataset, released):
+    parent = released(1)
+    element = _prefix()
+    _row(parent, element, index=3)
+
+    draft = create_draft(dataset, parent=parent)
+
+    [row] = _draft_rows(draft)
+    assert row.current_id == element.pk
+    assert row.previous_id == element.pk
+    assert row.current == element
+    assert row.previous == element
+    assert Prefix.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_origin_and_index_are_copied_and_kind_and_change_start_null(dataset, released):
+    grandparent = released(1)
+    parent = released(1, 1, 0)
+    element = _prefix()
+    _row(parent, element, origin=grandparent, index=7, kind=ChangeKind.PATCH, change={"uri": {"old": "x", "new": URI}})
+
+    draft = create_draft(dataset, parent=parent)
+
+    [row] = _draft_rows(draft)
+    assert row.origin == grandparent
+    assert row.index == 7
+    assert row.kind is None
+    assert row.change is None
+    assert row.version == draft
+    # The parent's row is not changed.
+    parent_row = VersionElement.objects.get(version=parent, uuid=UUID)
+    assert parent_row.kind == ChangeKind.PATCH
+    assert parent_row.change == {"uri": {"old": "x", "new": URI}}
+
+
+@pytest.mark.django_db
+def test_copy_is_one_insert_and_its_query_count_does_not_grow_with_elements(dataset, released):
+    small_dataset, large_dataset = DatasetFactory(), DatasetFactory()
+    small = VersionFactory(dataset=small_dataset, draft=False, status=VersionStatus.PRE_RELEASE, major=1)
+    large = VersionFactory(dataset=large_dataset, draft=False, status=VersionStatus.PRE_RELEASE, major=1)
+    _row(small, _prefix("s0"), uuid="s0")
+    for number in range(30):
+        _row(large, _prefix(f"l{number}", uri=f"{URI}{number}"), uuid=f"l{number}", index=number)
+
+    with CaptureQueriesContext(connection) as small_queries:
+        create_draft(small_dataset, parent=small)
+    with CaptureQueriesContext(connection) as large_queries:
+        draft = create_draft(large_dataset, parent=large)
+
+    assert _insert_count(large_queries.captured_queries, "version_element") == 1
+    assert len(_draft_rows(draft)) == 30
+    assert len(large_queries.captured_queries) == len(small_queries.captured_queries)
+
+
+@pytest.mark.django_db
+def test_rendering_from_shared_rows_equals_rendering_from_copied_rows(dataset, released):
+    parent = released(1)
+    _row(parent, _prefix("a", uri=URI), uuid="a", index=0)
+    _row(parent, _prefix("b", uri=OTHER), uuid="b", index=1)
+    draft = create_draft(dataset, parent=parent)
+    shared = _rendered(draft)
+
+    # The same draft, with each row on its own variation of the same content.
+    for row in _draft_rows(draft):
+        copy = Prefix.objects.get(pk=row.current_id)
+        copy.pk = None
+        copy.save()
+        row.current_id = copy.pk
+        row.save(update_fields=["current_id"])
+
+    assert _rendered(draft) == shared
+    assert _rendered(draft) == _rendered(parent)
+    assert Prefix.objects.count() == 4

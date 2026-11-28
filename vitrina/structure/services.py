@@ -18,7 +18,7 @@ from pyproj import Transformer
 import vitrina.datasets.structure as struct
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import models, transaction
+from django.db import connection, models, transaction
 from django.urls import reverse
 from django.utils.translation import gettext, gettext_lazy as _, get_language
 
@@ -214,7 +214,7 @@ def create_draft(resource: Dataset, parent: Version | None = None) -> Version:
 
 
 def _new_draft(resource: Dataset, parent: Version | None) -> Version:
-    """A draft with no elements yet. It takes the parent's numbers, base and Manifest."""
+    """A draft that shares the parent's elements. It takes the parent's numbers, base and Manifest."""
     number = parent.number if parent else VersionNumber(0, 0, 0)
     last_legacy_number = resource.dataset_version.aggregate(last=Max("version"))["last"] or 0
     draft = Version.objects.create(
@@ -228,6 +228,8 @@ def _new_draft(resource: Dataset, parent: Version | None) -> Version:
         patch=number.patch,
         base=parent.base if parent else default_base(resource),
     )
+    if parent is not None:
+        _share_elements(parent, draft)
     if parent is not None and (parent_manifest := Manifest.objects.filter(version=parent).first()):
         if parent_manifest.state == ManifestState.DONE:
             Manifest.objects.create(
@@ -239,6 +241,33 @@ def _new_draft(resource: Dataset, parent: Version | None) -> Version:
                 state=ManifestState.DONE,
             )
     return draft
+
+
+def _share_elements(parent: Version, draft: Version) -> None:
+    """Gives the draft the parent's elements, sharing their variations, in one INSERT ... SELECT (spec 6.2, 6.3).
+
+    Deleted rows (`current` null) are not copied. `kind` and `change` start null.
+    """
+    quote = connection.ops.quote_name
+    table = quote(VersionElement._meta.db_table)
+    columns = (
+        "version_id",
+        "element_type_id",
+        "uuid",
+        "current_id",
+        "previous_id",
+        "change",
+        "kind",
+        "origin_id",
+        "index",
+    )
+    sql = (
+        f"INSERT INTO {table} ({', '.join(quote(column) for column in columns)}) "
+        f"SELECT %s, element_type_id, uuid, current_id, current_id, NULL, NULL, origin_id, {quote('index')} "
+        f"FROM {table} WHERE version_id = %s AND current_id IS NOT NULL"
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(sql, [draft.pk, parent.pk])
 
 
 def _ensure_draft(version: Version) -> None:

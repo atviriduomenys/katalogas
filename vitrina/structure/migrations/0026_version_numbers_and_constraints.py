@@ -46,7 +46,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="version",
             constraint=models.UniqueConstraint(
-                condition=models.Q(("draft", True), ("parent__isnull", True)),
+                condition=models.Q(("discontinued__isnull", True), ("draft", True), ("parent__isnull", True)),
                 fields=("dataset",),
                 name="version_one_root_draft",
             ),

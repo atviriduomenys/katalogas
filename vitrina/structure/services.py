@@ -148,8 +148,8 @@ class FrozenVersionError(Exception):
 
 
 def open_root_draft(dataset: Dataset) -> Version | None:
-    """The open root draft of `dataset`, if any. A dataset has at most one (spec 6.2)."""
-    return Version.objects.filter(dataset=dataset, draft=True, parent__isnull=True).first()
+    """The open root draft of `dataset`, if any. A dataset has at most one (spec 6.2). Discontinued drafts are not open."""
+    return Version.objects.filter(dataset=dataset, draft=True, parent__isnull=True, discontinued__isnull=True).first()
 
 
 def latest_released_version(dataset: Dataset) -> Version | None:

@@ -1,17 +1,13 @@
 from django.db import migrations
 from django.db.models import Count
-from django.db.models.deletion import CASCADE, SET_NULL
+from django.utils import timezone
 
-# Spec 6.9: a resource with several old drafts keeps its most recently created draft (the highest number) and drops the
-# others. Before a draft is dropped, the kept draft's refs are re-pointed to its own models by name, its PropertyList is
-# rebuilt from its own properties, and the automated comments and tasks on its elements are copied to the kept draft's
-# matching elements where the kept draft has no such comment. The originals stay. Other rows outside the dropped draft
-# may not point into it, except a property's ref to a model: its model name stays in the ref and the link is nulled.
+# Spec 6.9: a resource with several old drafts keeps its highest numbered draft (ties by id) as its root draft, 0.0.0.
+# Before that, the kept draft's refs are re-pointed to its own models by name, its PropertyList is rebuilt from its own
+# properties, and the automated comments and tasks on its elements are copied to the kept draft's matching elements where
+# the kept draft has no such comment. The others are not deleted: each becomes a discontinued draft numbered -1.0.N (N from
+# 1, oldest first), with no parent and no base. Their Metadata stays untouched.
 
-# Automated validation output on a draft's elements.
-ATTACHED = {"vitrina_comments.Comment", "vitrina_tasks.Task"}
-# Links that are nulled when the target is dropped, keeping the name in the ref.
-NULLED = {("vitrina_structure.Property", "ref_model")}
 # Fields that name the owner of an element: Property.model, Base.model, EnumItem.enum, ParamItem.param, and so on.
 OWNERS = ("model", "enum", "param")
 
@@ -100,61 +96,9 @@ def _element_models(apps, metadata=True):
     ]
 
 
-def _attached_to(apps, version_id):
-    """The elements of a version by model label, as (model, ids). Includes the version itself."""
-    Version = apps.get_model("vitrina_structure", "Version")
-    targets = {}
-    for model in _element_models(apps):
-        if ids := list(model._base_manager.filter(metadata_version_id=version_id).values_list("pk", flat=True)):
-            targets[model._meta.label] = (model, ids)
-    targets["vitrina_structure.Version"] = (Version, [version_id])
-    return targets
-
-
 def _content_type_id(apps, element):
     ContentType = apps.get_model("contenttypes", "ContentType")
     return ContentType.objects.get(app_label=element._meta.app_label, model=element._meta.model_name).pk
-
-
-def _outside_links(apps, version_id):
-    """Rows outside a version that still point into one of its elements or into the version itself."""
-    Version = apps.get_model("vitrina_structure", "Version")
-    targets = _attached_to(apps, version_id)
-    content_type = {
-        label: _content_type_id(apps, element)
-        for label, (element, _) in targets.items()
-        if label != "vitrina_structure.Version"
-    }
-    found = []
-    for model in apps.get_models():
-        for field in model._meta.concrete_fields:
-            if not (field.is_relation and field.many_to_one or field.one_to_one):
-                continue
-            if field.related_model._meta.label not in targets:
-                continue
-            if field.remote_field.on_delete is CASCADE and not _versioned(model):
-                continue  # a child of an element, deleted with it
-            if (model._meta.label, field.name) in NULLED:
-                continue
-            ids = targets[field.related_model._meta.label][1]
-            qs = model._base_manager.filter(**{f"{field.attname}__in": ids})
-            if model is Version:
-                qs = qs.exclude(pk=version_id)
-            elif _versioned(model):
-                qs = qs.exclude(metadata_version_id=version_id)
-            if count := qs.count():
-                found.append(f"{model._meta.label}.{field.name} ({count})")
-        if model._meta.label in ATTACHED:
-            continue
-        if {"content_type", "object_id"} <= {f.name for f in model._meta.concrete_fields}:
-            for label, ct_id in content_type.items():
-                ids = targets[label][1]
-                qs = model._base_manager.filter(content_type_id=ct_id, object_id__in=ids)
-                if _versioned(model):
-                    qs = qs.exclude(metadata_version_id=version_id)
-                if count := qs.count():
-                    found.append(f"{model._meta.label} via object_id to {label} ({count})")
-    return found
 
 
 def _element_keys(apps, version_id):
@@ -257,63 +201,40 @@ def _copy_attached(apps, dropped, kept):
             _copy_row(Task, task, comment_object_id=target)
 
 
-def _delete_version(apps, version_id):
-    Version = apps.get_model("vitrina_structure", "Version")
-    for model in apps.get_models():
-        if model is Version:
-            continue
-        for field in model._meta.get_fields():
-            if field.many_to_one and field.related_model is Version and field.remote_field.on_delete is SET_NULL:
-                model._default_manager.filter(**{field.name: version_id}).delete()
-    Version.objects.filter(pk=version_id).delete()
-
-
-def plan_drops(apps, schema_editor):
-    """Re-points and rebuilds each kept draft, and returns the (dropped, kept) pairs and the drafts that stop the cleanup."""
-    Version = apps.get_model("vitrina_structure", "Version")
+def _content_types(apps):
+    """The content type ids of the models that PropertyList rows point to. Read only when a dataset has drafts to keep."""
     ContentType = apps.get_model("contenttypes", "ContentType")
+    return {name: ContentType.objects.get(app_label="vitrina_structure", model=name).pk for name in ("model", "property")}
+
+
+def _drafts_by_dataset(apps):
+    """Each dataset with several drafts, as (dataset_id, [(number, pk)]) sorted by number, then id."""
+    Version = apps.get_model("vitrina_structure", "Version")
     drafts = Version.objects.filter(status="DRAFT")
     repeated = list(
         drafts.values_list("dataset_id", flat=True).annotate(n=Count("id")).filter(n__gt=1).order_by("dataset_id")
     )
-    report = {"to_drop": [], "blocked": []}
-    if not repeated:
-        return report
-    ids = {
-        name: ContentType.objects.get(app_label="vitrina_structure", model=name).pk for name in ("model", "property")
-    }
     by_dataset = {}
     for pk, dataset_id, number in drafts.filter(dataset_id__in=repeated).values_list("id", "dataset_id", "version"):
         by_dataset.setdefault(dataset_id, []).append((number or 0, pk))
-    for dataset_id, versions in sorted(by_dataset.items()):
-        versions.sort()
-        kept_pk = versions[-1][1]
-        dropped = [pk for _, pk in versions[:-1]]
-        _repoint_and_rebuild(apps, kept_pk, dropped[-1], ids)
-        for pk in dropped:
-            if links := _outside_links(apps, pk):
-                report["blocked"].append((dataset_id, pk, links))
-            else:
-                report["to_drop"].append((pk, kept_pk))
-    return report
+    return [(dataset_id, sorted(versions)) for dataset_id, versions in sorted(by_dataset.items())]
 
 
 def backfill_drafts(apps, schema_editor):
+    """Every old version becomes a draft: the kept one a root draft 0.0.0, the others discontinued drafts -1.0.N."""
     Version = apps.get_model("vitrina_structure", "Version")
-    report = plan_drops(apps, schema_editor)
-    if report["blocked"]:
-        raise RuntimeError(
-            f"Spec 6.9 draft cleanup stopped, nothing changed. "
-            f"Links from outside point into a dropped draft: {report['blocked']}."
-        )
-    for dropped, kept in report["to_drop"]:
-        _copy_attached(apps, dropped, kept)
-        _delete_version(apps, dropped)
-    drafts = Version.objects.filter(status="DRAFT")
-    drafts.update(draft=True)
-    Version.objects.filter(major__isnull=True).update(major=0)
-    Version.objects.filter(minor__isnull=True).update(minor=0)
-    Version.objects.filter(patch__isnull=True).update(patch=0)
+    if Version.objects.exclude(status="DRAFT").exists():
+        raise RuntimeError("Spec 6.9: a version has a status other than DRAFT. Nothing was changed.")
+    Version.objects.filter(status="DRAFT").update(draft=True, parent=None, major=0, minor=0, patch=0)
+    today = timezone.now().date()
+    for _, versions in _drafts_by_dataset(apps):
+        kept_pk = versions[-1][1]
+        dropped = [pk for _, pk in versions[:-1]]
+        _repoint_and_rebuild(apps, kept_pk, dropped[-1], _content_types(apps))
+        for pk in dropped:
+            _copy_attached(apps, pk, kept_pk)
+        for n, pk in enumerate(dropped, 1):
+            Version.objects.filter(pk=pk).update(major=-1, minor=0, patch=n, base=None, discontinued=today)
 
 
 class Migration(migrations.Migration):

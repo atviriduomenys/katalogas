@@ -608,7 +608,7 @@ class Version(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["dataset"],
-                condition=Q(draft=True, parent__isnull=True),
+                condition=Q(draft=True, parent__isnull=True, discontinued__isnull=True),
                 name="version_one_root_draft",
             ),
         ]

@@ -89,6 +89,7 @@ from vitrina.structure.services import (
     release_draft,
 )
 from vitrina.datasets.structure import read as read_structure
+from vitrina.structure.release_checks import ReleaseBlocked
 from vitrina.structure.utils import TYPE_CHECKER_MAP
 from vitrina.tasks.models import Task
 from spinta.manifests.open_api.helpers import create_openapi_manifest
@@ -3669,6 +3670,11 @@ class PublishVersionView(PermissionRequiredMixin, CreateView):
                 form.cleaned_data["released"],
                 form.cleaned_data["description"],
             )
+        except ReleaseBlocked as blocked:
+            self.metadata_version.refresh_from_db()
+            for problem in blocked.problems:
+                form.add_error(problem.field, problem.message)
+            return self.form_invalid(form)
         except IntegrityError:
             self.metadata_version.refresh_from_db()
             form.add_error("number", _("Tokia versija jau išleista."))

@@ -248,12 +248,21 @@ def release_draft(
     """Turns the open draft `version` into the released version `number`, in place (spec 5.4).
 
     The row and its URL stay, and no element is copied. The Manifest is built in the same transaction, so a failing
-    build rolls the release back. Raises IntegrityError when `number` is already released.
+    build rolls the release back. Raises ReleaseBlocked when a check fails (spec 5.4, 6.7).
     """
     from vitrina.structure.manifest_build import build_manifest  # manifest_build imports this module
+    from vitrina.structure.release_checks import (
+        STRUCTURE_ERRORS_MESSAGE,
+        ReleaseBlocked,
+        ReleaseProblem,
+        has_structure_errors,
+        release_problems,
+    )
 
     _ensure_draft(version)
     with transaction.atomic():
+        if problems := release_problems(version, number):
+            raise ReleaseBlocked(problems)
         version.draft = False
         # Not DRAFT, so the views and the Manifest that still read `status` treat it as released (task 25 removes that).
         version.status = VersionStatus.PRE_RELEASE
@@ -263,6 +272,9 @@ def release_draft(
         version.description = description
         version.save()
         build_manifest(version)
+        # The build stores the errors of a fresh check. A release with errors is rolled back (spec 6.7).
+        if has_structure_errors(version):
+            raise ReleaseBlocked([ReleaseProblem(None, STRUCTURE_ERRORS_MESSAGE)])
     return version
 
 

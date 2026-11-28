@@ -6,7 +6,8 @@ import datetime
 from unittest.mock import patch
 
 import pytest
-from django.db import IntegrityError
+from django.contrib.contenttypes.models import ContentType
+from django.db import IntegrityError, transaction
 from django.urls import reverse
 from django.utils import timezone
 from django_webtest import DjangoTestApp
@@ -14,7 +15,8 @@ from django_webtest import DjangoTestApp
 from tests.structure.test_manifest import _version
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import VersionFactory
+from vitrina.structure.factories import MetadataFactory, VersionFactory
+from vitrina.structure.release_checks import ReleaseBlocked
 from vitrina.structure.models import Manifest, ManifestState, Metadata, Model, Property, Version
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.services import (
@@ -132,8 +134,23 @@ def test_releasing_a_draft_on_a_taken_number_is_rejected():
     released = _released(dataset, 1, 0, 0)
     draft = create_draft(dataset, parent=released)
 
-    with pytest.raises(IntegrityError):
+    with pytest.raises(ReleaseBlocked) as blocked:
         release_draft(draft, VersionNumber(1, 0, 0), RELEASE_DATE, None)
+
+    assert "number" in [problem.field for problem in blocked.value.problems]
+    draft.refresh_from_db()
+    assert draft.draft is True
+
+
+@pytest.mark.django_db
+def test_taken_number_is_caught_by_the_constraint_when_the_check_is_skipped():
+    dataset = DatasetFactory()
+    released = _released(dataset, 1, 0, 0)
+    draft = create_draft(dataset, parent=released)
+
+    with pytest.raises(IntegrityError):
+        with transaction.atomic():
+            Version.objects.filter(pk=draft.pk).update(draft=False, major=1, minor=0, patch=0)
 
     draft.refresh_from_db()
     assert draft.draft is True
@@ -256,6 +273,12 @@ def test_publish_released_date_earlier_than_last_version(app: DjangoTestApp):
     previous.released = timezone.now() + datetime.timedelta(days=20)
     previous.save()
     draft = create_draft(dataset, parent=previous)
+    MetadataFactory(
+        dataset=dataset,
+        metadata_version=draft,
+        content_type=ContentType.objects.get_for_model(dataset),
+        object_id=dataset.pk,
+    )
 
     form = app.get(reverse("version-create", args=[dataset.pk, draft.pk])).forms["version-form"]
     form["number"] = "2.0.0"

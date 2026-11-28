@@ -23,6 +23,7 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import AccessType
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.helpers import is_time_unit, is_si_unit
+from vitrina.structure.release_checks import release_problems
 from vitrina.structure.semver import InvalidVersionNumber, VersionNumber, parse_version_number
 from vitrina.structure.models import (
     EnumItem,
@@ -1390,6 +1391,13 @@ class PublishForm(forms.ModelForm):
             return parse_version_number(self.cleaned_data["number"])
         except InvalidVersionNumber:
             raise ValidationError(_("Versijos numeris turi būti formatu pagrindinis.papildomas.pataisa, pvz. 1.2.0."))
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if (number := cleaned_data.get("number")) is not None:
+            for problem in release_problems(self.metadata_version, number):
+                self.add_error(problem.field, problem.message)
+        return cleaned_data
 
     def clean_released(self):
         released = self.cleaned_data.get("released")

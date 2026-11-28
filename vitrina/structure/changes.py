@@ -1,6 +1,6 @@
 """The diff of an element against its parent variation and the change kind it forces (spec 6.2, 6.7).
 
-Pure functions: no database access. The writer (task 22) stores their result on `VersionElement`.
+Pure functions: no database access. The writers in `services.py` store their result on `VersionElement`.
 """
 
 from collections.abc import Mapping

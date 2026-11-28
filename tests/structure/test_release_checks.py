@@ -16,11 +16,11 @@ from tests.structure.test_manifest import _version
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetFactory, RelationFactory
 from vitrina.datasets.models import Relation
-from vitrina.structure import VersionStatus
+from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure.factories import MetadataFactory, VersionFactory
-from vitrina.structure.models import Manifest, ManifestState, Metadata, Version
+from vitrina.structure.models import Manifest, ManifestState, Metadata, Prefix, Version, VersionElement
 from vitrina.structure.release_checks import ReleaseBlocked, release_problems
-from vitrina.structure.semver import VersionNumber
+from vitrina.structure.semver import VersionNumber, parse_version_number
 from vitrina.structure.services import add_relation, create_draft, open_root_draft, pin_base, release_draft
 from vitrina.users.factories import UserFactory
 
@@ -103,14 +103,29 @@ def test_free_number_is_not_a_problem():
     assert release_problems(draft, VersionNumber(1, 1, 0)) == []
 
 
-# Check 2: the minimum number from `kind`. Waits for VersionElement.kind (tasks 20-22).
+# Check 2: the minimum number from `kind` (spec 6.7).
+
+
+def _row_of_kind(draft: Version, kind: str | None, uuid: str = "a1b2c3") -> None:
+    """A row of `draft` that changed `kind`. Its element is a Prefix, the stand-in of the element tests."""
+    old = Prefix.objects.create(name="old", uri="http://example.com/old/")
+    new = Prefix.objects.create(name="new", uri="http://example.com/new/")
+    VersionElement.objects.create(
+        version=draft,
+        element_type=ContentType.objects.get_for_model(Prefix),
+        uuid=uuid,
+        current_id=new.pk,
+        previous_id=old.pk,
+        kind=kind,
+        origin=draft,
+        index=0,
+    )
 
 
 def _set_major_row(draft: Version) -> None:
-    raise NotImplementedError("VersionElement.kind is stored in tasks 20-22.")
+    _row_of_kind(draft, ChangeKind.MAJOR)
 
 
-@pytest.mark.xfail(strict=True, reason="The minimum number needs VersionElement.kind (tasks 20-22). Enable in task 22.")
 @pytest.mark.django_db
 def test_minor_number_is_blocked_for_a_draft_with_a_major_row():
     dataset = DatasetFactory()
@@ -121,6 +136,46 @@ def test_minor_number_is_blocked_for_a_draft_with_a_major_row():
     problems = release_problems(draft, VersionNumber(1, 1, 0))
 
     assert [problem.field for problem in problems] == ["number"]
+
+
+# A PATCH draft has no number below its minimum that is not taken, so only MAJOR and MINOR are listed here.
+@pytest.mark.parametrize(
+    ("kind", "number", "minimum"), [(ChangeKind.MAJOR, "1.9.9", "2.0.0"), (ChangeKind.MINOR, "1.0.9", "1.1.0")]
+)
+@pytest.mark.django_db
+def test_number_below_the_minimum_of_the_highest_kind_is_blocked(kind, number, minimum):
+    dataset = DatasetFactory()
+    draft = _draft_with_rows(dataset, _released(dataset, 1, 0, 0))
+    _row_of_kind(draft, kind)
+    _row_of_kind(draft, ChangeKind.PATCH, uuid="other")
+
+    problems = release_problems(draft, parse_version_number(number))
+
+    assert [(problem.field, str(problem.message)) for problem in problems] == [
+        ("number", f"Pakeitimams reikia ne mažesnio numerio: {minimum}.")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kind", "number"),
+    [(ChangeKind.MAJOR, "2.0.0"), (ChangeKind.MINOR, "1.1.0"), (ChangeKind.PATCH, "1.0.1")],
+)
+@pytest.mark.django_db
+def test_number_at_the_minimum_of_the_highest_kind_is_allowed(kind, number):
+    dataset = DatasetFactory()
+    draft = _draft_with_rows(dataset, _released(dataset, 1, 0, 0))
+    _row_of_kind(draft, kind)
+
+    assert release_problems(draft, parse_version_number(number)) == []
+
+
+@pytest.mark.django_db
+def test_root_draft_has_no_minimum_number():
+    dataset = DatasetFactory()
+    draft = _empty_root_draft(dataset)
+    _row_of_kind(draft, ChangeKind.MAJOR)
+
+    assert release_problems(draft, VersionNumber(1, 0, 0)) == []
 
 
 # Check 3: every relation pin and the base pin is a released version.
@@ -229,7 +284,7 @@ def test_structure_error_from_the_last_run_blocks_the_release():
     assert _messages(release_problems(draft, VersionNumber(1, 0, 0))) == [STRUCTURE_ERRORS]
 
 
-# Check 6: a draft with no changes cannot be released. Rows with kind `null` wait for task 22.
+# Check 6: a draft with no changes cannot be released. Rows with kind `null` do not count (spec 6.7).
 
 
 @pytest.mark.django_db
@@ -247,13 +302,13 @@ def test_draft_without_own_rows_blocks_the_release():
     assert _messages(release_problems(draft, VersionNumber(1, 1, 0))) == [NO_CHANGES]
 
 
-@pytest.mark.xfail(strict=True, reason="kind is stored on VersionElement (tasks 20-22). Enable in task 22.")
 @pytest.mark.django_db
 def test_draft_whose_rows_all_have_kind_null_blocks_the_release():
     dataset = DatasetFactory()
-    draft = _draft_with_rows(dataset, _released(dataset, 1))
+    draft = create_draft(dataset, parent=_released(dataset, 1))
+    _row_of_kind(draft, None)
 
-    assert NO_CHANGES in _messages(release_problems(draft, VersionNumber(1, 1, 0)))
+    assert _messages(release_problems(draft, VersionNumber(1, 1, 0))) == [NO_CHANGES]
 
 
 # Release: a failing check blocks it, and a passing draft is released.

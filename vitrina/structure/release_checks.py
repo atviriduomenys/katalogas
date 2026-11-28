@@ -1,8 +1,7 @@
 """The checks a draft must pass before it is released (spec 5.4, 6.4, 6.5, 6.7).
 
 `release_problems` returns every failing check, so the form shows all of them. `release_draft` runs the same checks and
-raises `ReleaseBlocked`. The minimum number (check 2) and the kind part of check 6 wait for `VersionElement.kind`
-(tasks 20-22), so they are not here yet.
+raises `ReleaseBlocked`.
 """
 
 from __future__ import annotations
@@ -14,7 +13,8 @@ from django.utils.translation import gettext_lazy as _
 
 from vitrina.comments.models import Comment
 from vitrina.datasets.models import DatasetRelation
-from vitrina.structure.models import MANIFEST_ACTIVE_STATES, Manifest, Metadata, Version
+from vitrina.structure import ChangeKind
+from vitrina.structure.models import MANIFEST_ACTIVE_STATES, Manifest, Metadata, Version, VersionElement
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.services import PINNED_RELATIONS
 
@@ -42,7 +42,11 @@ def release_problems(version: Version, number: VersionNumber) -> list[ReleasePro
     problems = []
     if _number_taken(version, number):
         problems.append(ReleaseProblem("number", _("Tokia versija jau išleista.")))
-    if not has_own_rows(version):
+    if (minimum := minimum_number(version)) is not None and number < minimum:
+        problems.append(
+            ReleaseProblem("number", _("Pakeitimams reikia ne mažesnio numerio: %(minimum)s.") % {"minimum": minimum})
+        )
+    if not has_changes(version):
         problems.append(ReleaseProblem(None, _("Juodraštyje nėra pakeitimų.")))
     problems += _pin_problems(version)
     if _manifest_not_ready(version):
@@ -54,7 +58,29 @@ def release_problems(version: Version, number: VersionNumber) -> list[ReleasePro
     return problems
 
 
-def has_own_rows(version: Version) -> bool:
+def minimum_number(version: Version) -> VersionNumber | None:
+    """The smallest number the changes allow, from the highest `kind` of the draft's rows (spec 6.7).
+
+    None for a root draft (it has no parent to count from) and for a draft with no change.
+    """
+    if version.parent_id is None:
+        return None
+    kinds = set(VersionElement.objects.filter(version=version, kind__isnull=False).values_list("kind", flat=True))
+    parent = version.parent.number
+    if ChangeKind.MAJOR in kinds:
+        return VersionNumber(parent.major + 1, 0, 0)
+    if ChangeKind.MINOR in kinds:
+        return VersionNumber(parent.major, parent.minor + 1, 0)
+    if ChangeKind.PATCH in kinds:
+        return VersionNumber(parent.major, parent.minor, parent.patch + 1)
+    return None
+
+
+def has_changes(version: Version) -> bool:
+    """True when a row of the draft has a `kind` (spec 6.7). A draft with no element rows yet counts its Metadata rows."""
+    rows = VersionElement.objects.filter(version=version)
+    if rows.exists():
+        return rows.filter(kind__isnull=False).exists()
     return Metadata.objects.filter(metadata_version=version).exists()
 
 

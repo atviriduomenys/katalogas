@@ -23,7 +23,7 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import AccessType
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.helpers import is_time_unit, is_si_unit
-from vitrina.structure.release_checks import release_problems
+from vitrina.structure.release_checks import minimum_number, release_problems
 from vitrina.structure.semver import InvalidVersionNumber, VersionNumber, parse_version_number
 from vitrina.structure.models import (
     EnumItem,
@@ -1372,9 +1372,11 @@ class PublishForm(forms.ModelForm):
         self.dataset = dataset
         self.metadata_version = metadata_version
         super().__init__(*args, **kwargs)
-        # The root draft has no parent, so its suggestion is 1.0.0 (spec 6.7). Other drafts wait for task 18.
+        # The root draft has no parent, so its suggestion is 1.0.0. Other drafts suggest the minimum (spec 6.7).
         if metadata_version.parent_id is None:
             self.fields["number"].initial = str(VersionNumber(1, 0, 0))
+        elif (minimum := minimum_number(metadata_version)) is not None:
+            self.fields["number"].initial = str(minimum)
 
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""

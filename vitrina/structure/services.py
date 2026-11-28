@@ -5,13 +5,14 @@ import logging
 import uuid
 from io import StringIO
 from json import JSONDecodeError
-from typing import Union, Tuple, List, Dict, Generator
+from collections.abc import Mapping
+from typing import Any, Union, Tuple, List, Dict, Generator
 from functools import lru_cache, cache
 from urllib.parse import quote
 
 
 import requests
-from django.db.models import Max, Q, Prefetch, QuerySet
+from django.db.models import Exists, Max, OuterRef, Q, Prefetch, QuerySet
 from pyproj import Transformer
 
 import vitrina.datasets.structure as struct
@@ -37,6 +38,7 @@ from vitrina.orgs.services import (
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import ChangeKind, spinta as spinta_adapter
+from vitrina.structure.changes import diff, kind_of
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.models import (
@@ -50,6 +52,7 @@ from vitrina.structure.models import (
     Param,
     ParamItem,
     Base,
+    Element,
     Manifest,
     ManifestState,
     Version,
@@ -283,6 +286,207 @@ def origin_in(version: Version, uuid: str) -> Version | None:
 def deleted_in(version: Version, uuid: str) -> VersionElement | None:
     """The row of `uuid` if `version` deleted it. For the previous MAJOR, pass the first version of the new MAJOR."""
     return _version_row(version, uuid).filter(current_id__isnull=True).first()
+
+
+# Writers of draft elements (spec 6.3). The only place that writes VersionElement rows and element variations.
+
+# Text columns that are NOT NULL with default "" (spec 6.2). A null from a form is stored as "" (spec 6.3).
+TEXT_FIELDS = frozenset({"title", "description", "uri", "eli"})
+
+
+def element_models() -> list[type[models.Model]]:
+    """The concrete element tables: every concrete subclass of `Element` (spec 6.2)."""
+    found, todo = [], list(Element.__subclasses__())
+    while todo:
+        model = todo.pop()
+        if not model._meta.abstract:
+            found.append(model)
+        todo.extend(model.__subclasses__())
+    return found
+
+
+def _writable_fields(model: type[models.Model]) -> frozenset[str]:
+    """The fields a writer sets. `uuid` is the row's identity, so it is not one of them."""
+    return frozenset(f.attname for f in model._meta.concrete_fields if not f.primary_key and f.attname != "uuid")
+
+
+def _content(element: models.Model) -> dict[str, Any]:
+    return {f.attname: getattr(element, f.attname) for f in element._meta.concrete_fields if not f.primary_key}
+
+
+def _normalised(model: type[models.Model], values: Mapping[str, Any]) -> dict[str, Any]:
+    unknown = set(values) - _writable_fields(model)
+    if unknown:
+        raise ValueError(f"{model.__name__} has no writable field {', '.join(sorted(unknown))}.")
+    return {name: "" if value is None and name in TEXT_FIELDS else value for name, value in values.items()}
+
+
+def _element_row(version: Version, uuid: str) -> VersionElement:
+    """The row of `uuid` in the draft, locked for the write. A deleted element has a row too."""
+    row = VersionElement.objects.select_for_update().filter(version=version, uuid=uuid).first()
+    if row is None:
+        raise ValueError(f"Version {version.pk} has no element {uuid}.")
+    return row
+
+
+def _used_outside(version: Version, element: models.Model) -> bool:
+    """True when another version holds `element` as current or previous. Such a variation is never edited in place."""
+    content_type = ContentType.objects.get_for_model(element)
+    holders = VersionElement.objects.filter(element_type=content_type).filter(
+        Q(current_id=element.pk) | Q(previous_id=element.pk)
+    )
+    return holders.exclude(version=version).exists()
+
+
+def _variation_copy(element: models.Model) -> models.Model:
+    """A new variation with the same content and `uuid`, to be edited instead of `element`."""
+    model = type(element)
+    copy = model(**{f.attname: getattr(element, f.attname) for f in model._meta.concrete_fields if not f.primary_key})
+    copy.save()
+    return copy
+
+
+def _recompute(row: VersionElement) -> None:
+    """Sets `change`, `kind` and `origin` of a draft row against its parent variation (spec 6.3, 6.7)."""
+    draft = row.version
+    if row.previous_id is None:
+        row.change, row.kind, row.origin = None, ChangeKind.MINOR, draft
+        return
+    model = row.element_type.model_class()
+    previous = model.objects.get(pk=row.previous_id)
+    current = model.objects.get(pk=row.current_id)
+    row.change = diff(_content(previous), _content(current))
+    row.kind = kind_of(row.change)
+    if row.kind == ChangeKind.MAJOR:
+        row.origin = draft
+    elif row.kind is None:
+        # Equal to the parent again: the origin is the parent's, one lookup (spec 6.3).
+        row.origin_id = VersionElement.objects.values_list("origin_id", flat=True).get(
+            version_id=draft.parent_id, uuid=row.uuid
+        )
+    # PATCH keeps the origin: it is the parent's, or this draft's after a MAJOR change (spec 6.3).
+
+
+def _mark_changed(version: Version) -> None:
+    """A write makes the draft's Manifest stale and starts its job after commit (spec 6.5)."""
+    from vitrina.structure.manifest_build import schedule_manifest_job  # manifest_build imports this module
+
+    Manifest.objects.filter(version=version).update(stale=True)
+    schedule_manifest_job(version.pk)
+
+
+def add_element(
+    version: Version,
+    model: type[models.Model],
+    values: Mapping[str, Any],
+    index: int | None = None,
+    element_uuid: str | None = None,
+) -> VersionElement:
+    """Adds an element to the draft `version`: a new variation, and a row with no `previous` (spec 6.3)."""
+    _ensure_draft(version)
+    element_uuid = element_uuid or str(uuid.uuid4())
+    with transaction.atomic():
+        if VersionElement.objects.filter(version=version, uuid=element_uuid).exists():
+            raise ValueError(f"Version {version.pk} already has element {element_uuid}.")
+        element = model(**_normalised(model, values))
+        if "uuid" in {f.attname for f in model._meta.concrete_fields}:
+            element.uuid = element_uuid
+        element.save()
+        row = VersionElement.objects.create(
+            version=version,
+            element_type=ContentType.objects.get_for_model(model),
+            uuid=element_uuid,
+            current_id=element.pk,
+            kind=ChangeKind.MINOR,
+            origin=version,
+            index=index,
+        )
+        _mark_changed(version)
+    return row
+
+
+def edit_element(version: Version, uuid: str, values: Mapping[str, Any], index: int | None = None) -> VersionElement:
+    """Writes `values` to element `uuid` of the draft `version` (spec 6.3).
+
+    Forks the variation only when another version holds it, and changes nothing when every value is equal. A deleted
+    element is restored as its parent variation, so the restore needs `index` (spec 6.3, restore rule).
+    """
+    _ensure_draft(version)
+    with transaction.atomic():
+        row = _element_row(version, uuid)
+        model = row.element_type.model_class()
+        values = _normalised(model, values)
+        if row.current_id is None:
+            if index is None or row.previous_id is None:
+                raise ValueError(f"Element {uuid} is deleted. Restoring it needs an index.")
+            row.current_id, row.index = row.previous_id, index
+        current = model.objects.get(pk=row.current_id)
+        changes = {name: value for name, value in values.items() if getattr(current, name) != value}
+        if changes:
+            if _used_outside(version, current):
+                current = _variation_copy(current)
+                row.current_id = current.pk
+            for name, value in changes.items():
+                setattr(current, name, value)
+            current.save()
+        _recompute(row)
+        row.save()
+        _mark_changed(version)
+    return row
+
+
+def delete_element(version: Version, uuid: str) -> VersionElement | None:
+    """Deletes element `uuid` in the draft `version` (spec 6.3).
+
+    The row keeps `previous` and gets the deletion fields. An element the draft added has no `previous`, so its row is
+    removed, and None is returned.
+    """
+    _ensure_draft(version)
+    with transaction.atomic():
+        row = _element_row(version, uuid)
+        if row.current_id is None:
+            raise ValueError(f"Element {uuid} is already deleted.")
+        if row.previous_id is None:
+            row.delete()
+            _mark_changed(version)
+            return None
+        row.current_id = None
+        row.kind = ChangeKind.MAJOR
+        row.origin = version
+        row.change = None
+        row.index = None
+        row.save()
+        _mark_changed(version)
+    return row
+
+
+def reorder(version: Version, uuid: str, index: int) -> VersionElement:
+    """Moves element `uuid` of the draft `version` to `index`. Only the draft's row changes (spec 6.3, 6.7)."""
+    _ensure_draft(version)
+    with transaction.atomic():
+        row = _element_row(version, uuid)
+        if row.current_id is None:
+            raise ValueError(f"Element {uuid} is deleted and has no position.")
+        row.index = index
+        row.save(update_fields=["index"])
+        _mark_changed(version)
+    return row
+
+
+def remove_orphan_variations() -> dict[str, int]:
+    """Deletes the element variations that no VersionElement row holds, per element table (spec 6.3).
+
+    Returns the number removed per model label. Only `Element` tables are read, so other tables are never touched.
+    """
+    removed = {}
+    for model in element_models():
+        refs = VersionElement.objects.filter(element_type=ContentType.objects.get_for_model(model))
+        orphans = model.objects.filter(
+            ~Exists(refs.filter(current_id=OuterRef("pk"))), ~Exists(refs.filter(previous_id=OuterRef("pk")))
+        )
+        with transaction.atomic():
+            removed[model._meta.label] = orphans.delete()[1].get(model._meta.label, 0)
+    return removed
 
 
 def release_draft(

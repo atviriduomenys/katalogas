@@ -648,9 +648,9 @@ class Element(models.Model):
 
     uuid = models.CharField(_("Id"), max_length=255, db_index=True)
     name = models.CharField(_("Vardas"), max_length=400, blank=True)
-    title = models.TextField(_("Pavadinimas"), blank=True, null=True)
-    description = models.TextField(_("Aprašymas"), blank=True, null=True)
-    uri = models.CharField(_("Žodyno atitikmuo"), max_length=255, blank=True)
+    title = models.TextField(_("Pavadinimas"), blank=True, default="")
+    description = models.TextField(_("Aprašymas"), blank=True, default="")
+    uri = models.CharField(_("Žodyno atitikmuo"), max_length=255, blank=True, default="")
 
     class Meta:
         abstract = True

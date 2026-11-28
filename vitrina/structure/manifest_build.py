@@ -4,13 +4,14 @@
 with `Manifest.state` set at each one. A write only lands while the Manifest still carries the job's `task_id`, so a
 cancelled job writes nothing.
 
-Dependencies and the base are added in task 19.
+The document is linked to the base first, then the dependency documents are included (spec 6.5, sample in the same order).
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
+from collections import deque
 from functools import partial
 from typing import Any
 
@@ -20,11 +21,17 @@ from django.db import transaction
 from django.utils import timezone
 
 from vitrina.comments.models import Comment
+from vitrina.datasets.models import DatasetRelation
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import MANIFEST_ACTIVE_STATES, Manifest, ManifestState, Version
-from vitrina.structure.services import _get_sys_user
+from vitrina.structure.services import PINNED_RELATIONS, _get_sys_user
 from vitrina.structure.spinta import ManifestError
+
+# Only these models of the base must match a model of the dataset (spec 5.8).
+BASE_VISIBILITY = ["public", "package"]
+# The errors of the base match. The other errors of the first copy are checked again on the whole document (see `_copy`).
+BASE_ERROR_CODES = ("DefaultBaseNotFound",)
 
 logger = logging.getLogger(__name__)
 
@@ -147,7 +154,61 @@ def _claim(version_id: int, job_id: str, state: str) -> bool:
 
 
 def _copy(version: Version, copied: list[ManifestError]) -> dict[str, Any]:
-    return spinta_adapter.copy(render_manifest(version), "simple", on_error=lambda error, _raised: copied.append(error))
+    """Link the own rows to the base, then include the dependency documents (spec 6.5). Two calls, in this order.
+
+    The first call reports as unresolved the references that the dependencies resolve, so only its base errors are kept.
+    `check` reports the rest on the whole document.
+    """
+    linked = spinta_adapter.copy(
+        render_manifest(version),
+        "simple",
+        on_error=partial(_keep_base_error, copied),
+        **base_arguments(version),
+    )
+    return spinta_adapter.copy(linked, "simple", include=dependency_documents(version))
+
+
+def _keep_base_error(copied: list[ManifestError], error: ManifestError, _raised: bool) -> None:
+    if error["code"] in BASE_ERROR_CODES:
+        copied.append(error)
+
+
+def base_arguments(version: Version) -> dict[str, Any]:
+    """The information system version pinned as the base (spec 5.8), as `copy` arguments. Empty when there is none."""
+    if version.base_id is None:
+        return {}
+    return {"base": [render_manifest(version.base)], "base_visibility": list(BASE_VISIBILITY)}
+
+
+def dependency_documents(version: Version) -> list[dict[str, Any]]:
+    """The own rows of every version that `version` reaches through pins (spec 6.4, 5.8), in discovery order.
+
+    Pins may form cycles, so each version is read once. `version` itself is marked seen first.
+    """
+    seen = {version.pk}
+    documents = []
+    todo = deque(pinned_versions(version))
+    while todo:
+        target = todo.popleft()
+        if target.pk in seen:
+            continue
+        seen.add(target.pk)
+        documents.append(render_manifest(target))
+        todo.extend(pinned_versions(target))
+    return documents
+
+
+def pinned_versions(version: Version) -> list[Version]:
+    """The versions that `version` pins: its relation pins (spec 6.4), then its base (spec 5.8)."""
+    pins = (
+        DatasetRelation.objects.filter(
+            version=version, relation__name__in=PINNED_RELATIONS, target_version__isnull=False
+        )
+        .select_related("target_version")
+        .order_by("pk")
+    )
+    targets = [pin.target_version for pin in pins]
+    return targets + ([version.base] if version.base_id is not None else [])
 
 
 def _save_document(version_id: int, doc: dict[str, Any], task_id: str | None, state: str) -> Manifest | None:

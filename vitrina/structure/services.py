@@ -3,6 +3,7 @@ import datetime
 import json
 import logging
 import uuid
+from dataclasses import dataclass
 from io import StringIO
 from json import JSONDecodeError
 from collections.abc import Mapping
@@ -12,7 +13,8 @@ from urllib.parse import quote
 
 
 import requests
-from django.db.models import Exists, Max, OuterRef, Q, Prefetch, QuerySet
+from django.core.exceptions import FieldDoesNotExist
+from django.db.models import Exists, F, Max, OuterRef, Q, Prefetch, QuerySet
 from pyproj import Transformer
 
 import vitrina.datasets.structure as struct
@@ -38,7 +40,7 @@ from vitrina.orgs.services import (
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import ChangeKind, spinta as spinta_adapter
-from vitrina.structure.changes import diff, kind_of
+from vitrina.structure.changes import NOT_COMPARED, diff, kind_of
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.models import (
@@ -315,6 +317,97 @@ def origin_in(version: Version, uuid: str) -> Version | None:
 def deleted_in(version: Version, uuid: str) -> VersionElement | None:
     """The row of `uuid` if `version` deleted it. For the previous MAJOR, pass the first version of the new MAJOR."""
     return _version_row(version, uuid).filter(current_id__isnull=True).first()
+
+
+@dataclass(frozen=True)
+class FieldChange:
+    """A changed field of an element, with its old and new value (spec 6.2)."""
+
+    name: str
+    label: str
+    old: Any
+    new: Any
+
+
+@dataclass(frozen=True)
+class FieldValue:
+    """A field of a deleted element, with its last value."""
+
+    name: str
+    label: str
+    value: Any
+
+
+@dataclass(frozen=True)
+class ElementChange:
+    """A row of the version page (spec 5.6). `changes` is filled for a changed element, `content` for a deleted one."""
+
+    row: VersionElement
+    type_label: str
+    title: str
+    changes: list[FieldChange]
+    content: list[FieldValue]
+
+
+@dataclass(frozen=True)
+class VersionChanges:
+    changed: list[ElementChange]
+    added: list[ElementChange]
+    deleted: list[ElementChange]
+
+
+def version_changes(version: Version) -> VersionChanges:
+    """What `version` changed, added and deleted: its rows with `kind` not null (spec 5.6, 6.2). Only its own rows are read."""
+    rows = (
+        VersionElement.objects.filter(version=version, kind__isnull=False)
+        .select_related("element_type", "origin")
+        .prefetch_related("current", "previous")
+        .order_by(F("index").asc(nulls_last=True), "uuid")
+    )
+    changes = VersionChanges(changed=[], added=[], deleted=[])
+    for row in rows:
+        model = row.element_type.model_class()
+        if row.current_id is None:
+            element = row.previous
+            item = ElementChange(row, _type_label(model), _title(element), [], _last_content(model, element))
+            changes.deleted.append(item)
+        elif row.previous_id is None:
+            element = row.current
+            changes.added.append(ElementChange(row, _type_label(model), _title(element), [], []))
+        else:
+            element = row.current
+            fields = [
+                FieldChange(name, _field_label(model, name), values["old"], values["new"])
+                for name, values in sorted((row.change or {}).items())  # jsonb does not keep the key order
+            ]
+            changes.changed.append(ElementChange(row, _type_label(model), _title(element), fields, []))
+    return changes
+
+
+def _type_label(model: type[models.Model]) -> str:
+    return str(model._meta.verbose_name)
+
+
+def _field_label(model: type[models.Model], name: str) -> str:
+    try:
+        return str(model._meta.get_field(name).verbose_name)
+    except FieldDoesNotExist:
+        return name
+
+
+def _title(element: models.Model) -> str:
+    return getattr(element, "title", "") or element.name
+
+
+def _last_content(model: type[models.Model], element: models.Model) -> list[FieldValue]:
+    """The fields of a deleted element that have a value, as its last content (spec 5.6)."""
+    return [
+        FieldValue(field.attname, _field_label(model, field.attname), getattr(element, field.attname))
+        for field in model._meta.concrete_fields
+        if not field.primary_key
+        and field.attname not in NOT_COMPARED
+        and getattr(element, field.attname) not in (None, "")
+    ]
 
 
 # Writers of draft elements (spec 6.3). The only place that writes VersionElement rows and element variations.

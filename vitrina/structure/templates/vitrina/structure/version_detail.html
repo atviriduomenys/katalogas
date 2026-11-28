@@ -12,20 +12,6 @@
     </ul>
 {% endblock %}
 
-{% block head %}
-    <style nonce="{{ request.csp_nonce }}">
-        .model_metadata {
-            padding-left: 1.5em;
-        }
-		.prop_metadata {
-		    padding-left: 3.5em;
-		}
-		.enum_metadata {
-		    padding-left: 5.5em;
-		}
-    </style>
-{% endblock %}
-
 {% block content %}
     {% include 'vitrina/datasets/tabs.html' %}
 
@@ -38,28 +24,53 @@
                     <p class="mt-1"><small>{{ version.description }}</small></p>
                 {% endif %}
             </div>
-            <div>
-                <h4 class="custom-title is-size-4-mobile mt-4">{% translate "Keitimai" %}</h4>
-                {% if changes %}
-                    {% for change in changes %}
-                        <div class="mb-2 {{ change.class }}">
-                            {% if change.class == 'prop_metadata' or change.class == 'enum_metadata' %}
-                                <span>- </span>
-                            {% endif%}
-                            <a href="{{ change.url }}">{{ change.title }}</a>
-                            {% for attr in change.changed_attrs %}
-                                <span>{{ attr.attr }}:</span>
-                                {% if not change.new %}
-                                    <span class='tag is-danger is-light is-medium'>{{ attr.value_before }}</span> ->
-                                {% endif %}
-                                <span class='tag is-success is-light is-medium'>{{ attr.value_after }}</span>
+
+            {% if not changes.changed and not changes.added and not changes.deleted %}
+                <p class="mt-4">{% translate "Keitimų nėra." %}</p>
+            {% endif %}
+
+            {% if changes.changed %}
+                <h4 class="custom-title is-size-4-mobile mt-4">{% translate "Pakeitimai" %}</h4>
+                {% for item in changes.changed %}
+                    <div class="mb-3">
+                        <p>{{ item.type_label }}: {{ item.title }}
+                            <span class="tag is-info is-light">{{ item.row.get_kind_display }}</span></p>
+                        <ul class="ml-5">
+                            {% for change in item.changes %}
+                                <li>{{ change.label }}:
+                                    <span class="tag is-danger is-light is-medium">{{ change.old|default_if_none:"" }}</span> →
+                                    <span class="tag is-success is-light is-medium">{{ change.new|default_if_none:"" }}</span>
+                                </li>
                             {% endfor %}
-                        </div>
-                    {% endfor %}
-                {% else %}
-                    <p>{% translate "Keitimų nėra." %}</p>
-                {% endif %}
-            </div>
+                        </ul>
+                    </div>
+                {% endfor %}
+            {% endif %}
+
+            {% if changes.added %}
+                <h4 class="custom-title is-size-4-mobile mt-4">{% translate "Pridėta" %}</h4>
+                {% for item in changes.added %}
+                    <div class="mb-2">
+                        <p>{{ item.type_label }}: {{ item.title }}
+                            <span class="tag is-success is-light">{{ item.row.get_kind_display }}</span></p>
+                    </div>
+                {% endfor %}
+            {% endif %}
+
+            {% if changes.deleted %}
+                <h4 class="custom-title is-size-4-mobile mt-4">{% translate "Ištrinta" %}</h4>
+                {% for item in changes.deleted %}
+                    <div class="mb-3">
+                        <p>{{ item.type_label }}: {{ item.title }}
+                            <span class="tag is-danger is-light">{% translate "ištrinta versijoje" %} {{ item.row.origin.title }}</span></p>
+                        <ul class="ml-5">
+                            {% for field in item.content %}
+                                <li>{{ field.label }}: {{ field.value }}</li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                {% endfor %}
+            {% endif %}
         </div>
     </div>
 {% endblock %}

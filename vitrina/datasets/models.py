@@ -2325,6 +2325,7 @@ class Relation(TranslatableModel):
     RELATES_TO_INFORMATION_SYSTEM = "relatesToInformationSystem"
     RELATES_TO_DATA_SERVICE = "relatesToDataService"
     PRODUCES = "produces"
+    DEPENDENCY = "dependency"
 
     name = models.CharField(_("Kodinis pavadinimas"), max_length=255)
     uri = models.CharField(_("Nuoroda į kontroliuojamą žodyną"), max_length=255, blank=True)
@@ -2356,9 +2357,34 @@ class DatasetRelation(models.Model):
         on_delete=models.CASCADE,
         related_name="related_datasets",
     )
+    # Pins, for DEPENDENCY and RELATES_TO_INFORMATION_SYSTEM only (spec 6.4). `version` is a version of `dataset`,
+    # `target_version` a version of `part_of`. Null target: the reference does not resolve yet.
+    version = models.ForeignKey(
+        "vitrina_structure.Version",
+        verbose_name=_("Versija"),
+        on_delete=models.CASCADE,
+        related_name="relations",
+        null=True,
+        blank=True,
+    )
+    target_version = models.ForeignKey(
+        "vitrina_structure.Version",
+        verbose_name=_("Pasirinkta versija"),
+        on_delete=models.SET_NULL,
+        related_name="pinned_relations",
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         db_table = "dataset_relation"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["version", "relation", "dataset", "part_of"],
+                condition=Q(version__isnull=False),
+                name="dataset_relation_unique_per_version",
+            ),
+        ]
         verbose_name = _("Duomenų rinkinių ryšys")
         verbose_name_plural = _("Duomenų rinkinių ryšiai")
 

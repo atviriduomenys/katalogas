@@ -3163,7 +3163,7 @@ class TestStructureBaseModels:
     def test_structure_two_imports_first_model_secondly_reference_the_model_as_base(self, app: DjangoTestApp):
         """Two imports: First one imports a manifest with a model. Second, uses the model as a base.
 
-        In this case, the model that was imported with the first file must have a Version status of STABLE.
+        In this case, the model that was imported with the first file must be in a released version.
         """
         manifest_with_model_definition = (
             "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description\n"
@@ -3181,7 +3181,9 @@ class TestStructureBaseModels:
         structure_model.dataset.current_structure = structure_model
         structure_model.dataset.save()
         version = create_structure_objects(structure_model)
-        version.status = VersionStatus.STABLE
+        version.draft = False
+        version.status = VersionStatus.PRE_RELEASE
+        version.major, version.minor, version.patch = 1, 0, 0
         version.save()
 
         manifest_with_base_reference = (

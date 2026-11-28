@@ -23,7 +23,7 @@ from django.utils.translation import gettext, gettext_lazy as _, get_language
 from vitrina import settings
 from vitrina.classifiers.models import Status
 from vitrina.comments.models import Comment
-from vitrina.datasets.models import DatasetStructure, Dataset
+from vitrina.datasets.models import DatasetStructure, Dataset, DatasetRelation, Relation
 from vitrina.datasets.structure import detect_read_errors, read
 from vitrina.helpers import none_to_string, get_encoding
 from vitrina.orgs.services import (
@@ -197,6 +197,57 @@ def _new_draft(resource: Dataset, parent: Version | None) -> Version:
 def _ensure_draft(version: Version) -> None:
     if not version.draft:
         raise FrozenVersionError(f"Version {version.pk} is not a draft; only drafts can be changed.")
+
+
+# Only these relations are pinned to a version (spec 6.4). SERVICE rows have no version.
+PINNED_RELATIONS = (Relation.DEPENDENCY, Relation.RELATES_TO_INFORMATION_SYSTEM)
+
+
+def add_relation(
+    version: Version, relation: Relation, part_of: Dataset, target_version: Version | None = None
+) -> DatasetRelation:
+    """The relation from `version.dataset` to `part_of`, held by `version` (spec 6.4).
+
+    A new row is pinned to `target_version`, or to the latest released version of `part_of` when that is None. With no
+    released version the reference stays unresolved. An existing row of the same version is reused, and only an
+    explicit `target_version` repins it.
+    """
+    if relation.name not in PINNED_RELATIONS:
+        raise ValueError(f"Relation {relation.name} has no version pin.")
+    _ensure_draft(version)
+    with transaction.atomic():
+        row = DatasetRelation.objects.filter(
+            version=version, relation=relation, dataset=version.dataset, part_of=part_of
+        ).first()
+        if row is None:
+            row = DatasetRelation.objects.create(
+                version=version, relation=relation, dataset=version.dataset, part_of=part_of
+            )
+            target_version = target_version or latest_released_version(part_of)
+        if target_version is not None:
+            pin_relation(row, target_version)
+    return row
+
+
+def pin_relation(relation: DatasetRelation, target: Version | None) -> DatasetRelation:
+    """Pins `relation` to `target`, a version of `relation.part_of`, or clears the pin with None (spec 6.4).
+
+    A released version may pin only released versions. A released version's pins never change, so any pin change
+    on it is refused by the frozen-version guard.
+    """
+    if relation.relation.name not in PINNED_RELATIONS:
+        raise ValueError(f"Relation {relation.relation.name} has no version pin.")
+    if relation.version_id is None:
+        raise ValueError(f"Relation {relation.pk} is not held by a version.")
+    if target is not None:
+        if target.dataset_id != relation.part_of_id:
+            raise ValueError(f"Version {target.pk} is not a version of dataset {relation.part_of_id}.")
+        if not relation.version.draft and target.draft:
+            raise ValueError(f"Released version {relation.version_id} can pin only released versions.")
+    _ensure_draft(relation.version)
+    relation.target_version = target
+    relation.save(update_fields=["target_version"])
+    return relation
 
 
 def create_structure_objects(structure: DatasetStructure, metadata_version: Version = None) -> Version:
@@ -1457,24 +1508,26 @@ def _link_models(
 
 
 def resolve_base_model(base_metadata: struct.Base, metadata_version: Version) -> Model | None:
-    """Retrieves a base model based on metadata, prioritizing specific version or stable status.
+    """The model that `base_metadata` names, from `metadata_version` or from a released version of its resource.
 
-    This function attempts to find a Model object associated with a given base_metadata.
-    It handles two scenarios for model import:
-        1.  Model and Base in the same file: In this case, the function expects to find the model
-            with the same `metadata_version` as provided.
-        2.  Model imported after being referenced as Base: If the model is defined in a separate file and then
-            referenced as a base, their `metadata_version`s might differ. In this scenario,
-            the function falls back to searching for the newest `STABLE` version of the model.
+    1.  Model and Base in the same file: the model of `metadata_version` is used.
+    2.  Otherwise the model must be in the latest released version of the resource that owns it. Drafts are
+        ignored, and a model that the latest release no longer has does not resolve (spec 5.8, 6.4).
     """
     model_content_type = ContentType.objects.get_for_model(Model)
     base_filter = Q(metadata__content_type=model_content_type, metadata__name=base_metadata.name)
 
     queryset = Model.objects.filter(base_filter).order_by("-created")
-    return (
-        queryset.filter(metadata_version=metadata_version).first()
-        or queryset.filter(metadata_version__status=VersionStatus.STABLE).first()
-    )
+    if same_version := queryset.filter(metadata_version=metadata_version).first():
+        return same_version
+
+    released = queryset.filter(metadata_version__draft=False).select_related("metadata_version__dataset")
+    for model in released.order_by(
+        "-metadata_version__major", "-metadata_version__minor", "-metadata_version__patch", "-metadata_version__id"
+    ):
+        if latest_released_version(model.metadata_version.dataset) == model.metadata_version:
+            return model
+    return None
 
 
 def _link_base(

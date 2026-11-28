@@ -1,0 +1,115 @@
+import pytest
+from django.contrib.contenttypes.models import ContentType
+
+from vitrina.datasets.factories import DatasetFactory
+from vitrina.datasets.structure import Base
+from vitrina.structure import VersionStatus
+from vitrina.structure.factories import MetadataFactory, ModelFactory, VersionFactory
+from vitrina.structure.models import Model, Version
+from vitrina.structure.services import create_draft, resolve_base_model
+
+ANIMAL = "datasets/gov/base/example/Animal"
+
+
+def _released(dataset, major: int, minor: int = 0, patch: int = 0) -> Version:
+    return VersionFactory(
+        dataset=dataset,
+        draft=False,
+        status=VersionStatus.PRE_RELEASE,
+        major=major,
+        minor=minor,
+        patch=patch,
+    )
+
+
+def _model(version: Version, name: str = ANIMAL) -> Model:
+    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    MetadataFactory(
+        content_type=ContentType.objects.get_for_model(Model),
+        object_id=model.pk,
+        dataset=version.dataset,
+        name=name,
+        metadata_version=version,
+    )
+    return model
+
+
+def _base(name: str = ANIMAL) -> Base:
+    return Base(name=name)
+
+
+@pytest.mark.django_db
+def test_resolves_model_of_released_version_not_draft():
+    base_dataset = DatasetFactory()
+    released = _released(base_dataset, 1)
+    released_model = _model(released)
+    draft_model = _model(create_draft(base_dataset, parent=released))
+    importing = create_draft(DatasetFactory())
+
+    resolved = resolve_base_model(_base(), importing)
+
+    assert resolved == released_model
+    assert resolved != draft_model
+
+
+@pytest.mark.django_db
+def test_draft_only_model_does_not_resolve():
+    base_dataset = DatasetFactory()
+    _model(create_draft(base_dataset))
+    importing = create_draft(DatasetFactory())
+
+    assert resolve_base_model(_base(), importing) is None
+
+
+@pytest.mark.django_db
+def test_stable_status_is_not_a_release():
+    base_dataset = DatasetFactory()
+    released = _released(base_dataset, 1)
+    _model(released, name="datasets/gov/base/example/Other")
+    stable_draft = create_draft(base_dataset, parent=released)
+    _model(stable_draft)
+    stable_draft.status = VersionStatus.STABLE
+    stable_draft.save()
+    importing = create_draft(DatasetFactory())
+
+    assert resolve_base_model(_base(), importing) is None
+
+
+@pytest.mark.django_db
+def test_model_missing_from_latest_release_does_not_resolve():
+    base_dataset = DatasetFactory()
+    old = _released(base_dataset, 1)
+    _model(old)
+    _released(base_dataset, 2)
+    importing = create_draft(DatasetFactory())
+
+    assert resolve_base_model(_base(), importing) is None
+
+
+@pytest.mark.django_db
+def test_highest_released_version_with_the_model_is_used():
+    base_dataset = DatasetFactory()
+    _model(_released(base_dataset, 1, 9, 0))
+    newest = _released(base_dataset, 2)
+    newest_model = _model(newest)
+    importing = create_draft(DatasetFactory())
+
+    assert resolve_base_model(_base(), importing) == newest_model
+
+
+@pytest.mark.django_db
+def test_model_of_the_importing_version_resolves_first():
+    base_dataset = DatasetFactory()
+    _model(_released(base_dataset, 1))
+    importing = create_draft(base_dataset)
+    same_file_model = _model(importing)
+
+    assert resolve_base_model(_base(), importing) == same_file_model
+
+
+@pytest.mark.django_db
+def test_unknown_model_does_not_resolve():
+    _released(DatasetFactory(), 1)
+    importing = create_draft(DatasetFactory())
+
+    assert resolve_base_model(_base("datasets/gov/none/Missing"), importing) is None

@@ -5065,6 +5065,7 @@ def test_manifest_export_openapi(app: DjangoTestApp):
 
 
 @pytest.mark.django_db
+@pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
 def test_manifest_export_openapi_with_dependent_models(app: DjangoTestApp):
     """Test OpenAPI manifest export returns valid spec with correct metadata, schemas, tags, and paths."""
 
@@ -5162,6 +5163,7 @@ def test_manifest_export_openapi_soap_params(app: DjangoTestApp):
 
 
 @pytest.mark.django_db
+@pytest.mark.xfail(strict=True, reason="Spinta rejects the input, export answers 409 (task 54, section 4)")
 def test_manifest_export_openapi_with_scopes(app: DjangoTestApp):
     manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -7541,6 +7543,7 @@ class TestModelDelete:
 
 
 class TestStructure(BaseTestCreateManifest):
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_import_and_export_does_not_strip_ref_property_source_prefixes(self, app: DjangoTestApp):
         """The problem is that type `ref` property.ref removed prefixes `/`, they should not be removed.
 
@@ -7573,6 +7576,7 @@ class TestStructure(BaseTestCreateManifest):
             ",,,,,,,,,,,,,,,,,,,,",
         ]
 
+    @pytest.mark.xfail(strict=True, reason="Spinta rejects the input, export answers 409 (task 54, section 4)")
     def test_export__resource_and_param_rows_exported_with_all_columns(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -7615,6 +7619,7 @@ class TestStructure(BaseTestCreateManifest):
             ",,,,,,,,,,,,,,,,,,,,",
         ]
 
+    @pytest.mark.xfail(strict=True, reason="Spinta rejects the input, export answers 409 (task 54, section 4)")
     def test_export__repeat_import_correctly_updates_manifest_rows(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -7650,6 +7655,7 @@ class TestStructure(BaseTestCreateManifest):
             "2,,service,,,,dask/xml,,,,eval(param(nested_xml)),,,,,,,,,service,",
         ]
 
+    @pytest.mark.xfail(strict=True, reason="Spinta rejects the input, export answers 409 (task 54, section 4)")
     def test_export__duplicated_source_exports_resources_correctly(self, app: DjangoTestApp):
         """Ensure that resources that have an identical source column value are exported correctly."""
         user = UserFactory(is_staff=True)
@@ -7726,6 +7732,7 @@ class TestStructure(BaseTestCreateManifest):
             "",
         ]
 
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_export__model_and_reference_as_base_in_two_different_files(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -7770,7 +7777,6 @@ class TestStructure(BaseTestCreateManifest):
             ",,,,,,,,,,,,,,,,,,,,",
         ]
 
-    @pytest.mark.xfail(strict=True, reason="Spinta writer drops level 0 (absent) of a model (task 54, section 5)")
     def test_export__model_and_reference_different_files_model_is_not_released(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -7816,6 +7822,7 @@ class TestStructure(BaseTestCreateManifest):
             "Įsitikinkite, kad jis egzistuoja ir turi patvirtintą (stabilią) versiją."
         )
 
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_export__base_reference_without_defined_model(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -7849,6 +7856,7 @@ class TestStructure(BaseTestCreateManifest):
             "Įsitikinkite, kad jis egzistuoja ir turi patvirtintą (stabilią) versiją."
         )
 
+    @pytest.mark.xfail(strict=True, reason="Spinta writer drops golden blank rows (task 54, section 2)")
     def test_export__comments_exported_correctly(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -8007,6 +8015,7 @@ class TestStructure(BaseTestCreateManifest):
 
 class TestStructureExportDependentModels(BaseTestCreateManifest):
     @pytest.mark.django_db
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_structure_export_dependent_models(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -8066,6 +8075,7 @@ class TestStructureExportDependentModels(BaseTestCreateManifest):
         )
 
     @pytest.mark.django_db
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_structure_export_dependent_models_multiple_pk(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -8118,6 +8128,7 @@ class TestStructureExportDependentModels(BaseTestCreateManifest):
         )
 
     @pytest.mark.django_db
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_structure_export_dependent_models__depth_2(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -8177,6 +8188,7 @@ class TestStructureExportDependentModels(BaseTestCreateManifest):
         )
 
     @pytest.mark.django_db
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_structure_export_dependent_models__ref_non_existent(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -8210,6 +8222,7 @@ class TestStructureExportDependentModels(BaseTestCreateManifest):
         )
 
     @pytest.mark.django_db
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_structure_export_dependent_models__with_base(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -8315,6 +8328,7 @@ class TestStructureExportDependentModels(BaseTestCreateManifest):
         assert "Orphan" not in resp.text
 
     @pytest.mark.django_db
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_structure_export_dependent_models__no_pk_included_but_no_traversal(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -8368,6 +8382,7 @@ class TestStructureExportDependentModels(BaseTestCreateManifest):
         assert no_pk_model_line == "11,,,,NoPkModel,,,,,,,,,,develop,,,,,,"
 
     @pytest.mark.django_db
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_structure_export_dependent_models__base_then_pk_ref(self, app: DjangoTestApp):
         """Recursion must continue from a base hop: our model -> base in DS2 -> DS2 model
         has a PK property referencing DS3 -> DS3 model is also exported as a dependency."""
@@ -8427,6 +8442,7 @@ class TestStructureExportDependentModels(BaseTestCreateManifest):
         assert "LeafModel" in resp.text
 
     @pytest.mark.django_db
+    @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
     def test_structure_export_dependent_models__base_of_a_base(self, app: DjangoTestApp):
         """Two base hops compose: our model -> base in DS2 -> that DS2 model has its own
         base in DS3 -> DS3 model is exported as a transitive dependency."""

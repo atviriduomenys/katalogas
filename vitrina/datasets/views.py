@@ -1506,13 +1506,29 @@ class DatasetStructureImportView(
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         if not self.has_permission():
             return self.handle_no_permission()
-        if not (version_id := kwargs.get("version_id")):
-            return super().dispatch(request, *args, **kwargs)
-        self.metadata_version = get_object_or_404(_Version, pk=version_id, dataset=self.dataset)
-        if not self.metadata_version.is_draft():
-            messages.error(request, _("Negalima importuoti struktūros, kai versijos būsena nėra juodraštis."))
-            return redirect(self.dataset.get_absolute_url())
+        self.metadata_version = None
+        self.released_versions = self.dataset.dataset_version.filter(draft=False).order_by(
+            "-major", "-minor", "-patch", "-id"
+        )
+        self.selected_parent = None
+        if version_id := kwargs.get("version_id"):
+            self.metadata_version = get_object_or_404(_Version, pk=version_id, dataset=self.dataset)
+            if not self.metadata_version.is_draft():
+                self.selected_parent = self.metadata_version
+            elif self.metadata_version.parent_id is None and self.released_versions.exists():
+                messages.error(request, _("Šaknies juodraštis nebegali būti importuojamas, nes yra išleistų versijų."))
+                return redirect("dataset-structure-import-no-version", pk=self.dataset.pk)
+            else:
+                self.selected_parent = self.metadata_version.parent
         return super().dispatch(request, *args, **kwargs)
+
+    def get_form_kwargs(self):
+        is_service = self.dataset.subclass.name == DCATResourceSubclass.SERVICE
+        return {
+            **super().get_form_kwargs(),
+            "parent_versions": None if is_service else self.released_versions,
+            "selected_parent": self.selected_parent,
+        }
 
     def has_permission(self):
         subclass = self.dataset.subclass
@@ -1544,16 +1560,15 @@ class DatasetStructureImportView(
         }
 
     def form_valid(self, form):
+        parent = form.cleaned_data["parent"] if "parent" in form.fields else self.selected_parent
+        draft = create_draft(self.dataset, parent)
         self.object = form.save(commit=False)
         self.object.dataset = self.dataset
         self.object.save()
         self.object.dataset.current_structure = self.object
         self.object.dataset.save()
-        if self.metadata_version and not self.metadata_version.is_draft():
-            form.add_error("file", _("Negalima importuoti struktūros, kai versijos būsena nėra juodraštis."))
-            return self.form_invalid(form)
 
-        self.metadata_version = create_structure_objects(self.object, self.metadata_version)
+        self.metadata_version = create_structure_objects(self.object, draft)
         self.object.dataset.save()
         return HttpResponseRedirect(self.get_success_url())
 

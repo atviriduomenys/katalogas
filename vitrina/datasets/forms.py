@@ -725,19 +725,38 @@ class DatasetSearchForm(SearchForm):
         return queryset
 
 
+class VersionNumberChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj) -> str:
+        return obj.label
+
+
 class DatasetStructureImportForm(forms.ModelForm):
     file = FilerFileField(label=_("Failas"), required=True, upload_to=DatasetStructure.UPLOAD_TO)
+    parent = VersionNumberChoiceField(
+        label=_("Tėvinė versija"),
+        help_text=_("Struktūra bus importuota į pasirinktos versijos juodraštį."),
+        queryset=None,
+        empty_label=None,
+        required=True,
+    )
 
     class Meta:
         model = DatasetStructure
         fields = ("file",)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, parent_versions=None, selected_parent=None, **kwargs):
+        """`parent_versions=None` or an empty queryset hides the parent field."""
         super().__init__(*args, **kwargs)
+        if parent_versions:
+            self.fields["parent"].queryset = parent_versions
+            self.fields["parent"].initial = selected_parent or parent_versions.first()
+        else:
+            del self.fields["parent"]
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "dataset-structure-form"
         self.helper.layout = Layout(
+            *([Field("parent")] if "parent" in self.fields else []),
             Field("file"),
             Submit("submit", _("Patvirtinti"), css_class="button is-primary"),
         )

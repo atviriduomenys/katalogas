@@ -71,7 +71,9 @@ from vitrina.resources.models import Format
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure.factories import ModelFactory, MetadataFactory, VersionFactory
 from vitrina.structure import VersionStatus
-from vitrina.structure.models import Metadata
+from vitrina.structure.models import Metadata, Model
+from vitrina.structure.models import Version as StructureVersion
+from vitrina.structure.services import create_draft
 from vitrina.testing.templates import strip_empty_lines
 from vitrina.users.factories import UserFactory, ManagerFactory
 from vitrina.users.models import User
@@ -3741,7 +3743,7 @@ class TestDatasetStructureImport:
         assert resp.status_code == 403
 
     @pytest.mark.parametrize("status", [s for s in VersionStatus.values if s != VersionStatus.DRAFT])
-    def test_dataset_import_in_not_draft_version(self, app: DjangoTestApp, status: str):
+    def test_dataset_import_in_released_version_preselects_it(self, app: DjangoTestApp, status: str):
         version = VersionFactory(status=status)
         user = UserFactory(is_staff=True)
         dataset = version.dataset
@@ -3749,8 +3751,8 @@ class TestDatasetStructureImport:
         app.set_user(user)
         url = reverse("dataset-structure-import", args=[dataset.pk, version.pk])
         response = app.get(url)
-        assert response.status_code == 302
-        assert response.location == dataset.get_absolute_url()
+        assert response.status_code == 200
+        assert response.forms["dataset-structure-form"]["parent"].value == str(version.pk)
 
     def test_dataset_structure_import_not_standardized(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
@@ -3834,6 +3836,125 @@ class TestDatasetStructureImport:
         assert dataset.current_structure == structure
         assert structure.file.original_filename == "manifest.csv"
         assert Metadata.objects.get(dataset=dataset, uuid=5).ref == "/datasets/gov/ref/dataset/Continent"
+
+
+def _named_dataset() -> Dataset:
+    """A dataset whose name matches MANIFEST, so the import creates its models."""
+    return DatasetFactory(
+        organization=OrganizationFactory(whitelisted_names=["datasets/gov/ivpk/"]),
+        metadata="datasets/gov/ivpk/adk",
+    )
+
+
+def _released(dataset, major: int, minor: int, patch: int) -> StructureVersion:
+    return VersionFactory(
+        dataset=dataset,
+        draft=False,
+        status=VersionStatus.PRE_RELEASE,
+        major=major,
+        minor=minor,
+        patch=patch,
+    )
+
+
+class TestDatasetStructureImportParentVersion:
+    def test_parent_field_lists_released_versions_only(self, app: DjangoTestApp):
+        user = UserFactory(is_staff=True)
+        dataset = DatasetFactory()
+        v1 = _released(dataset, 1, 0, 0)
+        v2 = _released(dataset, 2, 0, 0)
+        create_draft(dataset, v1)
+
+        app.set_user(user)
+        form = app.get(reverse("dataset-structure-import-no-version", args=[dataset.pk])).forms[
+            "dataset-structure-form"
+        ]
+
+        assert {value for value, _, _ in form["parent"].options} == {str(v1.pk), str(v2.pk)}
+
+    def test_parent_defaults_to_highest_released_version(self, app: DjangoTestApp):
+        user = UserFactory(is_staff=True)
+        dataset = DatasetFactory()
+        v2 = _released(dataset, 2, 0, 0)
+        _released(dataset, 1, 9, 0)
+
+        app.set_user(user)
+        form = app.get(reverse("dataset-structure-import-no-version", args=[dataset.pk])).forms[
+            "dataset-structure-form"
+        ]
+
+        assert form["parent"].value == str(v2.pk)
+
+    def test_draft_url_preselects_its_parent(self, app: DjangoTestApp):
+        user = UserFactory(is_staff=True)
+        dataset = DatasetFactory()
+        v1 = _released(dataset, 1, 0, 0)
+        _released(dataset, 2, 0, 0)
+        draft = create_draft(dataset, v1)
+
+        app.set_user(user)
+        form = app.get(reverse("dataset-structure-import", args=[dataset.pk, draft.pk])).forms["dataset-structure-form"]
+
+        assert form["parent"].value == str(v1.pk)
+
+    def test_import_writes_only_into_draft_of_chosen_parent(self, app: DjangoTestApp):
+        user = UserFactory(is_staff=True)
+        dataset = _named_dataset()
+        v1 = _released(dataset, 1, 0, 0)
+        v2 = _released(dataset, 2, 0, 0)
+
+        app.set_user(user)
+        form = app.get(reverse("dataset-structure-import-no-version", args=[dataset.pk])).forms[
+            "dataset-structure-form"
+        ]
+        form["parent"] = str(v1.pk)
+        form["file"] = Upload("file.csv", MANIFEST.encode())
+        form.submit()
+
+        draft = StructureVersion.objects.get(parent=v1, draft=True)
+        assert Model.objects.filter(metadata_version=draft).exists()
+        assert not StructureVersion.objects.filter(parent=v2).exists()
+        assert not Model.objects.filter(metadata_version__in=[v1, v2]).exists()
+        assert not Model.objects.filter(metadata_version__draft=True, metadata_version__parent__isnull=True).exists()
+
+    def test_no_released_version_hides_field_and_imports_into_root_draft(self, app: DjangoTestApp):
+        user = UserFactory(is_staff=True)
+        dataset = _named_dataset()
+        root = StructureVersion.objects.get(dataset=dataset, draft=True, parent__isnull=True)
+
+        app.set_user(user)
+        form = app.get(reverse("dataset-structure-import-no-version", args=[dataset.pk])).forms[
+            "dataset-structure-form"
+        ]
+        assert "parent" not in form.fields
+        form["file"] = Upload("file.csv", MANIFEST.encode())
+        form.submit()
+
+        assert Model.objects.filter(metadata_version=root).exists()
+
+    def test_root_draft_url_redirects_once_a_version_is_released(self, app: DjangoTestApp):
+        user = UserFactory(is_staff=True)
+        dataset = DatasetFactory()
+        root = StructureVersion.objects.get(dataset=dataset, draft=True, parent__isnull=True)
+        _released(dataset, 1, 0, 0)
+
+        app.set_user(user)
+        response = app.get(reverse("dataset-structure-import", args=[dataset.pk, root.pk]))
+
+        assert response.status_code == 302
+        assert response.location == reverse("dataset-structure-import-no-version", args=[dataset.pk])
+
+    def test_data_service_import_has_no_parent_field(self, app: DjangoTestApp):
+        user = UserFactory(is_staff=True)
+        dataset = DatasetFactory(subclass=DCATResourceSubclassFactory(name="service"))
+        _released(dataset, 1, 0, 0)
+
+        app.set_user(user)
+        form = app.get(reverse("dataset-structure-import-no-version", args=[dataset.pk])).forms[
+            "dataset-structure-form"
+        ]
+
+        assert "parent" not in form.fields
 
 
 def test_dataset_structure_history_url(app: DjangoTestApp):

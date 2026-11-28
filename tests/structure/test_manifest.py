@@ -135,6 +135,7 @@ def test_render_manifest_rows_match_golden_export(name, dataset_name, title, des
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(("name", "dataset_name", "title", "description"), GOLDEN_CASES)
+@pytest.mark.xfail(strict=True, reason="Spinta writer drops golden blank rows (task 54, section 2)")
 def test_csv_of_render_manifest_equals_manifest_golden(name, dataset_name, title, description):
     version = _version(name, dataset_name, title, description)
 

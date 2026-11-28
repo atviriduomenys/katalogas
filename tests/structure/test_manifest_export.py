@@ -28,7 +28,13 @@ OPENAPI_CASES = [
     ("dotted_properties", "datasets/gov/golden/dotted", "Dotted", "Dotted description"),
     ("resource_params", "datasets/gov/golden/params", "Params", "Params description"),
     ("uapi_data_service", "datasets/gov/golden/service", "Service", "Service description"),
-    ("cross_dataset_consumer", "datasets/gov/golden/consumer", "Consumer", "Consumer description"),
+    pytest.param(
+        "cross_dataset_consumer",
+        "datasets/gov/golden/consumer",
+        "Consumer",
+        "Consumer description",
+        marks=pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)"),
+    ),
 ]
 
 

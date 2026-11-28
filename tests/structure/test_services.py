@@ -1859,6 +1859,7 @@ def test_structure_export__dataset_name(app: DjangoTestApp):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("use_version", [False, True])
+@pytest.mark.xfail(strict=True, reason="Spinta writer drops golden blank rows (task 54, section 2)")
 def test_structure_export__prefixes(app: DjangoTestApp, use_version):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -1939,6 +1940,7 @@ def test_structure_export__with_resource_params(app: DjangoTestApp):
 
 
 @pytest.mark.django_db
+@pytest.mark.xfail(strict=True, reason="Spinta rejects the input, export answers 409 (task 54, section 4)")
 def test_structure_export__multiple_versions(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -2099,6 +2101,7 @@ def test_structure_export__multiple_versions(app: DjangoTestApp):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("use_version", [False, True])
+@pytest.mark.xfail(strict=True, reason="Spinta writer drops golden blank rows (task 54, section 2)")
 def test_structure_export__models_and_props(app: DjangoTestApp, use_version):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -2150,6 +2153,7 @@ def test_structure_export__models_and_props(app: DjangoTestApp, use_version):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("use_version", [False, True])
+@pytest.mark.xfail(strict=True, reason="Spinta writer drops golden blank rows (task 54, section 2)")
 def test_structure_export__base_model(app: DjangoTestApp, use_version):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -2201,6 +2205,7 @@ def test_structure_export__base_model(app: DjangoTestApp, use_version):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("use_version", [False, True])
+@pytest.mark.xfail(strict=True, reason="Spinta writer drops golden blank rows (task 54, section 2)")
 def test_structure_export__property_ref(app: DjangoTestApp, use_version):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -2300,6 +2305,7 @@ def test_structure_export__model_ref(app: DjangoTestApp, use_version):
 
 
 @pytest.mark.django_db
+@pytest.mark.xfail(strict=True, reason="Spinta writer drops golden blank rows (task 54, section 2)")
 def test_structure_export__comments(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -2338,6 +2344,7 @@ def test_structure_export__comments(app: DjangoTestApp):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("use_version", [False, True])
+@pytest.mark.xfail(strict=True, reason="Spinta rejects the input, export answers 409 (task 54, section 4)")
 def test_structure_export__enums(app: DjangoTestApp, use_version):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -2395,6 +2402,7 @@ def test_structure_export__enums(app: DjangoTestApp, use_version):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("use_version", [False, True])
+@pytest.mark.xfail(strict=True, reason="Spinta rejects the input, export answers 409 (task 54, section 4)")
 def test_structure_export__params(app: DjangoTestApp, use_version):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -2608,6 +2616,7 @@ def test_structure_without_resource__dataset_title(app: DjangoTestApp):
 
 
 @pytest.mark.django_db
+@pytest.mark.xfail(strict=True, reason="Spinta rejects the input, export answers 409 (task 54, section 4)")
 def test_structure_export_after_changing_model_name(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -3543,6 +3552,7 @@ def test_generate_mermaid_model_click_links(app: DjangoTestApp):
 
 
 @pytest.mark.django_db
+@pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
 def test_generate_mermaid_with_base_chain_across_datasets(app: DjangoTestApp):
     grandparent_manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description\n"
@@ -3660,7 +3670,6 @@ id : integer [0..1]
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("use_version", [False, True])
-@pytest.mark.xfail(strict=True, reason="Spinta writer does not write the id of a scope row (task 54, section 5)")
 def test_structure_export__scopes(app: DjangoTestApp, use_version):
     user = UserFactory(is_staff=True)
     app.set_user(user)

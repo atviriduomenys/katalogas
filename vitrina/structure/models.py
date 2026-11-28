@@ -13,7 +13,7 @@ from django.utils.translation import gettext_lazy as _
 
 from vitrina.classifiers.models import Status
 from vitrina.models import UUIDBaseModel
-from vitrina.structure import VersionStatus, VersionType, AccessType, UMLDiagramStatus
+from vitrina.structure import VersionStatus, VersionType, AccessType, UMLDiagramStatus, ChangeKind
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.semver import VersionNumber
 from vitrina.users.models import User
@@ -641,6 +641,68 @@ class Version(models.Model):
     @property
     def title(self) -> str:
         return self.external_version or _("Juodraštis")
+
+
+class Element(models.Model):
+    """Fields shared by every element table (spec 6.2). Abstract: the concrete children have the tables."""
+
+    uuid = models.CharField(_("Id"), max_length=255, db_index=True)
+    name = models.CharField(_("Vardas"), max_length=400, blank=True)
+    title = models.TextField(_("Pavadinimas"), blank=True, null=True)
+    description = models.TextField(_("Aprašymas"), blank=True, null=True)
+    uri = models.CharField(_("Žodyno atitikmuo"), max_length=255, blank=True)
+
+    class Meta:
+        abstract = True
+
+
+class VersionElement(models.Model):
+    """One row per element per version (spec 6.2). `current` and `previous` point to the concrete child tables."""
+
+    version = models.ForeignKey(
+        Version,
+        models.CASCADE,
+        verbose_name=_("Versija"),
+        related_name="version_elements",
+        db_index=False,  # indexed by Meta.indexes
+    )
+    element_type = models.ForeignKey(ContentType, models.PROTECT, verbose_name=_("Elemento tipas"))
+    uuid = models.CharField(_("Id"), max_length=255)
+    current_id = models.PositiveBigIntegerField(_("Dabartinio elemento id"), null=True, blank=True)
+    previous_id = models.PositiveBigIntegerField(_("Ankstesnio elemento id"), null=True, blank=True)
+    current = GenericForeignKey("element_type", "current_id")
+    previous = GenericForeignKey("element_type", "previous_id")
+    change = models.JSONField(_("Pakeitimai"), null=True, blank=True)
+    kind = models.CharField(_("Pakeitimo tipas"), max_length=10, choices=ChangeKind.choices, null=True, blank=True)
+    origin = models.ForeignKey(
+        Version,
+        models.RESTRICT,
+        verbose_name=_("Kilmės versija"),
+        related_name="origin_elements",
+    )
+    index = models.IntegerField(_("Eilės numeris"), null=True, blank=True)
+
+    class Meta:
+        db_table = "version_element"
+        verbose_name = _("Versijos elementas")
+        constraints = [
+            models.UniqueConstraint(fields=["version", "uuid"], name="version_element_unique_uuid"),
+            models.UniqueConstraint(
+                fields=["version", "element_type", "current_id"],
+                condition=Q(current_id__isnull=False),
+                name="version_element_unique_current",
+            ),
+            models.UniqueConstraint(
+                fields=["version", "element_type", "previous_id"],
+                condition=Q(previous_id__isnull=False),
+                name="version_element_unique_previous",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["version"], name="version_element_version_idx"),
+            models.Index(fields=["element_type", "current_id"], name="version_element_type_cur_idx"),
+            models.Index(fields=["element_type", "previous_id"], name="version_element_type_prev_idx"),
+        ]
 
 
 class MetadataVersion(models.Model):

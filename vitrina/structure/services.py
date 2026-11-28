@@ -36,7 +36,7 @@ from vitrina.orgs.services import (
 )
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.settings import SPINTA_SERVER_URL
-from vitrina.structure import spinta as spinta_adapter
+from vitrina.structure import ChangeKind, spinta as spinta_adapter
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.models import (
@@ -56,6 +56,7 @@ from vitrina.structure.models import (
     VersionStatus,
     MetadataVersion,
     ModelScope,
+    VersionElement,
 )
 from vitrina.tasks.models import Task
 from vitrina.users.models import User
@@ -240,6 +241,48 @@ def _new_draft(resource: Dataset, parent: Version | None) -> Version:
 def _ensure_draft(version: Version) -> None:
     if not version.draft:
         raise FrozenVersionError(f"Version {version.pk} is not a draft; only drafts can be changed.")
+
+
+# Reading history of one `uuid` (spec 6.2). Each question is one row of `version`, or none.
+
+
+def _version_row(version: Version, uuid: str) -> QuerySet:
+    return VersionElement.objects.filter(version=version, uuid=uuid)
+
+
+def element_of(version: Version, uuid: str) -> VersionElement | None:
+    """The row of `uuid` if it is an element of `version`."""
+    return _version_row(version, uuid).filter(current_id__isnull=False).first()
+
+
+def added_in(version: Version, uuid: str) -> VersionElement | None:
+    """The row of `uuid` if `version` added it."""
+    return _version_row(version, uuid).filter(previous_id__isnull=True).first()
+
+
+def changed_in(version: Version, uuid: str) -> VersionElement | None:
+    """The row of `uuid` if `version` changed it. `row.change` gives the old and new value of each field."""
+    return (
+        _version_row(version, uuid)
+        .filter(kind__isnull=False, previous_id__isnull=False, current_id__isnull=False)
+        .first()
+    )
+
+
+def broken_in(version: Version, uuid: str) -> VersionElement | None:
+    """The row of `uuid` if `version` changed it backward-incompatibly (MAJOR)."""
+    return _version_row(version, uuid).filter(kind=ChangeKind.MAJOR, current_id__isnull=False).first()
+
+
+def origin_in(version: Version, uuid: str) -> Version | None:
+    """The version where `uuid` was added, or last broken (MAJOR), or deleted, as seen from `version`."""
+    row = _version_row(version, uuid).select_related("origin").first()
+    return row.origin if row else None
+
+
+def deleted_in(version: Version, uuid: str) -> VersionElement | None:
+    """The row of `uuid` if `version` deleted it. For the previous MAJOR, pass the first version of the new MAJOR."""
+    return _version_row(version, uuid).filter(current_id__isnull=True).first()
 
 
 def release_draft(

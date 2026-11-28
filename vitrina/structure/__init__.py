@@ -20,6 +20,14 @@ class VersionType(models.TextChoices):
     PATCH = "PATCH", _("Pataisa")
 
 
+class ChangeKind(models.TextChoices):
+    """The change of an element against its parent version (spec 6.7)."""
+
+    MAJOR = "MAJOR", _("Pagrindinė")
+    MINOR = "MINOR", _("Papildoma")
+    PATCH = "PATCH", _("Pataisa")
+
+
 class AccessType(models.IntegerChoices):
     PRIVATE = 0, _("private")
     PROTECTED = 1, _("protected")

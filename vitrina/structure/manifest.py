@@ -19,6 +19,7 @@ from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.models import (
     Base,
+    DatasetHeader,
     Enum,
     EnumItem,
     Metadata,
@@ -30,6 +31,7 @@ from vitrina.structure.models import (
     Property,
     PropertyList,
     Version,
+    VersionElement,
     VersionStatus,
 )
 
@@ -131,24 +133,34 @@ class _Renderer:
     def _dataset(self) -> Ref:
         if lang := get_language():
             self.dataset.set_current_language(lang)
-        meta = self._first(self.dataset.metadata)
-        if meta is None:
-            raise ValueError(f"Version {self.version.pk} has no dataset metadata.")
-        name = meta.name
+        header = self._header()
+        name = header.name
         if self.version.status != VersionStatus.DRAFT and self.version.major is not None:
-            name = f"{meta.name}/{self.version.major}"
+            name = f"{header.name}/{self.version.major}"
         return self._add(
             "dataset",
             name,
             MANIFEST,
             {
-                "id": meta.uuid,
-                "level": meta.level_given,
-                "access": _access(meta.access),
-                "title": meta.title or self.dataset.title,
-                "description": meta.description or self.dataset.description,
+                "id": header.uuid,
+                "level": header.level,
+                "access": header.access,
+                "title": header.safe_translation_getter("title", any_language=True) or self.dataset.title,
+                "description": header.safe_translation_getter("description", any_language=True)
+                or self.dataset.description,
             },
         )
+
+    def _header(self) -> DatasetHeader:
+        """The dataset header of the version, read through its `VersionElement` (spec 6.2, task 26)."""
+        row = VersionElement.objects.filter(
+            version=self.version,
+            element_type=ContentType.objects.get_for_model(DatasetHeader),
+            current_id__isnull=False,
+        ).first()
+        if row is None:
+            raise ValueError(f"Version {self.version.pk} has no dataset header.")
+        return row.current
 
     def _prefixes(self, obj: Any, owner: Ref) -> None:
         prefixes = Prefix.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)

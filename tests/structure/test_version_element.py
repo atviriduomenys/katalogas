@@ -67,7 +67,7 @@ def _row(
 
 def test_element_is_abstract_and_has_no_table():
     assert Element._meta.abstract is True
-    assert {f.name for f in Element._meta.get_fields()} == {"uuid", "name", "title", "description", "uri"}
+    assert {f.name for f in Element._meta.get_fields()} == {"uuid", "name", "uri"}
     assert Element._meta.get_field("uuid").db_index is True
 
 

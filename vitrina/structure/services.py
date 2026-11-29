@@ -15,6 +15,7 @@ from urllib.parse import quote
 import requests
 from django.core.exceptions import FieldDoesNotExist
 from django.db.models import Exists, F, Max, OuterRef, Q, Prefetch, QuerySet
+from parler.models import TranslatableModel
 from pyproj import Transformer
 
 import vitrina.datasets.structure as struct
@@ -41,7 +42,8 @@ from vitrina.orgs.services import (
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import ChangeKind, spinta as spinta_adapter
-from vitrina.structure.changes import NOT_COMPARED, diff, kind_of
+from vitrina.structure.changes import NOT_COMPARED, TRANSLATED_FIELDS, diff, kind_of
+from vitrina.structure.header import header_index, implied_header
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.models import (
@@ -55,6 +57,7 @@ from vitrina.structure.models import (
     Param,
     ParamItem,
     Base,
+    DatasetHeader,
     Element,
     Manifest,
     ManifestState,
@@ -519,20 +522,81 @@ def element_models() -> list[type[models.Model]]:
     return found
 
 
+def _translated_fields(model: type[models.Model]) -> tuple[str, ...]:
+    """The translated fields of a model, `title` and `description` (spec 6.2). Parler keeps them in a table per language."""
+    if not issubclass(model, TranslatableModel):
+        return ()
+    return tuple(sorted(name for name in model._parler_meta.get_all_fields() if name in TRANSLATED_FIELDS))
+
+
 def _writable_fields(model: type[models.Model]) -> frozenset[str]:
     """The fields a writer sets. `uuid` is the row's identity, so it is not one of them."""
-    return frozenset(f.attname for f in model._meta.concrete_fields if not f.primary_key and f.attname != "uuid")
+    concrete = (f.attname for f in model._meta.concrete_fields if not f.primary_key and f.attname != "uuid")
+    return frozenset(concrete) | frozenset(_translated_fields(model))
+
+
+def _translation_map(element: models.Model, name: str) -> dict[str, str]:
+    """The text of translated field `name` per language, without the empty texts (spec 6.9)."""
+    return {t.language_code: getattr(t, name) for t in element.translations.all() if getattr(t, name)}
 
 
 def _content(element: models.Model) -> dict[str, Any]:
-    return {f.attname: getattr(element, f.attname) for f in element._meta.concrete_fields if not f.primary_key}
+    content = {f.attname: getattr(element, f.attname) for f in element._meta.concrete_fields if not f.primary_key}
+    for name in _translated_fields(type(element)):
+        content[name] = _translation_map(element, name)
+    return content
 
 
 def _normalised(model: type[models.Model], values: Mapping[str, Any]) -> dict[str, Any]:
+    """The values with a missing text as "". A translated field is a map of language to text (a patch, see `_merged`)."""
     unknown = set(values) - _writable_fields(model)
     if unknown:
         raise ValueError(f"{model.__name__} has no writable field {', '.join(sorted(unknown))}.")
-    return {name: "" if value is None and name in TEXT_FIELDS else value for name, value in values.items()}
+    translated = _translated_fields(model)
+    return {
+        name: {lang: text or "" for lang, text in (value or {}).items()}
+        if name in translated
+        else ("" if value is None and name in TEXT_FIELDS else value)
+        for name, value in values.items()
+    }
+
+
+def _merged(
+    current: Mapping[str, Mapping[str, str]], patch: Mapping[str, Mapping[str, str]]
+) -> dict[str, dict[str, str]]:
+    """The full text of each translated field in `patch`, with the languages it names changed (spec 6.9).
+
+    A language that the patch gives with an empty text is removed. A language it does not name keeps its text.
+    """
+    merged = {}
+    for name, texts in patch.items():
+        full = dict(current.get(name, {}))
+        for language, text in texts.items():
+            if text:
+                full[language] = text
+            else:
+                full.pop(language, None)
+        merged[name] = full
+    return merged
+
+
+def _store_translations(element: models.Model, texts: Mapping[str, Mapping[str, str]]) -> None:
+    """Writes the full text of each translated field in `texts`, one row per language (spec 6.2, 6.9).
+
+    A language with no text left in any translated field has no row. The other translated fields keep their texts.
+    """
+    if not texts:
+        return
+    rows = {t.language_code: t for t in element.translations.all()}
+    translation = type(element)._parler_meta.root_model
+    for language in set(rows) | {lang for values in texts.values() for lang in values}:
+        row = rows.get(language) or translation(master=element, language_code=language)
+        for name in texts:
+            setattr(row, name, texts[name].get(language, ""))
+        if any(getattr(row, name) for name in _translated_fields(type(element))):
+            row.save()
+        elif row.pk is not None:
+            row.delete()
 
 
 def _element_row(version: Version, uuid: str) -> VersionElement:
@@ -557,6 +621,8 @@ def _variation_copy(element: models.Model) -> models.Model:
     model = type(element)
     copy = model(**{f.attname: getattr(element, f.attname) for f in model._meta.concrete_fields if not f.primary_key})
     copy.save()
+    content = _content(element)
+    _store_translations(copy, {name: content[name] for name in _translated_fields(model)})
     return copy
 
 
@@ -603,9 +669,13 @@ def record_implied(version: Version, implied: Mapping[int, Mapping[str, Any]]) -
     (spec 6.3, 6.5, 6.7).
     """
     rows = list(VersionElement.objects.filter(version=version).prefetch_related("current", "previous"))
+    header_type = ContentType.objects.get_for_model(DatasetHeader)
     written = []
     for row in rows:
         value = implied.get(row.index) if row.current_id is not None and row.index is not None else None
+        if row.current_id is not None and row.element_type_id == header_type.pk:
+            # The header's rule values (spec 6.9) take the place of the same fields that Spinta derived.
+            value = {**(value or {}), **implied_header(version)}
         if row.implied != value:
             row.implied = value
             written.append(row)
@@ -653,10 +723,13 @@ def add_element(
     with transaction.atomic():
         if VersionElement.objects.filter(version=version, uuid=element_uuid).exists():
             raise ValueError(f"Version {version.pk} already has element {element_uuid}.")
-        element = model(**_normalised(model, values))
+        values = _normalised(model, values)
+        translated = {name: values.pop(name) for name in _translated_fields(model) if name in values}
+        element = model(**values)
         if "uuid" in {f.attname for f in model._meta.concrete_fields}:
             element.uuid = element_uuid
         element.save()
+        _store_translations(element, translated)
         row = VersionElement.objects.create(
             version=version,
             element_type=ContentType.objects.get_for_model(model),
@@ -686,14 +759,19 @@ def edit_element(version: Version, uuid: str, values: Mapping[str, Any], index: 
                 raise ValueError(f"Element {uuid} is deleted. Restoring it needs an index.")
             row.current_id, row.index = row.previous_id, index
         current = model.objects.get(pk=row.current_id)
+        content = _content(current)
+        patch = {name: values.pop(name) for name in _translated_fields(model) if name in values}
+        texts = _merged({name: content[name] for name in patch}, patch)
         changes = {name: value for name, value in values.items() if getattr(current, name) != value}
-        if changes:
+        text_changes = {name: text for name, text in texts.items() if content[name] != text}
+        if changes or text_changes:
             if _used_outside(version, current):
                 current = _variation_copy(current)
                 row.current_id = current.pk
             for name, value in changes.items():
                 setattr(current, name, value)
             current.save()
+            _store_translations(current, texts)
         _recompute(row)
         row.save()
         _mark_changed(version)
@@ -924,6 +1002,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
         Metadata.objects.filter(content_type=ct, object_id=dataset.pk, metadata_version=metadata_version)
     )
     loaded_metadata = []
+    loaded_headers: set[str] = set()
     has_errors = False
     _clean_errors(dataset.current_structure)
     existing_dataset_comments = list(
@@ -1018,6 +1097,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
             _link_distributions(meta, dataset, metadata_version, metadata_cache=metadata_cache)
             _link_models(dataset, meta, metadata_version, metadata_cache=metadata_cache)
             loaded_metadata.append(metadata)
+            loaded_headers.add(_load_dataset_header(metadata_version, dataset, meta))
 
         if errors := meta.errors:
             _create_errors(errors, dataset.current_structure)
@@ -1027,6 +1107,86 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
         removed_metadata = list(set(existing_metadata) - set(loaded_metadata))
         for meta in removed_metadata:
             meta.delete()
+        header_type = ContentType.objects.get_for_model(DatasetHeader)
+        stale = VersionElement.objects.filter(
+            version=metadata_version, element_type=header_type, current_id__isnull=False
+        )
+        for row in stale.exclude(uuid__in=loaded_headers):
+            delete_element(metadata_version, row.uuid)
+
+
+def _load_dataset_header(version: Version, dataset: Dataset, meta: struct.Dataset) -> str:
+    """Writes the header of `version` from the manifest row `meta` (spec 6.2, 6.9).
+
+    The given values are the manifest cells. `title` and `description` are the catalogue dataset's, not the manifest's:
+    the import changes no `Dataset` field. The implied values come with the post-processing job (`record_implied`).
+    Returns the uuid of the header. Its index is the structure prefixes plus one (spec 6.9, Index).
+    """
+    uuid_ = _metadata_uuid_key(meta.id)
+    status = _get_status(meta.header.status) if meta.header.status else None
+    values = {
+        "name": meta.name or "",
+        "uri": meta.uri or "",
+        "type": meta.type or "",
+        "status": status.codename if status else "",
+        "access": _get_access(_parse_access(meta.access)),
+        "visibility": _get_visibility(_parse_visibility(meta.header.visibility)),
+        "eli": meta.header.eli,
+        "level": meta.level_given,
+    }
+    index = header_index(version, dataset.current_structure_id)
+    existing = VersionElement.objects.filter(version=version, uuid=uuid_).first()
+    if existing is None:
+        add_element(
+            version,
+            DatasetHeader,
+            {**values, **_catalogue_patch(None, dataset)},
+            index=index,
+            element_uuid=uuid_,
+        )
+    else:
+        header = existing.current if existing.current_id is not None else existing.previous
+        row = edit_element(version, uuid_, {**values, **_catalogue_patch(header, dataset)}, index=index)
+        if row.index != index:
+            reorder(version, uuid_, index)
+    return uuid_
+
+
+def _catalogue_patch(header: DatasetHeader | None, dataset: Dataset) -> dict[str, dict[str, str]]:
+    """The changes that make the header's `title` and `description` those of the catalogue dataset (spec 6.9).
+
+    A language the catalogue gives is in the patch when its text differs. A language the header has and the catalogue does
+    not is in it with "", so the edit removes it. A field with no change is left out.
+    """
+    patch = {}
+    for name in ("title", "description"):
+        current = _translation_map(header, name) if header is not None else {}
+        wanted = _translation_map(dataset, name)
+        changed = {language: text for language, text in wanted.items() if current.get(language) != text}
+        changed.update(dict.fromkeys(current.keys() - wanted.keys(), ""))
+        if changed:
+            patch[name] = changed
+    return patch
+
+
+def sync_draft_headers(dataset: Dataset, dataset_name: str) -> None:
+    """Writes the catalogue name, title and description of `dataset` to the header of each of its drafts (spec 6.9).
+
+    A draft shows the catalogue's values, so a catalogue edit reaches it at once. A published version keeps its own.
+    """
+    header_type = ContentType.objects.get_for_model(DatasetHeader)
+    rows = VersionElement.objects.filter(
+        version__dataset=dataset,
+        version__status=VersionStatus.DRAFT,
+        element_type=header_type,
+        current_id__isnull=False,
+    ).select_related("version")
+    for row in rows:
+        values: dict[str, Any] = _catalogue_patch(row.current, dataset)
+        if row.current.name != dataset_name:
+            values["name"] = dataset_name
+        if values:
+            edit_element(row.version, row.uuid, values)
 
 
 def _get_manifest_datasets_to_process(state: struct.State, dataset: Dataset) -> list[tuple[int, struct.Dataset]]:

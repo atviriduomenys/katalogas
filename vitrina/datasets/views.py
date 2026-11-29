@@ -166,6 +166,7 @@ from vitrina.structure.services import (
     create_structure_objects,
     get_model_name,
     get_allowed_visibilities,
+    sync_draft_headers,
 )
 from vitrina.projects.services import get_projects, get_projects_linkable_to_dataset, can_manage_datasets
 
@@ -1364,6 +1365,7 @@ class DatasetUpdateView(
 
         create_tasks_and_notify_subscribers_about_dataset_update(self.request, self.object)
         self.object.save()
+        sync_draft_headers(self.object, dataset_name)
 
         selected_parent: Dataset | None = form.cleaned_data.get("parent")
         if self.object.get_parent() != selected_parent:

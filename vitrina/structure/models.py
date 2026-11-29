@@ -11,6 +11,8 @@ from django.db.models import Q, Max, QuerySet, F
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
+from parler.models import TranslatableModel, TranslatedFields
+
 from vitrina.classifiers.models import Status
 from vitrina.models import UUIDBaseModel
 from vitrina.structure import VersionStatus, VersionType, AccessType, UMLDiagramStatus, ChangeKind
@@ -644,21 +646,27 @@ class Version(models.Model):
 
 
 class Element(models.Model):
-    """Fields shared by every element table (spec 6.2). Abstract: the concrete children have the tables."""
+    """Fields shared by every element table (spec 6.2). Abstract: the concrete children have the tables.
+
+    `title` and `description` are translations, declared by each child (parler cannot put them on an abstract model).
+    """
 
     uuid = models.CharField(_("Id"), max_length=255, db_index=True)
     name = models.CharField(_("Vardas"), max_length=400, blank=True)
-    title = models.TextField(_("Pavadinimas"), blank=True, default="")
-    description = models.TextField(_("Aprašymas"), blank=True, default="")
     uri = models.CharField(_("Žodyno atitikmuo"), max_length=255, blank=True, default="")
 
     class Meta:
         abstract = True
 
 
-class DatasetHeader(Element):
+class DatasetHeader(Element, TranslatableModel):
     """The dataset row of a version, stored per version (spec 6.2, task 26). Values are the CSV strings."""
 
+    translations = TranslatedFields(
+        title=models.TextField(_("Pavadinimas"), blank=True, default=""),
+        description=models.TextField(_("Aprašymas"), blank=True, default=""),
+    )
+    level = models.IntegerField(_("Duotas brandos lygis"), null=True, blank=True)
     type = models.CharField(_("Tipas"), max_length=255, blank=True, default="")
     status = models.CharField(_("Būsena"), max_length=255, blank=True, default="")
     access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")

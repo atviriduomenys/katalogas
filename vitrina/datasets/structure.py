@@ -243,11 +243,21 @@ class Metadata:
 
 
 @dataclass
+class DatasetHeader:
+    """The dataset cells that only the dataset header stores, not `Metadata` (spec 6.9). `""` when absent."""
+
+    status: str = ""
+    visibility: str = ""
+    eli: str = ""
+
+
+@dataclass
 class Dataset(Metadata):
     dim: str = field(default="dataset")
 
     name: str = ""
     type: str = ""
+    header: DatasetHeader = field(default_factory=DatasetHeader)
 
     resources: dict[str, Resource] = field(default_factory=dict, init=False)
     models: dict[str, Model] = field(default_factory=dict, init=False)
@@ -577,6 +587,11 @@ def _read_dataset(
             uri=row["uri"],
             title=row["title"],
             description=row["description"],
+            header=DatasetHeader(
+                status=row.get("status") or "",
+                visibility=row.get("visibility") or "",
+                eli=row.get("eli") or "",
+            ),
         )
         state.manifest.datasets[name] = dataset
     return dataset

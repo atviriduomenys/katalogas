@@ -678,6 +678,32 @@ class DatasetHeader(Element, TranslatableModel):
         verbose_name = _("Duomenų rinkinio antraštė")
 
 
+class ModelElement(Element, TranslatableModel):
+    """The model row of a version, stored per variation (spec 6.2, task 27). Values are the CSV strings, as DatasetHeader.
+
+    Not `Model`: the legacy `Model` has the properties `name`, `title`, `description` and `visibility` that its readers
+    use, and they clash with the Element fields and the translations (spec 6.9). The legacy `Model` is read until 35-1.
+    """
+
+    translations = TranslatedFields(
+        title=models.TextField(_("Pavadinimas"), blank=True, default=""),
+        description=models.TextField(_("Aprašymas"), blank=True, default=""),
+    )
+    level_given = models.IntegerField(_("Duotas brandos lygis"), null=True, blank=True)
+    type = models.CharField(_("Tipas"), max_length=255, blank=True, default="")
+    ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
+    source = models.CharField(_("Šaltinis"), max_length=255, blank=True, default="")
+    prepare = models.CharField(_("Formulė"), max_length=255, blank=True, default="")
+    status = models.CharField(_("Būsena"), max_length=255, blank=True, default="")
+    access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
+    visibility = models.CharField(_("Matomumas"), max_length=255, blank=True, default="")
+    eli = models.CharField(_("Europos teisės akto identifikatorius (ELI)"), max_length=500, blank=True, default="")
+
+    class Meta:
+        db_table = "model_element"
+        verbose_name = _("Modelio elementas")
+
+
 class VersionElement(models.Model):
     """One row per element per version (spec 6.2). `current` and `previous` point to the concrete child tables."""
 

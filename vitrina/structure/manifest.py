@@ -1,7 +1,8 @@
 """Own rows of a version as a Spinta `simple` document (spec 6.5). No CSV: `datasets_to_tabular` is not used.
 
 Elements are numbered in the order of the CSV that `datasets_to_tabular` writes, so that `copy(doc, "csv")` gives
-the same table. Phase 1 reads `Metadata`; tasks 26-35 switch each element type to `VersionElement`.
+the same table. The header and the models are read from `VersionElement`; the other element types are read from
+`Metadata` until tasks 28-35. The index of each header and model row is the number written here (spec 6.5, 6.9).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from vitrina.structure.models import (
     EnumItem,
     Metadata,
     Model,
+    ModelElement,
     ModelScope,
     Param,
     ParamItem,
@@ -80,6 +82,8 @@ class _Renderer:
         self.dataset = version.dataset
         self.elements: dict[str, dict[str, dict[str, Any]]] = {}
         self.index = 0
+        # The rows read from `VersionElement`, with the index their element has in the document.
+        self.indexed: list[tuple[VersionElement, int]] = []
 
     def render(self) -> dict[str, Any]:
         if structure := self.dataset.current_structure:
@@ -106,7 +110,18 @@ class _Renderer:
             },
         }
         doc.update(self.elements)
+        if self.version.draft:
+            self._store_indexes()
         return doc
+
+    def _store_indexes(self) -> None:
+        """Writes the document index of each row read from `VersionElement` (spec 6.5)."""
+        changed = []
+        for row, index in self.indexed:
+            if row.index != index:
+                row.index = index
+                changed.append(row)
+        VersionElement.objects.bulk_update(changed, ["index"])
 
     # Elements
 
@@ -133,11 +148,12 @@ class _Renderer:
     def _dataset(self) -> Ref:
         if lang := get_language():
             self.dataset.set_current_language(lang)
-        header = self._header()
+        row = self._header_row()
+        header = row.current
         name = header.name
         if self.version.status != VersionStatus.DRAFT and self.version.major is not None:
             name = f"{header.name}/{self.version.major}"
-        return self._add(
+        ref = self._add(
             "dataset",
             name,
             MANIFEST,
@@ -150,9 +166,11 @@ class _Renderer:
                 or self.dataset.description,
             },
         )
+        self.indexed.append((row, self.index))
+        return ref
 
-    def _header(self) -> DatasetHeader:
-        """The dataset header of the version, read through its `VersionElement` (spec 6.2, task 26)."""
+    def _header_row(self) -> VersionElement:
+        """The dataset header row of the version (spec 6.2, task 26)."""
         row = VersionElement.objects.filter(
             version=self.version,
             element_type=ContentType.objects.get_for_model(DatasetHeader),
@@ -160,7 +178,7 @@ class _Renderer:
         ).first()
         if row is None:
             raise ValueError(f"Version {self.version.pk} has no dataset header.")
-        return row.current
+        return row
 
     def _prefixes(self, obj: Any, owner: Ref) -> None:
         prefixes = Prefix.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
@@ -278,13 +296,24 @@ class _Renderer:
         return None
 
     def _models(self, dataset: Ref) -> None:
-        models = Model.objects.filter(dataset=self.dataset, metadata_version=self.version)
-        models = models.select_related("distribution", "base").order_by("pk")
+        """The model rows of the version, in index order. The model's content is read from `ModelElement`; its links and
+        children (base, resource, properties, params, scopes, comments) still come from the legacy `Model` row of the
+        same uuid, until their tasks move them (spec 6.9)."""
+        legacy = self._legacy_models()
+        rows = VersionElement.objects.filter(
+            version=self.version,
+            element_type=ContentType.objects.get_for_model(ModelElement),
+            current_id__isnull=False,
+        ).order_by(F("index").asc(nulls_last=True), "pk")
         resource_id = None
         resource_ref = None
         base_id = None
         base_ref = None
-        for model in sorted(models, key=lambda m: _order_key(self._first(m.metadata), m.pk)):
+        for row in rows:
+            element = row.current
+            model = legacy.get(row.uuid)
+            if model is None:
+                raise ValueError(f"Model {row.uuid} of version {self.version.pk} has no legacy row.")
             if model.distribution_id != resource_id:
                 resource_ref = self._resource(model.distribution, dataset) if model.distribution is not None else None
                 resource_id = model.distribution_id
@@ -292,37 +321,44 @@ class _Renderer:
                 base_ref = self._base(model.base, dataset) if model.base is not None else None
                 base_id = model.base_id
 
+            ref = self._add(
+                "model",
+                _child(dataset, _relative(element.name, self.dataset.name)),
+                dataset,
+                {
+                    "id": element.uuid,
+                    "level": element.level_given,
+                    "access": element.access,
+                    "title": element.safe_translation_getter("title", any_language=True) or "",
+                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                    "uri": element.uri,
+                    "source": element.source,
+                    "status": element.status,
+                    "visibility": element.visibility,
+                    "eli": element.eli,
+                    "prepare": element.prepare,
+                    "ref": ", ".join(sorted(self._property_names(model))) or (element.ref or ""),
+                },
+            )
+            self.indexed.append((row, self.index))
+            # The scope the row is read in: its resource and base, as the reader sets them (4.2).
+            if resource_ref is not None:
+                self.elements["model"][ref[1]]["resource"] = resource_ref[1]
+            if base_ref is not None:
+                # The model's `base` key is the path of its base element (spec 6.9).
+                self.elements["model"][ref[1]]["base"] = base_ref[1]
+            self._comments(model, ref)
+            self._params(model, ref)
+            self._scopes(model, ref)
+            self._properties(model, ref)
+
+    def _legacy_models(self) -> dict[str, Model]:
+        """The legacy `Model` rows of the version, by uuid."""
+        found = {}
+        for model in Model.objects.filter(dataset=self.dataset, metadata_version=self.version):
             if meta := self._first(model.metadata):
-                ref = self._add(
-                    "model",
-                    _child(dataset, _relative(meta.name, self.dataset.name)),
-                    dataset,
-                    {
-                        "id": meta.uuid,
-                        "level": meta.level_given,
-                        "access": _access(meta.access),
-                        "title": meta.title,
-                        "description": meta.description,
-                        "uri": meta.uri,
-                        "source": meta.source,
-                        "status": _status(meta.status),
-                        "visibility": _visibility(meta.visibility),
-                        "count": meta.count,
-                        "eli": meta.eli,
-                        "prepare": meta.prepare,
-                        "ref": ", ".join(sorted(self._property_names(model))) or (meta.ref or ""),
-                    },
-                )
-                # The scope the row is read in: its resource and base, as the reader sets them (4.2).
-                if resource_ref is not None:
-                    self.elements["model"][ref[1]]["resource"] = resource_ref[1]
-                if base_ref is not None:
-                    # The model's `base` key is the path of its base element (spec 6.9).
-                    self.elements["model"][ref[1]]["base"] = base_ref[1]
-                self._comments(model, ref)
-                self._params(model, ref)
-                self._scopes(model, ref)
-                self._properties(model, ref)
+                found[meta.uuid] = model
+        return found
 
     def _scopes(self, model: Model, model_ref: Ref) -> None:
         for scope in ModelScope.objects.filter(model=model, metadata_version=self.version).order_by("pk"):

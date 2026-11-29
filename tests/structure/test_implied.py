@@ -37,6 +37,7 @@ from vitrina.structure.models import (
     DatasetHeader,
     Manifest,
     ManifestState,
+    ModelElement,
     Prefix,
     Version,
     VersionElement,
@@ -197,14 +198,15 @@ def test_build_writes_each_own_rows_implied_from_the_document():
 def test_deleted_row_has_null_implied_and_a_dependency_has_no_row():
     version = _version(*BASIC)
     _own_rows(version, render_manifest(version))
-    header = ContentType.objects.get_for_model(DatasetHeader)
-    deleted = VersionElement.objects.filter(version=version).exclude(element_type=header).order_by("index").first()
+    # The header and the model rows are real rows (tasks 26, 27), the other own rows are the stand-ins.
+    real = [ContentType.objects.get_for_model(DatasetHeader), ContentType.objects.get_for_model(ModelElement)]
+    deleted = VersionElement.objects.filter(version=version).exclude(element_type__in=real).order_by("index").first()
     VersionElement.objects.filter(pk=deleted.pk).update(current_id=None, index=None)
 
     build_manifest(version)
 
     assert VersionElement.objects.get(pk=deleted.pk).implied is None
-    assert VersionElement.objects.filter(version=version).exclude(element_type=header).count() == len(
+    assert VersionElement.objects.filter(version=version).exclude(element_type__in=real).count() == len(
         _own_element_paths(version)
     )
 

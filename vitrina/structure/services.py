@@ -60,6 +60,7 @@ from vitrina.structure.models import (
     DatasetHeader,
     Element,
     Manifest,
+    ModelElement,
     ManifestState,
     Version,
     VersionStatus,
@@ -1505,6 +1506,9 @@ def _load_models(
                 break
 
     loaded_models = []
+    loaded_model_uuids: set[str] = set()
+    # Provisional indexes in reader order, after the header; `render_manifest` sets the document index (spec 6.5).
+    first_index = header_index(metadata_version, dataset.current_structure_id)
 
     existing_model_ids = [model.pk for model in existing_models]
     existing_comments_by_object_id: dict[int, list[Comment]] = {}
@@ -1533,6 +1537,7 @@ def _load_models(
             model, metadata = _create_or_update_metadata(
                 dataset, meta, model, order, metadata_version=metadata_version, metadata_cache=local_cache
             )
+            loaded_model_uuids.add(_load_model_element(metadata_version, meta, metadata.uuid, first_index + order))
             _check_uri(dataset, meta, meta.uri)
             _clean_errors(model)
             _load_comments(
@@ -1553,6 +1558,45 @@ def _load_models(
     removed_model_ids = [model.pk for model in set(existing_models) - set(loaded_models)]
     if removed_model_ids:
         Model.objects.filter(pk__in=removed_model_ids).delete()
+    stale = VersionElement.objects.filter(
+        version=metadata_version,
+        element_type=ContentType.objects.get_for_model(ModelElement),
+        current_id__isnull=False,
+    ).exclude(uuid__in=loaded_model_uuids)
+    for row in list(stale):
+        delete_element(metadata_version, row.uuid)
+
+
+def _load_model_element(version: Version, meta: struct.Model, uuid_: str, index: int) -> str:
+    """Writes the model row of `version` from the manifest row `meta`, with the content `Metadata` holds (spec 6.2, 6.9).
+
+    The text goes in the language the import runs in. A text of another language is not changed. `status` is the default
+    when no status is given, as `Metadata` stores it, so the export writes the same value. Returns the uuid of the row.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    status = _get_status(meta.status)
+    values = {
+        "name": meta.name or "",
+        "uri": meta.uri or "",
+        "type": meta.type or "",
+        "ref": meta.ref or "",
+        "source": meta.source or "",
+        "prepare": meta.prepare or "",
+        "level_given": meta.level_given,
+        "status": status.codename if status else "",
+        "access": _get_access(_parse_access(meta.access)),
+        "visibility": _get_visibility(_parse_visibility(meta.visibility)),
+        "eli": meta.eli or "",
+        "title": {language: meta.title or ""},
+        "description": {language: meta.description or ""},
+    }
+    if not VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        add_element(version, ModelElement, values, index=index, element_uuid=uuid_)
+    else:
+        row = edit_element(version, uuid_, values, index=index)
+        if row.index != index:
+            reorder(version, uuid_, index)
+    return uuid_
 
 
 def _load_scopes(

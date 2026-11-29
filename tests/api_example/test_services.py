@@ -1,0 +1,84 @@
+import datetime
+
+import pytest
+import yaml
+
+from vitrina.api_example.services import parse_examples, to_response_rows, validate_examples, value_matches_type
+
+CITY = "datasets/gov/example/City"
+MODELS = {CITY: {"name": "string", "population": "integer", "founded": "date", "country": "ref"}}
+
+
+def test_parse_examples_skips_empty_documents():
+    assert parse_examples("---\n_type: a\n---\n") == [{"_type": "a"}]
+
+
+def test_parse_examples_raises_on_invalid_yaml():
+    with pytest.raises(yaml.YAMLError):
+        parse_examples("name: [Vilnius")
+
+
+@pytest.mark.parametrize(
+    "value, dtype, expected",
+    [
+        (1, "integer", True),
+        (True, "integer", False),
+        ("1", "integer", False),
+        (1.5, "number", True),
+        ("daug", "number", False),
+        (False, "boolean", True),
+        ("taip", "boolean", False),
+        ("Vilnius", "string", True),
+        (123, "string", True),
+        ([1], "string", False),
+        (datetime.date(2020, 1, 1), "date", True),
+        ("2020-01-01", "date", True),
+        ("2020-13-01", "date", False),
+        (datetime.datetime(2020, 1, 1, 10, 0), "date", False),
+        ("2020-01-01T10:00:00", "datetime", True),
+        ("vakar", "datetime", False),
+        ({"_id": "x"}, "ref", True),
+        ("x", "ref", False),
+        (None, "integer", True),
+        ("bet kas", "geometry", True),
+    ],
+)
+def test_value_matches_type(value, dtype, expected):
+    assert value_matches_type(value, dtype) is expected
+
+
+def test_validate_examples_accepts_valid_documents():
+    documents = [{"_type": CITY, "_id": "1", "name": "Vilnius", "population": 588000, "country": {"_id": "2"}}]
+    assert validate_examples(documents, MODELS) == []
+
+
+def test_validate_examples_reports_errors():
+    documents = [
+        {"_type": CITY, "name": "Vilnius", "pavadinimas": "Vilnius", "population": "daug"},
+        {"_type": "datasets/gov/example/Kitas"},
+        {"name": "be tipo"},
+        "ne objektas",
+    ]
+    assert validate_examples(documents, MODELS) == [
+        f"1 įrašas ({CITY}): savybė pavadinimas nerasta modelyje.",
+        f"1 įrašas ({CITY}): savybės population reikšmė 'daug' neatitinka tipo integer.",
+        "2 įrašas: modelis datasets/gov/example/Kitas nerastas duomenų rinkinio struktūroje.",
+        "3 įraše nenurodytas _type.",
+        "4 įrašas nėra objektas.",
+    ]
+
+
+def test_to_response_rows_returns_records_of_model_shaped_as_spinta():
+    documents = [
+        {
+            "_type": CITY,
+            "_id": "1",
+            "name": "Vilnius",
+            "founded": datetime.date(1323, 1, 25),
+            "country": {"_id": "2", "name": "Lietuva"},
+        },
+        {"_type": "datasets/gov/example/Country", "_id": "2", "name": "Lietuva"},
+    ]
+    assert to_response_rows(documents, CITY, MODELS[CITY]) == [
+        {"_type": CITY, "_id": "1", "name": "Vilnius", "founded": "1323-01-25", "country": {"_id": "2"}},
+    ]

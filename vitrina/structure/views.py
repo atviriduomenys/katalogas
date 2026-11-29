@@ -39,6 +39,7 @@ from shapely.wkt import loads
 from flags.state import flag_enabled
 from filer.models import File as FilerFile
 
+from vitrina.api_example.services import with_example_data
 from vitrina.classifiers.models import Status
 from vitrina.datasets.models import Dataset
 from vitrina.datasets.mixins import Crumb, DatasetBreadcrumbsMixin
@@ -1593,6 +1594,7 @@ class GetAllApiView(ApiView):
         else:
             query = "limit(1)"
         data = get_data_from_spinta(self.model, query=query)
+        data, context["is_example_data"] = with_example_data(data, self.model)
         context["response"] = highlight(
             json.dumps(data, indent=2, ensure_ascii=False),
             JsonLexer(),
@@ -1656,6 +1658,7 @@ class GetOneApiView(ApiView):
             data = get_data_from_spinta(self.model, self.kwargs.get("uuid"), query=query)
         else:
             data = {}
+        data, context["is_example_data"] = with_example_data(data, self.model, uuid=self.kwargs.get("uuid"))
         context["response"] = highlight(
             json.dumps(data, indent=2, ensure_ascii=False),
             JsonLexer(),

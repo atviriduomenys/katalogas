@@ -95,7 +95,10 @@ def test_backfill_skips_a_version_without_dataset_metadata():
 
     backfill.backfill_headers(django_apps, None)
 
-    assert not VersionElement.objects.filter(version=version).exists()
+    # The structure prefix is a row too (task 32), so only the header row is looked for.
+    assert not VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(DatasetHeader)
+    ).exists()
 
 
 @pytest.mark.django_db

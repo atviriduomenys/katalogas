@@ -68,6 +68,7 @@ from vitrina.structure.models import (
     ParamElement,
     ParamItemElement,
     BaseElement,
+    PrefixElement,
     Version,
     VersionStatus,
     MetadataVersion,
@@ -1011,7 +1012,14 @@ def _create_structure_objects(structure: DatasetStructure, metadata_version: Ver
                         metadata_version,
                         existing_comments=existing_structure_comments,
                     )
-                    _load_prefixes(structure.dataset, state.manifest.prefixes, structure, metadata_version)
+                    _load_prefixes(
+                        structure.dataset,
+                        state.manifest.prefixes,
+                        structure,
+                        metadata_version,
+                        owner_uuid="",
+                        index=_ProvisionalIndex(0),
+                    )
                     _load_datasets(state, structure.dataset, metadata_version)
                     structure.dataset.update_level()
 
@@ -1132,7 +1140,15 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 metadata_cache=metadata_cache,
             )
             index = _ProvisionalIndex(_enum_start_index(meta, metadata_version, dataset))
-            _load_prefixes(dataset, meta.prefixes, dataset, metadata_version, metadata_cache=metadata_cache)
+            _load_prefixes(
+                dataset,
+                meta.prefixes,
+                dataset,
+                metadata_version,
+                metadata_cache=metadata_cache,
+                owner_uuid=metadata.uuid,
+                index=_ProvisionalIndex(header_index(metadata_version, dataset.current_structure_id)),
+            )
             _load_enums(
                 dataset,
                 meta.enums,
@@ -1304,12 +1320,20 @@ def _load_prefixes(
     obj: models.Model,
     metadata_version: Version,
     metadata_cache: MetadataCache = None,
+    *,
+    owner_uuid: str,
+    index: _ProvisionalIndex,
 ) -> None:
+    """Writes the prefixes of `obj`: the legacy rows and the `PrefixElement` rows (spec 6.2, task 32).
+
+    `owner_uuid` is the uuid of the dataset header the prefixes are in, or "" for the structure's (manifest) prefixes.
+    """
     ct = ContentType.objects.get_for_model(obj)
     prefix_ct = ContentType.objects.get_for_model(Prefix)
 
     prefixes_qs = Prefix.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version)
     loaded_prefixes = []
+    loaded_element_uuids: set[str] = set()
 
     incoming_metas = [prefix for prefix in prefixes.values() if not prefix.errors]
     incoming_names = [meta.name for meta in incoming_metas]
@@ -1350,9 +1374,49 @@ def _load_prefixes(
                 dataset, meta, prefix, order, metadata_version=metadata_version, metadata_cache=local_cache
             )
             loaded_prefixes.append(prefix)
+            # A prefix with no name has no element: the document cannot name it (spec 6.5).
+            if (meta.name or "").strip():
+                loaded_element_uuids.add(
+                    _load_prefix_element(metadata_version, meta, metadata.uuid, owner_uuid, index.take())
+                )
 
     loaded_names = [prefix.name for prefix in loaded_prefixes]
     prefixes_qs.exclude(name__in=loaded_names).delete()
+    _remove_prefix_rows(metadata_version, owner_uuid, loaded_element_uuids)
+
+
+def _load_prefix_element(version: Version, meta: struct.Prefix, uuid_: str, owner_uuid: str, index: int) -> str:
+    """Writes the prefix row of `version` from the manifest row `meta`, as `Metadata` holds it (spec 6.2, task 32).
+
+    The text goes in the language the import runs in, as `_load_model_element`. Returns the uuid of the row.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    status = _get_status(meta.status)
+    values = {
+        "name": meta.name or "",
+        "uri": meta.uri or "",
+        "owner_uuid": owner_uuid,
+        "ref": meta.ref or "",
+        "source": meta.source or "",
+        "status": status.codename if status else "",
+        "level_given": meta.level_given,
+        "title": {language: meta.title or ""},
+        "description": {language: meta.description or ""},
+    }
+    if not VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        add_element(version, PrefixElement, values, index=index, element_uuid=uuid_)
+    else:
+        row = edit_element(version, uuid_, values, index=index)
+        if row.index != index:
+            reorder(version, uuid_, index)
+    return uuid_
+
+
+def _remove_prefix_rows(version: Version, owner_uuid: str, loaded: set[str]) -> None:
+    """Removes the prefix rows of `owner_uuid` in `version` that the import no longer has (spec 6.2)."""
+    for row in _current_rows(version, PrefixElement, PrefixElement.objects.filter(owner_uuid=owner_uuid)):
+        if row.uuid not in loaded:
+            delete_element(version, row.uuid)
 
 
 def _load_enums(

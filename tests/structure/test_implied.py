@@ -41,6 +41,7 @@ from vitrina.structure.models import (
     ManifestState,
     ModelElement,
     Prefix,
+    PrefixElement,
     PropertyElement,
     Version,
     VersionElement,
@@ -68,6 +69,9 @@ def _ct() -> ContentType:
 def _own_rows(version: Version, document: dict, kind: str | None = None) -> None:
     """One stand-in row per own element of `document`, keyed by its path, with the element's index (spec 6.2)."""
     for type_, elements in _elements(document):
+        if type_ == "prefix":
+            # The prefix rows are real rows since task 32, not stand-ins.
+            continue
         for path, element in elements.items():
             if element.get("index") is None:
                 continue
@@ -191,6 +195,9 @@ def test_build_writes_each_own_rows_implied_from_the_document():
 
     doc = Manifest.objects.get(version=version).document
     for type_, elements in _elements(doc):
+        if type_ == "prefix":
+            # The prefix rows are real rows since task 32, so they have no stand-in with this uuid.
+            continue
         for path, element in elements.items():
             if element.get("index") is None:
                 continue
@@ -201,9 +208,10 @@ def test_build_writes_each_own_rows_implied_from_the_document():
 def test_deleted_row_has_null_implied_and_a_dependency_has_no_row():
     version = _version(*BASIC)
     _own_rows(version, render_manifest(version))
-    # The header, model, property and enum rows are real rows (tasks 26-29), the other own rows are the stand-ins.
+    # The header, prefix, model, property and enum rows are real (tasks 26-29, 32); the other own rows are stand-ins.
     real = [
         ContentType.objects.get_for_model(DatasetHeader),
+        ContentType.objects.get_for_model(PrefixElement),
         ContentType.objects.get_for_model(ModelElement),
         ContentType.objects.get_for_model(PropertyElement),
         ContentType.objects.get_for_model(EnumElement),
@@ -221,8 +229,15 @@ def test_deleted_row_has_null_implied_and_a_dependency_has_no_row():
 
 
 def _own_element_paths(version: Version) -> list[str]:
+    """The paths of the own rows that are stand-ins: the prefixes are real rows (task 32)."""
     doc = Manifest.objects.get(version=version).document
-    return [path for _type, elements in _elements(doc) for path, element in elements.items() if element.get("index")]
+    return [
+        path
+        for type_, elements in _elements(doc)
+        if type_ != "prefix"
+        for path, element in elements.items()
+        if element.get("index")
+    ]
 
 
 @pytest.mark.django_db

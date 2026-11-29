@@ -853,6 +853,30 @@ class BaseElement(Element, TranslatableModel):
         verbose_name = _("Bazės elementas")
 
 
+class PrefixElement(Element, TranslatableModel):
+    """The prefix (namespace) of a version, stored per variation (spec 6.2, task 32). Values are the CSV strings, as
+    ModelElement.
+
+    `name` is the prefix's name, as `Metadata` holds it. `owner_uuid` is the uuid of the dataset header the prefix is
+    in, or "" for a prefix of the structure (the manifest). Not an FK to an owner variation, so editing a prefix forks
+    no owner (spec 6.2). `access`, `visibility`, `eli`, `prepare` and `count` are not stored: no prefix row has them (6.2).
+    """
+
+    translations = TranslatedFields(
+        title=models.TextField(_("Pavadinimas"), blank=True, default=""),
+        description=models.TextField(_("Aprašymas"), blank=True, default=""),
+    )
+    owner_uuid = models.CharField(_("Savininko id"), max_length=255, blank=True, default="", db_index=True)
+    level_given = models.IntegerField(_("Duotas brandos lygis"), null=True, blank=True)
+    ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
+    source = models.CharField(_("Šaltinis"), max_length=255, blank=True, default="")
+    status = models.CharField(_("Būsena"), max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "prefix_element"
+        verbose_name = _("Prefikso elementas")
+
+
 class VersionElement(models.Model):
     """One row per element per version (spec 6.2). `current` and `previous` point to the concrete child tables."""
 

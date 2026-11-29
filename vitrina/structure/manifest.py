@@ -1,14 +1,13 @@
 """Own rows of a version as a Spinta `simple` document (spec 6.5). No CSV: `datasets_to_tabular` is not used.
 
 Elements are numbered in the order of the CSV that `datasets_to_tabular` writes, so that `copy(doc, "csv")` gives
-the same table. The header, the models, the bases, the properties, the enum items and the param items are read from
-`VersionElement`; the other element types are read from `Metadata` until tasks 32-35. The index of each such row is
-the number written here (spec 6.5, 6.9).
+the same table. The header, the prefixes, the models, the bases, the properties, the enum items and the param items
+are read from `VersionElement`; the other element types are read from `Metadata` until tasks 33-35. The index of each
+such row is the number written here (spec 6.5, 6.9).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
@@ -31,7 +30,7 @@ from vitrina.structure.models import (
     ModelScope,
     ParamElement,
     ParamItemElement,
-    Prefix,
+    PrefixElement,
     Property,
     PropertyElement,
     PropertyList,
@@ -90,10 +89,9 @@ class _Renderer:
         self.indexed: list[tuple[VersionElement, int | None]] = []
 
     def render(self) -> dict[str, Any]:
-        if structure := self.dataset.current_structure:
-            self._prefixes(structure, MANIFEST)
+        self._prefixes("", MANIFEST)
         dataset = self._dataset()
-        self._prefixes(self.dataset, dataset)
+        self._prefixes(self.header_uuid, dataset)
         self._enums(self.header_uuid, dataset, named=True)
         self._params(self.header_uuid, dataset)
         self._resources_without_models(dataset)
@@ -194,18 +192,27 @@ class _Renderer:
             raise ValueError(f"Version {self.version.pk} has no dataset header.")
         return row
 
-    def _prefixes(self, obj: Any, owner: Ref) -> None:
-        prefixes = Prefix.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
-        for _prefix, meta in self._sorted(prefixes):
-            # Spinta rejects a prefix without a name, so such a row is left out.
-            if not (meta.name or "").strip():
+    def _prefixes(self, owner_uuid: str, owner: Ref) -> None:
+        """The prefixes of an owner (the structure, or the dataset header), in index order (spec 6.2, task 32).
+
+        The prefixes are read from `PrefixElement`. A prefix without a name is left out, as Spinta rejects it.
+        """
+        for row in self._rows(PrefixElement, PrefixElement.objects.filter(owner_uuid=owner_uuid)):
+            element = row.current
+            if not (element.name or "").strip():
                 continue
             self._add(
                 "prefix",
-                _child(owner, meta.name),
+                _child(owner, element.name),
                 owner,
-                {"id": meta.uuid, "uri": meta.uri, "title": meta.title, "description": meta.description},
+                {
+                    "id": element.uuid,
+                    "uri": element.uri,
+                    "title": element.safe_translation_getter("title", any_language=True) or "",
+                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                },
             )
+            self.indexed.append((row, self.index))
 
     def _enums(self, owner_uuid: str, owner: Ref, named: bool) -> None:
         """The enum items of an owner (the dataset, or a property), in index order (spec 6.2, task 29).
@@ -513,18 +520,6 @@ class _Renderer:
     def _first(self, rows: Any) -> Metadata | None:
         """The first Metadata row of the version, by `order` (nulls last), as the table reads it."""
         return rows.filter(metadata_version=self.version).order_by(F("order").asc(nulls_last=True), "pk").first()
-
-    def _sorted(self, objs: Any) -> list[tuple[Any, Metadata]]:
-        """Objects with a Metadata row of the version, in `order`, as the table writes them."""
-        pairs = self._with_metadata(objs)
-        return sorted(pairs, key=lambda pair: _order_key(pair[1], pair[0].pk))
-
-    def _with_metadata(self, objs: Iterable[Any]) -> list[tuple[Any, Metadata]]:
-        pairs = []
-        for obj in objs:
-            if meta := self._first(obj.metadata):
-                pairs.append((obj, meta))
-        return pairs
 
     def _property_names(self, obj: Any) -> list[str]:
         """Names of the properties that the object lists in `PropertyList` (the key of a model)."""

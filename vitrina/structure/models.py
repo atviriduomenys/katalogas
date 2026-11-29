@@ -148,6 +148,8 @@ class Base(models.Model):
         models.CASCADE,
         verbose_name=_("Paveldimas modelis"),
         related_name="ref_model_base",
+        null=True,
+        blank=True,
     )
 
     metadata = GenericRelation("Metadata")
@@ -823,6 +825,32 @@ class ParamItemElement(Element, TranslatableModel):
     class Meta:
         db_table = "param_item_element"
         verbose_name = _("Parametro dalies elementas")
+
+
+class BaseElement(Element, TranslatableModel):
+    """The base of a model in a version, stored per variation (spec 6.2, task 31). Values are the CSV strings, as
+    ModelElement.
+
+    `model_uuid` is the parent link: the uuid of the model that has the base, resolved in a version through
+    `VersionElement.uuid`. `name` is the base model's name and `ref` its key, as the reader gives them. The uuid is the
+    uuid of the legacy Base row, unless another model of the version shares that row (`base_element_uuid` in services).
+    `status`, `visibility`, `eli` and `count` are not stored: the reader gives none of them to a base row (spec 6.9).
+    """
+
+    translations = TranslatedFields(
+        title=models.TextField(_("Pavadinimas"), blank=True, default=""),
+        description=models.TextField(_("Aprašymas"), blank=True, default=""),
+    )
+    model_uuid = models.CharField(_("Modelio id"), max_length=255, blank=True, default="", db_index=True)
+    level_given = models.IntegerField(_("Duotas brandos lygis"), null=True, blank=True)
+    ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
+    source = models.CharField(_("Šaltinis"), max_length=255, blank=True, default="")
+    prepare = models.CharField(_("Formulė"), max_length=255, blank=True, default="")
+    access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "base_element"
+        verbose_name = _("Bazės elementas")
 
 
 class VersionElement(models.Model):

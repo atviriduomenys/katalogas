@@ -1,9 +1,9 @@
 """Own rows of a version as a Spinta `simple` document (spec 6.5). No CSV: `datasets_to_tabular` is not used.
 
 Elements are numbered in the order of the CSV that `datasets_to_tabular` writes, so that `copy(doc, "csv")` gives
-the same table. The header, the models, the properties, the enum items and the param items are read from `VersionElement`;
-the other element types are read from `Metadata` until tasks 31-35. The index of each such row is the number written here
-(spec 6.5, 6.9).
+the same table. The header, the models, the bases, the properties, the enum items and the param items are read from
+`VersionElement`; the other element types are read from `Metadata` until tasks 32-35. The index of each such row is
+the number written here (spec 6.5, 6.9).
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.models import (
     Base,
+    BaseElement,
     DatasetHeader,
     EnumElement,
     EnumItemElement,
@@ -125,6 +126,15 @@ class _Renderer:
                 row.index = index
                 changed.append(row)
         VersionElement.objects.bulk_update(changed, ["index"])
+        # A base that the document does not write, as a model that shares the base of an earlier model, has no index.
+        written = [row.pk for row, _index in self.indexed]
+        bases = VersionElement.objects.filter(
+            version=self.version, element_type=_ct(BaseElement), current_id__isnull=False
+        )
+        unwritten = list(bases.exclude(pk__in=written).exclude(index=None))
+        for row in unwritten:
+            row.index = None
+        VersionElement.objects.bulk_update(unwritten, ["index"])
 
     # Elements
 
@@ -316,22 +326,32 @@ class _Renderer:
             self._comments(distribution, ref)
         return ref
 
-    def _base(self, base: Base, dataset: Ref) -> Ref | None:
-        if meta := self._first(base.metadata):
-            ref = self._add(
-                "base",
-                _child(dataset, _relative(meta.name, meta.dataset.name)),
-                dataset,
-                {"id": meta.uuid, "ref": meta.ref},
-            )
-            self._comments(base, ref)
-            return ref
-        return None
+    def _base_row(self, model_uuid: str) -> VersionElement | None:
+        """The base row of the model `model_uuid` in the version, if it has one (spec 6.2, task 31)."""
+        variations = BaseElement.objects.filter(model_uuid=model_uuid).values("pk")
+        rows = VersionElement.objects.filter(
+            version=self.version, element_type=_ct(BaseElement), current_id__in=variations
+        )
+        return rows.order_by(F("index").asc(nulls_last=True), "pk").first()
+
+    def _base(self, row: VersionElement, legacy: Base | None, dataset: Ref) -> Ref:
+        """The base row of a model, from `BaseElement`. Its comments still come from the legacy `Base` (spec 6.9)."""
+        element = row.current
+        ref = self._add(
+            "base",
+            _child(dataset, _relative(element.name, self.dataset.name)),
+            dataset,
+            {"id": element.uuid, "ref": element.ref},
+        )
+        self.indexed.append((row, self.index))
+        if legacy is not None:
+            self._comments(legacy, ref)
+        return ref
 
     def _models(self, dataset: Ref) -> None:
-        """The model rows of the version, in index order. The model's content is read from `ModelElement`; its links and
-        children (base, resource, properties, params, scopes, comments) still come from the legacy `Model` row of the
-        same uuid, until their tasks move them (spec 6.9)."""
+        """The model rows of the version, in index order. The model's content is read from `ModelElement` and its base
+        from `BaseElement`. Its links and children (resource, properties, params, scopes, comments) still come from the
+        legacy `Model` row of the same uuid, until their tasks move them (spec 6.9)."""
         legacy = self._legacy_models()
         rows = VersionElement.objects.filter(
             version=self.version,
@@ -340,7 +360,7 @@ class _Renderer:
         ).order_by(F("index").asc(nulls_last=True), "pk")
         resource_id = None
         resource_ref = None
-        base_id = None
+        base_key = None
         base_ref = None
         for row in rows:
             element = row.current
@@ -350,9 +370,12 @@ class _Renderer:
             if model.distribution_id != resource_id:
                 resource_ref = self._resource(model.distribution, dataset) if model.distribution is not None else None
                 resource_id = model.distribution_id
-            if model.base_id != base_id:
-                base_ref = self._base(model.base, dataset) if model.base is not None else None
-                base_id = model.base_id
+            base_row = self._base_row(row.uuid)
+            key = (base_row.current.name, base_row.current.ref) if base_row is not None else None
+            # Consecutive models with the same base share one base row, as the table writes it (spec 6.5).
+            if key != base_key:
+                base_ref = self._base(base_row, model.base, dataset) if base_row is not None else None
+                base_key = key
 
             ref = self._add(
                 "model",

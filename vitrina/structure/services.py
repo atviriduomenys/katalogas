@@ -67,6 +67,7 @@ from vitrina.structure.models import (
     EnumItemElement,
     ParamElement,
     ParamItemElement,
+    BaseElement,
     Version,
     VersionStatus,
     MetadataVersion,
@@ -100,6 +101,14 @@ PARAM_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://data.gov.lt/katalogas/
 
 def param_uuid(owner_uuid: str, name: str) -> str:
     return str(uuid.uuid5(PARAM_NAMESPACE, json.dumps([owner_uuid, name])))
+
+
+# The namespace of base uuids of a model that shares its legacy Base row with an earlier model (spec 6.2, task 31).
+BASE_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://data.gov.lt/katalogas/base")
+
+
+def base_element_uuid(owner_uuid: str, base_uuid: str) -> str:
+    return str(uuid.uuid5(BASE_NAMESPACE, json.dumps([owner_uuid, base_uuid])))
 
 
 class _ProvisionalIndex:
@@ -1152,7 +1161,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
             )
             _load_models(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
             _link_distributions(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
-            _link_models(dataset, meta, metadata_version, metadata_cache=metadata_cache)
+            _link_models(dataset, meta, metadata_version, metadata_cache=metadata_cache, index=index)
             loaded_metadata.append(metadata)
             loaded_headers.add(_load_dataset_header(metadata_version, dataset, meta))
 
@@ -1676,6 +1685,7 @@ def _load_models(
     ).exclude(uuid__in=loaded_model_uuids)
     for row in list(stale):
         _remove_param_rows(metadata_version, row.uuid, set(), set())
+        _remove_base_rows(metadata_version, row.uuid)
         delete_element(metadata_version, row.uuid)
     # A property of a model that is gone, or no longer in the import, is removed with it, and so are its enums (spec 6.2).
     stale = VersionElement.objects.filter(
@@ -2538,6 +2548,8 @@ def _link_models(
     dataset_meta: struct.Dataset,
     metadata_version: Version,
     metadata_cache: MetadataCache | None = None,
+    *,
+    index: _ProvisionalIndex,
 ) -> None:
     model_ct = ContentType.objects.get_for_model(Model)
     prop_ct = ContentType.objects.get_for_model(Property)
@@ -2593,6 +2605,8 @@ def _link_models(
                 metadata_version,
                 existing_base_comments_by_object_id=base_comments_by_object_id,
                 metadata_cache=metadata_cache,
+                model_uuid=_metadata_uuid_key(model_meta.id),
+                index=index,
             )
 
             if model_meta.ref and model_meta.ref_props:
@@ -2657,6 +2671,9 @@ def _link_base(
     metadata_version: Version,
     existing_base_comments_by_object_id: dict[int, list[Comment]] | None = None,
     metadata_cache: MetadataCache = None,
+    *,
+    model_uuid: str,
+    index: _ProvisionalIndex,
 ):
     if meta:
         if meta.errors:
@@ -2687,6 +2704,8 @@ def _link_base(
                     existing_comments=existing_comments,
                     metadata_cache=metadata_cache,
                 )
+                element_uuid = _load_base_element(metadata_version, meta, metadata.uuid, model_uuid, index)
+                _remove_base_rows(metadata_version, model_uuid, keep=element_uuid)
 
                 model.base = base
                 model.save()
@@ -2701,12 +2720,71 @@ def _link_base(
                 _create_errors(meta.errors, model)
 
     elif model.base:
+        _remove_base_rows(metadata_version, model_uuid)
         base = model.base
         model.base = None
         model.save()
 
         if not base.base_models.exists():
             base.delete()
+
+
+def _load_base_element(
+    version: Version, meta: struct.Base, base_uuid: str, model_uuid: str, index: _ProvisionalIndex
+) -> str:
+    """Writes the base row of the model `model_uuid` in `version`, with the content `Metadata` holds (spec 6.2, 6.9).
+
+    The text goes in the language the import runs in, as `_load_model_element`. Returns the uuid of the row, which
+    `_base_uuid_for` chooses.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    uuid_ = _base_uuid_for(version, model_uuid, base_uuid)
+    values = {
+        "name": meta.name or "",
+        "uri": meta.uri or "",
+        "model_uuid": model_uuid,
+        "ref": meta.ref or "",
+        "source": meta.source or "",
+        "prepare": meta.prepare or "",
+        "level_given": meta.level_given,
+        "access": _get_access(_parse_access(meta.access)),
+        "title": {language: meta.title or ""},
+        "description": {language: meta.description or ""},
+    }
+    if not VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        add_element(version, BaseElement, values, index=index.take(), element_uuid=uuid_)
+    else:
+        row = edit_element(version, uuid_, values, index=index.take())
+        if row.index != index.last:
+            reorder(version, uuid_, index.last)
+    return uuid_
+
+
+def _base_uuid_for(version: Version, model_uuid: str, base_uuid: str) -> str:
+    """`base_uuid`, the uuid of the legacy Base row, unless another model of `version` holds it (spec 6.2).
+
+    Two models with the same base name share one legacy Base row, so the later one gets a uuid of its own.
+    """
+    holder = VersionElement.objects.filter(version=version, uuid=base_uuid).first()
+    if holder is None or _base_owner(holder) == model_uuid:
+        return base_uuid
+    return base_element_uuid(model_uuid, base_uuid)
+
+
+def _base_owner(row: VersionElement) -> str | None:
+    """The model uuid of a base row, from its current or previous variation. None for another element type."""
+    element = row.current or row.previous
+    return element.model_uuid if isinstance(element, BaseElement) else None
+
+
+def _remove_base_rows(version: Version, model_uuid: str, keep: str | None = None) -> None:
+    """Removes the base rows of the model `model_uuid` in `version`, but the row `keep` (spec 6.2).
+
+    With no `keep`, the model has no base in the version, or is removed with its base.
+    """
+    for row in _current_rows(version, BaseElement, BaseElement.objects.filter(model_uuid=model_uuid)):
+        if row.uuid != keep:
+            delete_element(version, row.uuid)
 
 
 def _link_properties(

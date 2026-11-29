@@ -1,0 +1,343 @@
+"""The base row of a model: dual write, the owner, the base shared by models, the reader, the removal, the index and the
+backfill (spec 6.2, 6.5, 6.8 Phase 3, 6.9; task 31)."""
+
+from __future__ import annotations
+
+import importlib
+
+import pytest
+from django.apps import apps as django_apps
+from django.contrib.contenttypes.models import ContentType
+
+from tests.structure.test_dataset_header import _csv, _model, _name
+from tests.structure.test_manifest_dependencies import _dataset, _import
+from vitrina.structure.manifest import render_manifest
+from vitrina.structure.models import Base, BaseElement, Metadata, Model, ModelElement, Version, VersionElement
+from vitrina.structure.services import base_element_uuid, create_draft, edit_element
+
+backfill = importlib.import_module("vitrina.structure.migrations.0043_base_element_backfill")
+
+PERSON_ID = "5c1e0a8e-1111-4a6b-8f7a-000000000001"
+CHILD_ID = "5c1e0a8e-1111-4a6b-8f7a-000000000002"
+BASE_ID = "5c1e0a8e-1111-4a6b-8f7a-000000000003"
+
+BASE = {
+    "ref": "id",
+    "level": "2",
+    "access": "public",
+    "title": "Bazė",
+    "description": "Aprašymas",
+    "uri": "http://example.com/base",
+    "source": "src",
+}
+
+
+def _base(name: str, **cells) -> dict:
+    """A base row, as the table writes it: it applies to the models after it, until a `/` row."""
+    return {"base": name, **cells}
+
+
+def _child(name: str, base: str = "Person", **cells) -> list[dict]:
+    """A base row for `base`, then the model `name`, so the model takes that base."""
+    return [_base(base, **{**BASE, **cells}), *_model(name, title=name)]
+
+
+def _base_type() -> ContentType:
+    return ContentType.objects.get_for_model(BaseElement)
+
+
+def _rows(version: Version):
+    return VersionElement.objects.filter(version=version, element_type=_base_type(), current_id__isnull=False)
+
+
+def _model_rows(version: Version):
+    return VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
+    )
+
+
+def _model_uuid(version: Version, dataset_name: str, name: str) -> str:
+    [row] = [row for row in _model_rows(version) if row.current.name == f"{dataset_name}/{name}"]
+    return row.uuid
+
+
+def _base_of(version: Version, model_uuid: str) -> VersionElement:
+    [row] = [row for row in _rows(version) if row.current.model_uuid == model_uuid]
+    return row
+
+
+def _legacy_base(version: Version) -> Metadata:
+    return Metadata.objects.get(content_type=ContentType.objects.get_for_model(Base), metadata_version=version)
+
+
+def _translations(element: BaseElement) -> dict[str, dict[str, str]]:
+    rows = element.translations.all()
+    return {
+        "title": {row.language_code: row.title for row in rows if row.title},
+        "description": {row.language_code: row.description for row in rows if row.description},
+    }
+
+
+def _forget_bases() -> None:
+    """Makes the base rows look like old ones: none, as before the import wrote them."""
+    VersionElement.objects.filter(element_type=_base_type()).delete()
+    BaseElement.objects.all().delete()
+
+
+def _released(version: Version) -> Version:
+    Version.objects.filter(pk=version.pk).update(draft=False, major=1, minor=0, patch=0)
+    version.refresh_from_db()
+    return version
+
+
+@pytest.mark.django_db
+def test_import_writes_one_metadata_row_and_one_base_row_with_the_same_content():
+    dataset = _dataset(_name("base-dual"))
+    version = _import(dataset, _csv(_name("base-dual"), rows=[*_model("Person"), *_child("Child")]))
+
+    meta = _legacy_base(version)
+    [row] = _rows(version)
+    element = row.current
+    assert element.uuid == meta.uuid == row.uuid
+    assert (element.name, element.ref, element.uri) == (meta.name, meta.ref, meta.uri)
+    assert (element.name, element.ref, element.uri) == (f"{_name('base-dual')}/Person", "id", "http://example.com/base")
+    assert (element.level_given, meta.level_given) == (2, 2)
+    assert (element.access, meta.access) == ("public", 2)
+    assert (element.source, meta.source, element.prepare) == ("src", "src", "")
+    assert _translations(element) == {"title": {"lt": "Bazė"}, "description": {"lt": "Aprašymas"}}
+    assert element.model_uuid == _model_uuid(version, _name("base-dual"), "Child")
+    assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
+    assert row.index is not None
+
+
+@pytest.mark.django_db
+def test_a_model_with_no_base_or_a_base_end_row_has_no_base_row():
+    dataset = _dataset(_name("base-none"))
+    version = _import(
+        dataset,
+        _csv(_name("base-none"), rows=[*_model("Person"), *_child("Child"), _base("/"), *_model("Place")]),
+    )
+
+    [row] = _rows(version)
+    assert row.current.model_uuid == _model_uuid(version, _name("base-none"), "Child")
+    assert _model_uuid(version, _name("base-none"), "Place") not in {r.current.model_uuid for r in _rows(version)}
+
+
+@pytest.mark.django_db
+def test_models_after_one_base_row_share_the_base_and_each_owns_a_base_row():
+    dataset = _dataset(_name("base-shared"))
+    version = _import(
+        dataset,
+        _csv(_name("base-shared"), rows=[*_model("Person"), *_child("First"), *_model("Second")]),
+    )
+
+    legacy_uuid = _legacy_base(version).uuid
+    holder = _rows(version).get(uuid=legacy_uuid)
+    assert holder.current.model_uuid == _model_uuid(version, _name("base-shared"), "First")
+    other = _base_of(version, _model_uuid(version, _name("base-shared"), "Second"))
+    assert other.uuid == base_element_uuid(other.current.model_uuid, legacy_uuid)
+    assert holder.current.name == other.current.name
+
+    doc = render_manifest(version)
+
+    [path] = [key for key in doc["base"] if key.endswith("/Person")]
+    assert doc["base"][path]["given"]["id"] == holder.uuid
+    assert [key for key in doc["base"]] == [path]
+    assert doc["model"][f"{_name('base-shared')}/First"]["base"] == path
+    assert doc["model"][f"{_name('base-shared')}/Second"]["base"] == path
+    holder.refresh_from_db()
+    other.refresh_from_db()
+    assert doc["base"][path]["index"] == holder.index
+    assert other.index is None
+
+
+@pytest.mark.django_db
+def test_a_base_that_is_no_longer_in_the_import_is_removed_from_the_draft():
+    dataset = _dataset(_name("base-removed"))
+    version = _import(dataset, _csv(_name("base-removed"), rows=[*_model("Person"), *_child("Child")]))
+    assert _rows(version).count() == 1
+
+    _import(dataset, _csv(_name("base-removed"), rows=[*_model("Person"), *_model("Child")]), version)
+
+    assert not _rows(version).exists()
+    assert not Metadata.objects.filter(
+        content_type=ContentType.objects.get_for_model(Base), metadata_version=version
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_a_base_that_changes_its_model_replaces_its_row():
+    dataset = _dataset(_name("base-changed"))
+    version = _import(
+        dataset,
+        _csv(_name("base-changed"), rows=[*_model("Person"), *_model("Place"), *_child("Child")]),
+    )
+    [before] = _rows(version)
+
+    _import(
+        dataset,
+        _csv(_name("base-changed"), rows=[*_model("Person"), *_model("Place"), *_child("Child", base="Place")]),
+        version,
+    )
+
+    [after] = _rows(version)
+    assert after.current.name == f"{_name('base-changed')}/Place"
+    assert after.uuid != before.uuid
+    assert after.current.model_uuid == before.current.model_uuid
+
+
+@pytest.mark.django_db
+def test_a_model_that_is_no_longer_in_the_import_takes_its_base_row_with_it():
+    dataset = _dataset(_name("base-model-removed"))
+    version = _import(dataset, _csv(_name("base-model-removed"), rows=[*_model("Person"), *_child("Child")]))
+    assert _rows(version).count() == 1
+
+    _import(dataset, _csv(_name("base-model-removed"), rows=[*_model("Person"), *_child("Other")]), version)
+
+    [row] = _rows(version)
+    assert row.current.model_uuid == _model_uuid(version, _name("base-model-removed"), "Other")
+
+
+@pytest.mark.django_db
+def test_render_reads_the_base_from_the_base_row():
+    """The base comes from `BaseElement`: a change there shows, and the Metadata row is not read for it."""
+    dataset = _dataset(_name("base-reader"))
+    version = _import(dataset, _csv(_name("base-reader"), rows=[*_model("Person"), *_child("Child")]))
+    row = _rows(version).get()
+    edit_element(version, row.uuid, {"ref": "code"})
+
+    doc = render_manifest(version)
+
+    [path] = [key for key in doc["base"] if key.endswith("/Person")]
+    assert doc["base"][path]["given"] == {"id": row.uuid, "ref": "code"}
+    assert doc["model"][f"{_name('base-reader')}/Child"]["base"] == path
+    assert _legacy_base(version).ref == "id"
+
+
+@pytest.mark.django_db
+def test_the_index_of_a_base_is_the_index_the_document_gives_it():
+    dataset = _dataset(_name("base-index"))
+    version = _import(dataset, _csv(_name("base-index"), prefixes=2, rows=[*_model("Person"), *_child("Child")]))
+
+    doc = render_manifest(version)
+
+    [path] = [key for key in doc["base"] if key.endswith("/Person")]
+    [row] = _rows(version)
+    assert row.index == doc["base"][path]["index"]
+    stored = [r.index for r in VersionElement.objects.filter(version=version, current_id__isnull=False)]
+    own = [index for index in stored if index is not None]
+    assert len(set(own)) == len(own)
+
+
+@pytest.mark.django_db
+def test_backfill_gives_the_base_row_its_content_and_a_unique_index():
+    dataset = _dataset(_name("base-backfill"))
+    version = _import(
+        dataset,
+        _csv(_name("base-backfill"), prefixes=2, rows=[*_model("Person"), *_child("First"), *_model("Second")]),
+    )
+
+    def content(row: VersionElement) -> tuple:
+        element = row.current
+        return (
+            element.name,
+            element.uri,
+            element.model_uuid,
+            element.ref,
+            element.source,
+            element.prepare,
+            element.level_given,
+            element.access,
+            _translations(element),
+        )
+
+    imported = {row.uuid: content(row) for row in _rows(version)}
+    assert len(imported) == 2
+    _forget_bases()
+
+    backfill.backfill_bases(django_apps, None)
+
+    rows = list(_rows(version))
+    assert {row.uuid: content(row) for row in rows} == imported
+    assert all((row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk) for row in rows)
+    own = list(VersionElement.objects.filter(version=version, current_id__isnull=False).exclude(index=None))
+    assert len({row.index for row in own}) == len(own)
+
+
+@pytest.mark.django_db
+def test_backfill_gives_the_base_of_each_model_sharing_it_its_own_row():
+    dataset = _dataset(_name("base-backfill-shared"))
+    version = _import(
+        dataset, _csv(_name("base-backfill-shared"), rows=[*_model("Person"), *_child("First"), *_model("Second")])
+    )
+    legacy_uuid = _legacy_base(version).uuid
+    _forget_bases()
+
+    backfill.backfill_bases(django_apps, None)
+
+    first = _model_uuid(version, _name("base-backfill-shared"), "First")
+    second = _model_uuid(version, _name("base-backfill-shared"), "Second")
+    rows = {row.current.model_uuid: row.uuid for row in _rows(version)}
+    assert rows == {first: legacy_uuid, second: base_element_uuid(second, legacy_uuid)}
+
+
+@pytest.mark.django_db
+def test_backfill_shares_one_variation_between_versions_with_the_same_content():
+    """Two drafts of one file, with the same uuids (the file's `id` cells), have the same base variation."""
+    dataset = _dataset(_name("base-shared-version"))
+    csv = _csv(
+        _name("base-shared-version"),
+        rows=[
+            *_model("Person", id=PERSON_ID),
+            _base("Person", id=BASE_ID, **BASE),
+            *_model("Child", id=CHILD_ID),
+        ],
+    )
+    version = _import(dataset, csv)
+    _released(version)
+    second = create_draft(dataset, version)
+    _import(dataset, csv, second)
+    _forget_bases()
+
+    backfill.backfill_bases(django_apps, None)
+
+    first_row, second_row = (_rows(v).get() for v in (version, second))
+    assert first_row.current_id == second_row.current_id
+    assert BaseElement.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_backfill_gives_no_row_to_a_base_whose_model_has_no_row_in_the_version():
+    dataset = _dataset(_name("base-orphan"))
+    version = _import(dataset, _csv(_name("base-orphan"), rows=[*_model("Person"), *_child("Child")]))
+    VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(ModelElement)
+    ).delete()
+    _forget_bases()
+
+    backfill.backfill_bases(django_apps, None)
+
+    assert not _rows(version).exists()
+
+
+@pytest.mark.django_db
+def test_a_base_of_a_released_model_resolves_through_the_released_version():
+    """`resolve_base_model` finds the model of the released version, so the draft's base row names it (spec 5.8)."""
+    released_dataset = _dataset(_name("base-released"))
+    released = _import(released_dataset, _csv(_name("base-released"), rows=_model("Person")))
+    _released(released)
+    dataset = _dataset(_name("base-user"))
+    version = _import(
+        dataset,
+        _csv(_name("base-user"), rows=_child("Child", base=f"/{_name('base-released')}/Person")),
+    )
+
+    [row] = _rows(version)
+    assert row.current.name == f"{_name('base-released')}/Person"
+    child = Model.objects.get(dataset=dataset, metadata_version=version)
+    assert child.base.model.metadata_version == released
+
+
+def test_the_legacy_base_model_link_is_nullable_for_rows_the_new_code_writes():
+    assert Base._meta.get_field("model").null
+    assert BaseElement._meta.get_field("model_uuid").blank

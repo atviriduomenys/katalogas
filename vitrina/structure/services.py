@@ -250,7 +250,7 @@ def _new_draft(resource: Dataset, parent: Version | None) -> Version:
 def _share_elements(parent: Version, draft: Version) -> None:
     """Gives the draft the parent's elements, sharing their variations, in one INSERT ... SELECT (spec 6.2, 6.3).
 
-    Deleted rows (`current` null) are not copied. `kind` and `change` start null.
+    Deleted rows (`current` null) are not copied. `kind` and `change` start null, `implied` is copied (spec 6.2).
     """
     quote = connection.ops.quote_name
     table = quote(VersionElement._meta.db_table)
@@ -264,10 +264,11 @@ def _share_elements(parent: Version, draft: Version) -> None:
         "kind",
         "origin_id",
         "index",
+        "implied",
     )
     sql = (
         f"INSERT INTO {table} ({', '.join(quote(column) for column in columns)}) "
-        f"SELECT %s, element_type_id, uuid, current_id, current_id, NULL, NULL, origin_id, {quote('index')} "
+        f"SELECT %s, element_type_id, uuid, current_id, current_id, NULL, NULL, origin_id, {quote('index')}, implied "
         f"FROM {table} WHERE version_id = %s AND current_id IS NOT NULL"
     )
     with connection.cursor() as cursor:
@@ -560,7 +561,10 @@ def _variation_copy(element: models.Model) -> models.Model:
 
 
 def _recompute(row: VersionElement) -> None:
-    """Sets `change`, `kind` and `origin` of a draft row against its parent variation (spec 6.3, 6.7)."""
+    """Sets `change`, `kind` and `origin` of a draft row against its parent variation (spec 6.3, 6.7).
+
+    Only the given fields: the implied part is set by the post-processing job (spec 6.5).
+    """
     draft = row.version
     if row.previous_id is None:
         row.change, row.kind, row.origin = None, ChangeKind.MINOR, draft
@@ -569,15 +573,63 @@ def _recompute(row: VersionElement) -> None:
     previous = model.objects.get(pk=row.previous_id)
     current = model.objects.get(pk=row.current_id)
     row.change = diff(_content(previous), _content(current))
+    _set_kind(row, _parent_row(row))
+
+
+def _parent_row(row: VersionElement) -> VersionElement | None:
+    """The row of the same `uuid` in the parent of the draft of `row` (spec 6.3)."""
+    return VersionElement.objects.filter(version_id=row.version.parent_id, uuid=row.uuid).first()
+
+
+def _set_kind(row: VersionElement, parent: VersionElement | None) -> None:
+    """Sets `kind` from `change`, and `origin` (spec 6.3, 6.7).
+
+    The draft on MAJOR, the parent's when nothing changed, and kept on MINOR or PATCH.
+    """
     row.kind = kind_of(row.change)
     if row.kind == ChangeKind.MAJOR:
-        row.origin = draft
-    elif row.kind is None:
-        # Equal to the parent again: the origin is the parent's, one lookup (spec 6.3).
-        row.origin_id = VersionElement.objects.values_list("origin_id", flat=True).get(
-            version_id=draft.parent_id, uuid=row.uuid
+        row.origin_id = row.version_id
+    elif row.kind is None and parent is not None:
+        # Equal to the parent again: the origin is the parent's (spec 6.3).
+        row.origin_id = parent.origin_id
+
+
+def record_implied(version: Version, implied: Mapping[int, Mapping[str, Any]]) -> None:
+    """Writes the implied values of the own elements of the draft or released `version`, then recomputes its changes.
+
+    `implied` maps each element index of the Manifest document to its implied values (spec 6.5). A row with no index,
+    and a deleted row, gets null. Only the rows whose value differs are written. Then `change`, `kind` and `origin` of
+    each row with a `previous` and a `current` are computed again against the parent's rows, with the implied part
+    (spec 6.3, 6.5, 6.7).
+    """
+    rows = list(VersionElement.objects.filter(version=version).prefetch_related("current", "previous"))
+    written = []
+    for row in rows:
+        value = implied.get(row.index) if row.current_id is not None and row.index is not None else None
+        if row.implied != value:
+            row.implied = value
+            written.append(row)
+    VersionElement.objects.bulk_update(written, ["implied"])
+
+    parents = {}
+    if version.parent_id is not None:
+        parents = {parent.uuid: parent for parent in VersionElement.objects.filter(version_id=version.parent_id)}
+    changed = []
+    for row in rows:
+        if row.previous_id is None or row.current_id is None:
+            continue
+        parent = parents.get(row.uuid)
+        before = (row.change, row.kind, row.origin_id)
+        row.change = diff(
+            _content(row.previous),
+            _content(row.current),
+            parent.implied if parent is not None else None,
+            row.implied,
         )
-    # PATCH keeps the origin: it is the parent's, or this draft's after a MAJOR change (spec 6.3).
+        _set_kind(row, parent)
+        if (row.change, row.kind, row.origin_id) != before:
+            changed.append(row)
+    VersionElement.objects.bulk_update(changed, ["change", "kind", "origin"])
 
 
 def _mark_changed(version: Version) -> None:
@@ -651,8 +703,8 @@ def edit_element(version: Version, uuid: str, values: Mapping[str, Any], index: 
 def delete_element(version: Version, uuid: str) -> VersionElement | None:
     """Deletes element `uuid` in the draft `version` (spec 6.3).
 
-    The row keeps `previous` and gets the deletion fields. An element the draft added has no `previous`, so its row is
-    removed, and None is returned.
+    The row keeps `previous` and gets the deletion fields, and no implied values. An element the draft added has no
+    `previous`, so its row is removed, and None is returned.
     """
     _ensure_draft(version)
     with transaction.atomic():
@@ -668,6 +720,7 @@ def delete_element(version: Version, uuid: str) -> VersionElement | None:
         row.origin = version
         row.change = None
         row.index = None
+        row.implied = None
         row.save()
         _mark_changed(version)
     return row

@@ -25,7 +25,7 @@ from vitrina.datasets.models import DatasetRelation
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import MANIFEST_ACTIVE_STATES, Manifest, ManifestState, Version
-from vitrina.structure.services import PINNED_RELATIONS, _get_sys_user
+from vitrina.structure.services import PINNED_RELATIONS, _get_sys_user, record_implied
 from vitrina.structure.spinta import ManifestError
 
 # Only these models of the base must match a model of the dataset (spec 5.8).
@@ -45,6 +45,7 @@ def build_manifest(version: Version) -> Manifest:
         Manifest.objects.get_or_create(version=version)
         manifest = _save_document(version.pk, doc, task_id=None, state=ManifestState.DONE)
         _store_structure_errors(version, _merge_errors(copied, checked))
+        record_implied(version, _implied_by_index(doc))
     return manifest
 
 
@@ -131,7 +132,7 @@ def run_manifest_job(version_id: int, job_id: str) -> None:
         if _save_document(version_id, doc, task_id=job_id, state=ManifestState.CHECKING) is None:
             return
         checked = spinta_adapter.check(doc)
-        _finish(version, job_id, _merge_errors(copied, checked))
+        _finish(version, job_id, _merge_errors(copied, checked), doc)
     except Exception as exc:
         logger.exception("Manifest job %s of version %s failed", job_id, version_id)
         Manifest.objects.filter(version_id=version_id, task_id=job_id).update(
@@ -231,16 +232,30 @@ def _save_document(version_id: int, doc: dict[str, Any], task_id: str | None, st
     return manifest
 
 
-def _finish(version: Version, job_id: str, errors: list[ManifestError]) -> None:
+def _finish(version: Version, job_id: str, errors: list[ManifestError], doc: dict[str, Any]) -> None:
+    """Stores the errors and the implied values of the checked document, then marks the job done (spec 6.5)."""
     with transaction.atomic():
         manifest = Manifest.objects.select_for_update().filter(version=version, task_id=job_id).first()
         if manifest is None:
             return
         _store_structure_errors(version, errors)
+        record_implied(version, _implied_by_index(doc))
         manifest.state = ManifestState.DONE
         manifest.state_at = timezone.now()
         manifest.error = None
         manifest.save()
+
+
+def _implied_by_index(doc: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    """The implied values of each own element of `doc`, by its index. Dependency elements have no index (spec 6.5)."""
+    found = {}
+    for type_, elements in doc.items():
+        if type_ in ("spinta", "manifest"):
+            continue
+        for element in elements.values():
+            if element.get("index") is not None:
+                found[element["index"]] = element.get("implied") or {}
+    return found
 
 
 def _merge_errors(copied: list[ManifestError], checked: list[ManifestError]) -> list[ManifestError]:

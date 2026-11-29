@@ -35,9 +35,9 @@ def test_diff_compares_title_and_description():
     }
 
 
-def test_diff_does_not_compare_identity_order_and_derived_fields():
-    previous = {"uuid": "a", "index": 1, "level": 2, "average_level": 2, "prepare_ast": ["x"]}
-    current = {"uuid": "b", "index": 9, "level": 4, "average_level": 3, "prepare_ast": ["y"]}
+def test_diff_does_not_compare_identity_and_order():
+    previous = {"uuid": "a", "index": 1, "title": "A"}
+    current = {"uuid": "b", "index": 9, "title": "A"}
 
     assert diff(previous, current) is None
 
@@ -49,11 +49,16 @@ def test_index_only_change_gives_no_change_and_no_kind():
     assert kind_of(change) is None
 
 
-def test_level_and_average_level_never_appear_in_change():
-    previous = {"title": "A", "level": 1, "average_level": 1}
-    current = {"title": "B", "level": 3, "average_level": 2}
+def test_level_and_average_level_appear_in_change_as_implied_values():
+    """Implied values are in `change` (spec 6.2, 6.9). They are not given fields, so they come with the implied map."""
+    previous = {"title": "A"}
+    current = {"title": "B"}
 
-    assert diff(previous, current) == {"title": {"old": "A", "new": "B"}}
+    assert diff(previous, current, {"level": 1, "average_level": 1}, {"level": 3, "average_level": 2}) == {
+        "title": {"old": "A", "new": "B"},
+        "implied.average_level": {"old": 1, "new": 2},
+        "implied.level": {"old": 1, "new": 3},
+    }
 
 
 def test_parent_link_is_compared():

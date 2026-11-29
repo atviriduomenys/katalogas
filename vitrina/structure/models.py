@@ -656,6 +656,20 @@ class Element(models.Model):
         abstract = True
 
 
+class DatasetHeader(Element):
+    """The dataset row of a version, stored per version (spec 6.2, task 26). Values are the CSV strings."""
+
+    type = models.CharField(_("Tipas"), max_length=255, blank=True, default="")
+    status = models.CharField(_("Būsena"), max_length=255, blank=True, default="")
+    access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
+    visibility = models.CharField(_("Matomumas"), max_length=255, blank=True, default="")
+    eli = models.CharField(_("Europos teisės akto identifikatorius (ELI)"), max_length=500, blank=True, default="")
+
+    class Meta:
+        db_table = "dataset_header"
+        verbose_name = _("Duomenų rinkinio antraštė")
+
+
 class VersionElement(models.Model):
     """One row per element per version (spec 6.2). `current` and `previous` point to the concrete child tables."""
 
@@ -681,6 +695,7 @@ class VersionElement(models.Model):
         related_name="origin_elements",
     )
     index = models.IntegerField(_("Eilės numeris"), null=True, blank=True)
+    implied = models.JSONField(_("Numatytos reikšmės"), null=True, blank=True)
 
     class Meta:
         db_table = "version_element"

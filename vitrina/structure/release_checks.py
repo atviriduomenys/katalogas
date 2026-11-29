@@ -14,7 +14,7 @@ from django.utils.translation import gettext_lazy as _
 from vitrina.comments.models import Comment
 from vitrina.datasets.models import DatasetRelation
 from vitrina.structure import ChangeKind
-from vitrina.structure.models import MANIFEST_ACTIVE_STATES, Manifest, Metadata, Version, VersionElement
+from vitrina.structure.models import Manifest, ManifestState, Metadata, Version, VersionElement
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.services import PINNED_RELATIONS
 
@@ -116,6 +116,6 @@ def _pin_problems(version: Version) -> list[ReleaseProblem]:
 
 
 def _manifest_not_ready(version: Version) -> bool:
-    """A stale Manifest, or one whose job is still running, blocks the release (spec 6.5)."""
+    """A stale Manifest, or one whose job is not done, blocks the release (spec 6.5)."""
     manifest = Manifest.objects.filter(version=version).first()
-    return manifest is not None and (manifest.stale or manifest.state in MANIFEST_ACTIVE_STATES)
+    return manifest is not None and (manifest.stale or manifest.state != ManifestState.DONE)

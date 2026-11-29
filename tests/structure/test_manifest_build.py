@@ -10,6 +10,7 @@ from vitrina.structure import spinta as adapter
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import ManifestNotExportable, build_manifest, structure_csv
 from vitrina.structure.models import Manifest, Metadata
+from vitrina.structure.services import edit_element
 
 BASIC = ("models_properties_enums", "datasets/gov/golden/basic", "Basic", "Basic description")
 
@@ -20,17 +21,21 @@ def _structure_errors(version) -> list[str]:
     )
 
 
+def _set_reference(version, ref: str) -> None:
+    """Sets the `ref` of the `ref` property `person`, in `Metadata` and in the element the manifest reads (spec 6.2)."""
+    meta = Metadata.objects.get(metadata_version=version, type="ref", name="person")
+    meta.ref = ref
+    meta.save()
+    edit_element(version, meta.uuid, {"ref": ref})
+
+
 def _break_reference(version) -> None:
     """A `ref` property that points to a model which does not exist (a structure error, not an import error)."""
-    meta = Metadata.objects.get(metadata_version=version, type="ref", name="person")
-    meta.ref = "Missing"
-    meta.save()
+    _set_reference(version, "Missing")
 
 
 def _fix_reference(version) -> None:
-    meta = Metadata.objects.get(metadata_version=version, type="ref", name="person")
-    meta.ref = "Person"
-    meta.save()
+    _set_reference(version, "Person")
 
 
 @pytest.mark.django_db
@@ -88,6 +93,7 @@ def test_build_manifest__error_seen_by_copy_and_check_is_stored_once():
     meta = Metadata.objects.filter(metadata_version=version, type="integer", name="id").order_by("pk").first()
     meta.type = "integr"
     meta.save()
+    edit_element(version, meta.uuid, {"type": "integr"})
 
     build_manifest(version)
 

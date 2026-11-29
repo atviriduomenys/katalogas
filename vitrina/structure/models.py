@@ -704,6 +704,37 @@ class ModelElement(Element, TranslatableModel):
         verbose_name = _("Modelio elementas")
 
 
+class PropertyElement(Element, TranslatableModel):
+    """The property row of a version, stored per variation (spec 6.2, task 28). Values are the CSV strings, as ModelElement.
+
+    `model_uuid` is the parent link: the uuid of the model the property is in, resolved in a version through
+    `VersionElement.uuid`. Not an FK to a model variation, so editing a property forks no model (spec 6.2).
+    `required` and `unique` are the flags of the `type` cell, as `Metadata` holds them (spec 6.9).
+    """
+
+    translations = TranslatedFields(
+        title=models.TextField(_("Pavadinimas"), blank=True, default=""),
+        description=models.TextField(_("Aprašymas"), blank=True, default=""),
+    )
+    model_uuid = models.CharField(_("Modelio id"), max_length=255, blank=True, default="", db_index=True)
+    level_given = models.IntegerField(_("Duotas brandos lygis"), null=True, blank=True)
+    type = models.CharField(_("Tipas"), max_length=255, blank=True, default="")
+    type_args = models.CharField(_("Tipo argumentai"), max_length=255, blank=True, default="")
+    required = models.BooleanField(_("Privalomas"), default=False)
+    unique = models.BooleanField(_("Unikalus"), default=False)
+    ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
+    source = models.CharField(_("Šaltinis"), max_length=255, blank=True, default="")
+    prepare = models.CharField(_("Formulė"), max_length=255, blank=True, default="")
+    status = models.CharField(_("Būsena"), max_length=255, blank=True, default="")
+    access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
+    visibility = models.CharField(_("Matomumas"), max_length=255, blank=True, default="")
+    eli = models.CharField(_("Europos teisės akto identifikatorius (ELI)"), max_length=500, blank=True, default="")
+
+    class Meta:
+        db_table = "property_element"
+        verbose_name = _("Savybės elementas")
+
+
 class VersionElement(models.Model):
     """One row per element per version (spec 6.2). `current` and `previous` point to the concrete child tables."""
 

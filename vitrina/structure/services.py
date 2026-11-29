@@ -62,6 +62,7 @@ from vitrina.structure.models import (
     Manifest,
     ModelElement,
     ManifestState,
+    PropertyElement,
     Version,
     VersionStatus,
     MetadataVersion,
@@ -1507,8 +1508,11 @@ def _load_models(
 
     loaded_models = []
     loaded_model_uuids: set[str] = set()
-    # Provisional indexes in reader order, after the header; `render_manifest` sets the document index (spec 6.5).
+    loaded_property_uuids: set[str] = set()
+    # Provisional indexes in reader order, after the header; `render_manifest` sets the document index (spec 6.5). The
+    # properties follow the models, each model's properties in their reader order.
     first_index = header_index(metadata_version, dataset.current_structure_id)
+    property_index = first_index + len(meta_dataset.models)
 
     existing_model_ids = [model.pk for model in existing_models]
     existing_comments_by_object_id: dict[int, list[Comment]] = {}
@@ -1523,6 +1527,8 @@ def _load_models(
             existing_comments_by_object_id.setdefault(comment.object_id, []).append(comment)
 
     for order, meta in enumerate(meta_dataset.models.values(), 1):
+        properties_index = property_index
+        property_index += len(meta.properties)
         if meta.errors:
             _create_errors(meta.errors, dataset.current_structure)
         else:
@@ -1550,7 +1556,15 @@ def _load_models(
             )
             _load_params(dataset, meta.params, model, metadata_version, metadata_cache=local_cache)
             _load_scopes(dataset, meta.scopes, model, metadata_version, metadata_cache=local_cache)
-            _load_properties(dataset, meta, model, metadata_version, metadata_cache=local_cache)
+            loaded_property_uuids |= _load_properties(
+                dataset,
+                meta,
+                model,
+                metadata_version,
+                metadata_cache=local_cache,
+                model_uuid=metadata.uuid,
+                first_index=properties_index,
+            )
             loaded_models.append(model)
             _create_errors(meta.errors, model)
 
@@ -1563,6 +1577,14 @@ def _load_models(
         element_type=ContentType.objects.get_for_model(ModelElement),
         current_id__isnull=False,
     ).exclude(uuid__in=loaded_model_uuids)
+    for row in list(stale):
+        delete_element(metadata_version, row.uuid)
+    # A property of a model that is gone, or no longer in the import, is removed with it (spec 6.2).
+    stale = VersionElement.objects.filter(
+        version=metadata_version,
+        element_type=ContentType.objects.get_for_model(PropertyElement),
+        current_id__isnull=False,
+    ).exclude(uuid__in=loaded_property_uuids)
     for row in list(stale):
         delete_element(metadata_version, row.uuid)
 
@@ -1662,7 +1684,14 @@ def _load_properties(
     model: Model,
     metadata_version: Version,
     metadata_cache: MetadataCache = None,
-) -> None:
+    *,
+    model_uuid: str,
+    first_index: int,
+) -> set[str]:
+    """Writes the properties of a model: the `Property` row and the `PropertyElement` row (spec 6.2, task 28).
+
+    Returns the uuids of the property rows written.
+    """
     ct = ContentType.objects.get_for_model(Property)
     existing_props = list(
         Property.objects.filter(model=model, given=True, metadata_version=metadata_version).prefetch_related("metadata")
@@ -1690,6 +1719,7 @@ def _load_properties(
                 break
 
     loaded_props = []
+    loaded_uuids: set[str] = set()
 
     # Preload existing structure comments for properties that already exist in DB
     existing_prop_ids = []
@@ -1734,6 +1764,9 @@ def _load_properties(
                 existing_comments=existing_comments_by_object_id.get(prop.pk, []),
                 metadata_cache=local_cache,
             )
+            loaded_uuids.add(
+                _load_property_element(metadata_version, meta, metadata.uuid, model_uuid, first_index + order)
+            )
             _load_enums(dataset, meta.enums, prop, metadata_version, metadata_cache=local_cache)
             loaded_props.append(prop)
             _create_errors(meta.errors, prop)
@@ -1742,6 +1775,43 @@ def _load_properties(
     removed_prop_ids = [prop.pk for prop in set(existing_props) - set(loaded_props)]
     if removed_prop_ids:
         Property.objects.filter(pk__in=removed_prop_ids).delete()
+    return loaded_uuids
+
+
+def _load_property_element(version: Version, meta: struct.Property, uuid_: str, model_uuid: str, index: int) -> str:
+    """Writes the property row of `version` from the manifest row `meta`, with the content `Metadata` holds (spec 6.2, 6.9).
+
+    The text goes in the language the import runs in, as `_load_model_element`. `required` and `unique` are the flags of
+    the `type` cell. Returns the uuid of the row.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    status = _get_status(meta.status)
+    values = {
+        "name": meta.name or "",
+        "uri": meta.uri or "",
+        "model_uuid": model_uuid,
+        "type": meta.type or "",
+        "type_args": ", ".join(meta.type_args) if meta.type_args else "",
+        "required": bool(meta.required),
+        "unique": bool(meta.unique),
+        "ref": meta.ref or "",
+        "source": meta.source or "",
+        "prepare": meta.prepare or "",
+        "level_given": meta.level_given,
+        "status": status.codename if status else "",
+        "access": _get_access(_parse_access(meta.access)),
+        "visibility": _get_visibility(_parse_visibility(meta.visibility)),
+        "eli": meta.eli or "",
+        "title": {language: meta.title or ""},
+        "description": {language: meta.description or ""},
+    }
+    if not VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        add_element(version, PropertyElement, values, index=index, element_uuid=uuid_)
+    else:
+        row = edit_element(version, uuid_, values, index=index)
+        if row.index != index:
+            reorder(version, uuid_, index)
+    return uuid_
 
 
 def _load_comments(

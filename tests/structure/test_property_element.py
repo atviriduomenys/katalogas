@@ -1,0 +1,397 @@
+"""The property row of a version: dual write, parent link, backfill, the reader, the index and the fork (spec 6.2, 6.3, 6.5,
+6.8 Phase 3, 6.9; task 28)."""
+
+from __future__ import annotations
+
+import importlib
+
+import pytest
+from django.apps import apps as django_apps
+from django.contrib.contenttypes.models import ContentType
+from django.utils import translation
+
+from tests.structure.test_dataset_header import _csv, _header, _model, _name
+from tests.structure.test_manifest_dependencies import _dataset, _import
+from vitrina.structure import VersionStatus
+from vitrina.structure.factories import VersionFactory
+from vitrina.structure.helpers import get_type_repr
+from vitrina.structure.manifest import render_manifest
+from vitrina.structure.models import (
+    DatasetHeader,
+    Metadata,
+    Model,
+    ModelElement,
+    Property,
+    PropertyElement,
+    Version,
+    VersionElement,
+)
+from vitrina.structure.services import create_draft, edit_element
+
+backfill = importlib.import_module("vitrina.structure.migrations.0037_property_element_backfill")
+
+
+def _property_type() -> ContentType:
+    return ContentType.objects.get_for_model(PropertyElement)
+
+
+def _model_type() -> ContentType:
+    return ContentType.objects.get_for_model(ModelElement)
+
+
+def _legacy_type() -> ContentType:
+    return ContentType.objects.get_for_model(Property)
+
+
+def _rows(version: Version):
+    return VersionElement.objects.filter(version=version, element_type=_property_type(), current_id__isnull=False)
+
+
+def _legacy(version: Version, name: str) -> Metadata:
+    """The `Metadata` row of the property `name` in `version`."""
+    return Metadata.objects.get(content_type=_legacy_type(), metadata_version=version, name=name)
+
+
+def _uuid(version: Version, name: str) -> str:
+    return _legacy(version, name).uuid
+
+
+def _model_uuid(version: Version, name: str) -> str:
+    """The uuid of the model whose name ends with `name`, from its model row in `version`."""
+    for row in VersionElement.objects.filter(version=version, element_type=_model_type(), current_id__isnull=False):
+        if row.current.name.endswith(f"/{name}"):
+            return row.uuid
+    raise AssertionError(f"No model {name} in version {version.pk}.")
+
+
+def _translations(element: PropertyElement) -> dict[str, dict[str, str]]:
+    rows = element.translations.all()
+    return {
+        "title": {row.language_code: row.title for row in rows if row.title},
+        "description": {row.language_code: row.description for row in rows if row.description},
+    }
+
+
+def _forget_properties() -> None:
+    """Makes the property rows look like old ones: none, as before the import wrote them."""
+    VersionElement.objects.filter(element_type=_property_type()).delete()
+    PropertyElement.objects.all().delete()
+
+
+def _current_id(version: Version, element_type: ContentType, uuid: str) -> int:
+    return VersionElement.objects.get(version=version, element_type=element_type, uuid=uuid).current_id
+
+
+def _model_with_properties(*properties: dict) -> list[dict]:
+    """A model `Person` with its key property `id` and the given property rows."""
+    return [*_model("Person", title="Asmuo"), *properties]
+
+
+def _name_property(**cells) -> dict:
+    return {
+        "property": "name",
+        "type": "string required unique",
+        "level": "4",
+        "status": "completed",
+        "access": "public",
+        "visibility": "public",
+        "uri": "dct:x",
+        "eli": "https://a.example/law",
+        "source": "src",
+        "title": "Vardas",
+        "description": "Aprašymas",
+        **cells,
+    }
+
+
+@pytest.mark.django_db
+def test_import_writes_one_metadata_row_and_one_property_row_with_the_same_content():
+    dataset = _dataset(_name("props"))
+    version = _import(dataset, _csv(_name("props"), rows=_model_with_properties(_name_property())))
+
+    meta = _legacy(version, "name")
+    row = _rows(version).get(uuid=meta.uuid)
+    element = row.current
+    assert Metadata.objects.filter(content_type=_legacy_type(), metadata_version=version).count() == 2
+    assert (row.uuid, element.uuid) == (meta.uuid, meta.uuid)
+    assert element.name == meta.name == "name"
+    assert (element.uri, element.source, element.level_given) == ("dct:x", "src", 4)
+    assert (element.uri, element.source, element.level_given) == (meta.uri, meta.source, meta.level_given)
+    assert (element.type, element.type_args) == (meta.type, "") == ("string", "")
+    assert (element.required, element.unique) == (meta.required, meta.unique) == (True, True)
+    assert (element.access, element.visibility, element.status) == ("public", "public", "completed")
+    assert (element.eli, element.model_uuid) == (meta.eli, _model_uuid(version, "Person"))
+    assert _translations(element) == {"title": {"lt": "Vardas"}, "description": {"lt": "Aprašymas"}}
+    assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
+
+
+@pytest.mark.django_db
+def test_type_args_and_flags_are_stored_as_the_metadata_has_them_and_the_cell_is_rendered_from_them():
+    dataset = _dataset(_name("type-cell"))
+    version = _import(
+        dataset,
+        _csv(
+            _name("type-cell"),
+            rows=_model_with_properties(
+                {"property": "amount", "type": "decimal(10,2) unique"},
+                {"property": "plain", "type": "string"},
+            ),
+        ),
+    )
+
+    amount = _rows(version).get(uuid=_uuid(version, "amount")).current
+    plain = _rows(version).get(uuid=_uuid(version, "plain")).current
+    assert (amount.type, amount.type_args, amount.required, amount.unique) == ("decimal", "10, 2", False, True)
+    assert (plain.type, plain.type_args, plain.required, plain.unique) == ("string", "", False, False)
+    doc = render_manifest(version)
+    path = f"{_header(version).name}/Person/amount"
+    assert doc["property"][path]["given"]["type"] == get_type_repr(_legacy(version, "amount"))
+
+
+@pytest.mark.django_db
+def test_a_property_that_is_no_longer_in_the_import_is_removed_from_the_draft():
+    dataset = _dataset(_name("removed-prop"))
+    version = _import(
+        dataset,
+        _csv(
+            _name("removed-prop"),
+            rows=_model_with_properties({"property": "a", "type": "string"}, {"property": "b", "type": "string"}),
+        ),
+    )
+    assert {row.current.name for row in _rows(version)} == {"id", "a", "b"}
+
+    _import(
+        dataset, _csv(_name("removed-prop"), rows=_model_with_properties({"property": "a", "type": "string"})), version
+    )
+
+    assert {row.current.name for row in _rows(version)} == {"id", "a"}
+
+
+@pytest.mark.django_db
+def test_properties_of_a_model_that_is_no_longer_in_the_import_are_removed_with_it():
+    dataset = _dataset(_name("removed-model"))
+    version = _import(
+        dataset,
+        _csv(_name("removed-model"), rows=[*_model("Person", title="Asmuo"), *_model("Place", title="Vieta")]),
+    )
+    place = _model_uuid(version, "Place")
+    assert {row.current.model_uuid for row in _rows(version)} == {place, _model_uuid(version, "Person")}
+
+    _import(dataset, _csv(_name("removed-model"), rows=_model("Person", title="Asmuo")), version)
+
+    assert {row.current.model_uuid for row in _rows(version)} == {_model_uuid(version, "Person")}
+
+
+@pytest.mark.django_db
+def test_render_reads_the_property_content_from_the_property_row():
+    """The content comes from `PropertyElement`: a change there shows, and the Metadata row is not read for it."""
+    dataset = _dataset(_name("reader"))
+    version = _import(dataset, _csv(_name("reader"), rows=_model_with_properties(_name_property())))
+    edit_element(version, _uuid(version, "name"), {"title": {"lt": "Pakeistas"}})
+
+    doc = render_manifest(version)
+
+    path = f"{_header(version).name}/Person/name"
+    assert doc["property"][path]["given"]["title"] == "Pakeistas"
+    assert _legacy(version, "name").title == "Vardas"
+
+
+@pytest.mark.django_db
+def test_a_nested_property_is_under_its_parent_and_a_parent_that_is_not_given_gets_no_row():
+    dataset = _dataset(_name("nested"))
+    version = _import(
+        dataset,
+        _csv(_name("nested"), rows=_model_with_properties({"property": "contact.name", "type": "string"})),
+    )
+
+    assert {row.current.name for row in _rows(version)} == {"id", "contact.name"}
+    assert Property.objects.filter(metadata_version=version, given=False).exists()
+    doc = render_manifest(version)
+    model_path = f"{_header(version).name}/Person"
+    assert doc["property"][f"{model_path}/contact.name"]["parent"]["path"] == model_path
+
+
+@pytest.mark.django_db
+def test_the_index_of_a_property_follows_the_models_and_is_the_document_index():
+    dataset = _dataset(_name("index"))
+    version = _import(
+        dataset,
+        _csv(
+            _name("index"),
+            prefixes=2,
+            rows=[
+                *_model("Person", title="Asmuo"),
+                {"property": "a", "type": "string"},
+                {"property": "b", "type": "string"},
+                *_model("Place", title="Vieta"),
+                {"property": "c", "type": "string"},
+            ],
+        ),
+    )
+    stored = [row.index for row in VersionElement.objects.filter(version=version, current_id__isnull=False)]
+    assert len(set(stored)) == len(stored)
+
+    doc = render_manifest(version)
+
+    indexes = {row.current.name: row.index for row in _rows(version)}
+    prefix = _header(version).name
+    assert indexes["a"] == doc["property"][f"{prefix}/Person/a"]["index"]
+    assert indexes["c"] == doc["property"][f"{prefix}/Place/c"]["index"]
+
+
+@pytest.mark.django_db
+def test_backfill_gives_a_root_property_row_with_its_content_and_a_unique_index():
+    dataset = _dataset(_name("backfill"))
+    version = _import(
+        dataset,
+        _csv(
+            _name("backfill"),
+            prefixes=2,
+            rows=_model_with_properties(_name_property(), {"property": "plain", "type": "string"}),
+        ),
+    )
+
+    def content(row: VersionElement) -> tuple:
+        element = row.current
+        return (
+            element.name,
+            element.model_uuid,
+            element.type,
+            element.type_args,
+            element.required,
+            element.unique,
+            element.level_given,
+            element.access,
+            element.visibility,
+            element.uri,
+            element.eli,
+            _translations(element),
+        )
+
+    imported = {row.uuid: content(row) for row in _rows(version)}
+    _forget_properties()
+
+    backfill.backfill_properties(django_apps, None)
+
+    rows = list(_rows(version))
+    assert {row.uuid for row in rows} == set(imported)
+    assert all((row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk) for row in rows)
+    for row in rows:
+        assert content(row) == imported[row.uuid]
+    own = list(VersionElement.objects.filter(version=version, current_id__isnull=False))
+    assert len({row.index for row in own}) == len(own)
+    model_top = max(row.index for row in own if row.element_type_id == _model_type().pk)
+    assert min(row.index for row in rows) > model_top
+    header = next(row for row in own if row.element_type_id == ContentType.objects.get_for_model(DatasetHeader).pk)
+    assert header.index < model_top
+
+
+@pytest.mark.django_db
+def test_backfill_shares_one_variation_between_versions_with_the_same_content():
+    dataset = _dataset(_name("shared"))
+    version = _import(dataset, _csv(_name("shared"), rows=_model_with_properties(_name_property())))
+    second = VersionFactory(
+        dataset=dataset,
+        parent=version,
+        draft=True,
+        status=VersionStatus.DRAFT,
+        major=version.major,
+        minor=version.minor,
+        patch=version.patch,
+    )
+    # The second version holds the same legacy rows, so the backfill reads the same content for it.
+    for meta in Metadata.objects.filter(metadata_version=version):
+        meta.pk = None
+        meta.metadata_version = second
+        meta.save()
+    _forget_properties()
+
+    backfill.backfill_properties(django_apps, None)
+
+    first_row = _rows(version).get(uuid=_uuid(version, "name"))
+    second_row = _rows(second).get(uuid=_uuid(version, "name"))
+    assert first_row.current_id == second_row.current_id
+    assert PropertyElement.objects.filter(uuid=first_row.uuid).count() == 1
+
+
+@pytest.mark.django_db
+def test_backfill_gives_no_row_to_a_property_that_is_not_given():
+    dataset = _dataset(_name("not-given"))
+    version = _import(
+        dataset,
+        _csv(_name("not-given"), rows=_model_with_properties({"property": "contact.name", "type": "string"})),
+    )
+    _forget_properties()
+
+    backfill.backfill_properties(django_apps, None)
+
+    assert {row.current.name for row in _rows(version)} == {"id", "contact.name"}
+
+
+@pytest.mark.django_db
+def test_backfill_reads_a_null_flag_as_false_and_a_null_text_as_no_translation():
+    dataset = _dataset(_name("nulls"))
+    version = _import(dataset, _csv(_name("nulls"), rows=_model_with_properties(_name_property())))
+    Metadata.objects.filter(metadata_version=version, content_type=_legacy_type(), name="name").update(
+        required=None, unique=None, title=None
+    )
+    _forget_properties()
+
+    backfill.backfill_properties(django_apps, None)
+
+    element = _rows(version).get(uuid=_uuid(version, "name")).current
+    assert (element.required, element.unique) == (False, False)
+    assert _translations(element)["title"] == {}
+
+
+@pytest.mark.django_db
+def test_editing_one_property_forks_only_that_property_not_its_model():
+    dataset = _dataset(_name("fork"))
+    version = _import(
+        dataset,
+        _csv(_name("fork"), rows=_model_with_properties(_name_property(), {"property": "other", "type": "string"})),
+    )
+    Version.objects.filter(pk=version.pk).update(
+        draft=False, status=VersionStatus.PRE_RELEASE, major=1, minor=0, patch=0
+    )
+    version.refresh_from_db()
+    draft = create_draft(dataset, version)
+    name, other = _uuid(version, "name"), _uuid(version, "other")
+    model = _model_uuid(version, "Person")
+    model_type, property_type = _model_type(), _property_type()
+    before = {
+        "model": _current_id(version, model_type, model),
+        "name": _current_id(version, property_type, name),
+        "other": _current_id(version, property_type, other),
+    }
+    assert _current_id(draft, property_type, name) == before["name"]
+
+    edit_element(draft, name, {"title": {"lt": "Naujas"}})
+
+    assert _current_id(draft, property_type, name) != before["name"]
+    assert _current_id(version, property_type, name) == before["name"]
+    assert _current_id(draft, model_type, model) == before["model"]
+    assert _current_id(draft, property_type, other) == before["other"]
+
+
+@pytest.mark.django_db
+def test_a_second_import_in_another_language_adds_that_language_and_keeps_the_other():
+    dataset = _dataset(_name("languages"))
+    version = _import(dataset, _csv(_name("languages"), rows=_model_with_properties(_name_property())))
+    with translation.override("en"):
+        _import(dataset, _csv(_name("languages"), rows=_model_with_properties(_name_property(title="Name"))), version)
+
+    element = _rows(version).get(uuid=_uuid(version, "name")).current
+    assert _translations(element)["title"] == {"lt": "Vardas", "en": "Name"}
+
+
+@pytest.mark.django_db
+def test_backfill_gives_no_row_to_a_property_whose_model_is_not_in_the_version():
+    dataset = _dataset(_name("orphan"))
+    version = _import(dataset, _csv(_name("orphan"), rows=_model_with_properties(_name_property())))
+    Metadata.objects.filter(metadata_version=version, content_type=ContentType.objects.get_for_model(Model)).delete()
+    _forget_properties()
+
+    backfill.backfill_properties(django_apps, None)
+
+    assert not _rows(version).exists()

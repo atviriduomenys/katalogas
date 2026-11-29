@@ -21,6 +21,7 @@ from vitrina.structure import spinta as adapter
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import build_manifest, run_manifest_job, start_manifest_job
 from vitrina.structure.models import Manifest, ManifestState, Metadata, Version
+from vitrina.structure.services import edit_element
 
 BASIC = ("models_properties_enums", "datasets/gov/golden/basic", "Basic", "Basic description")
 
@@ -36,9 +37,11 @@ def _structure_errors(version) -> list[str]:
 
 
 def _break_reference(version) -> None:
+    """Sets the `ref` of the `ref` property `person` to a model that does not exist, in `Metadata` and in its element."""
     meta = Metadata.objects.get(metadata_version=version, type="ref", name="person")
     meta.ref = "Missing"
     meta.save()
+    edit_element(version, meta.uuid, {"ref": "Missing"})
 
 
 @pytest.fixture

@@ -1,8 +1,8 @@
 """Own rows of a version as a Spinta `simple` document (spec 6.5). No CSV: `datasets_to_tabular` is not used.
 
 Elements are numbered in the order of the CSV that `datasets_to_tabular` writes, so that `copy(doc, "csv")` gives
-the same table. The header and the models are read from `VersionElement`; the other element types are read from
-`Metadata` until tasks 28-35. The index of each header and model row is the number written here (spec 6.5, 6.9).
+the same table. The header, the models and the properties are read from `VersionElement`; the other element types are
+read from `Metadata` until tasks 29-35. The index of each such row is the number written here (spec 6.5, 6.9).
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from vitrina.structure.models import (
     ParamItem,
     Prefix,
     Property,
+    PropertyElement,
     PropertyList,
     Version,
     VersionElement,
@@ -350,7 +351,7 @@ class _Renderer:
             self._comments(model, ref)
             self._params(model, ref)
             self._scopes(model, ref)
-            self._properties(model, ref)
+            self._properties(model, ref, row.uuid)
 
     def _legacy_models(self) -> dict[str, Model]:
         """The legacy `Model` rows of the version, by uuid."""
@@ -376,36 +377,56 @@ class _Renderer:
                     },
                 )
 
-    def _properties(self, model: Model, model_ref: Ref) -> None:
-        props = Property.objects.filter(model=model, given=True, metadata_version=self.version).order_by("pk")
+    def _properties(self, model: Model, model_ref: Ref, model_uuid: str) -> None:
+        """The property rows of the model, in index order. The content is read from `PropertyElement`; the enums, comments
+        and property list of a reference still come from the legacy `Property` row of the same uuid (spec 6.9)."""
+        legacy = self._legacy_properties(model)
+        variations = PropertyElement.objects.filter(model_uuid=model_uuid).values("pk")
+        rows = VersionElement.objects.filter(
+            version=self.version,
+            element_type=ContentType.objects.get_for_model(PropertyElement),
+            current_id__in=variations,
+        ).order_by(F("index").asc(nulls_last=True), "pk")
         refs: dict[str, Ref] = {}
-        for prop, meta in self._sorted(props):
+        for row in rows:
+            element = row.current
+            prop = legacy.get(row.uuid)
+            if prop is None:
+                raise ValueError(f"Property {row.uuid} of version {self.version.pk} has no legacy row.")
             # A nested property (`contact.name`) is under its parent property (`contact`), as the reader reads it.
-            owner = refs.get(meta.name.rpartition(".")[0], model_ref) if "." in meta.name else model_ref
+            owner = refs.get(element.name.rpartition(".")[0], model_ref) if "." in element.name else model_ref
             ref = self._add(
                 "property",
-                _child(model_ref, meta.name),
+                _child(model_ref, element.name),
                 owner,
                 {
-                    "id": meta.uuid,
-                    "type": get_type_repr(meta),
-                    "level": meta.level_given,
-                    "access": _access(meta.access),
-                    "uri": meta.uri,
-                    "title": meta.title,
-                    "description": meta.description,
-                    "source": meta.source,
-                    "prepare": meta.prepare,
-                    "ref": self._prop_ref(prop, meta),
-                    "status": _status(meta.status),
-                    "visibility": _visibility(meta.visibility),
-                    "eli": meta.eli,
-                    "count": meta.count,
+                    "id": element.uuid,
+                    "type": get_type_repr(element),
+                    "level": element.level_given,
+                    "access": element.access,
+                    "uri": element.uri,
+                    "title": element.safe_translation_getter("title", any_language=True) or "",
+                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                    "source": element.source,
+                    "prepare": element.prepare,
+                    "ref": self._prop_ref(prop, element),
+                    "status": element.status,
+                    "visibility": element.visibility,
+                    "eli": element.eli,
                 },
             )
-            refs[meta.name] = ref
+            self.indexed.append((row, self.index))
+            refs[element.name] = ref
             self._comments(prop, ref)
             self._enums(prop, ref)
+
+    def _legacy_properties(self, model: Model) -> dict[str, Property]:
+        """The legacy `Property` rows of the model in the version, by uuid."""
+        found = {}
+        for prop in Property.objects.filter(model=model, given=True, metadata_version=self.version):
+            if meta := self._first(prop.metadata):
+                found[meta.uuid] = prop
+        return found
 
     def _comments(self, obj: Any, owner: Ref) -> None:
         comments = Comment.objects.filter(content_type=_ct(obj), object_id=obj.pk, type=Comment.STRUCTURE)
@@ -459,11 +480,11 @@ class _Renderer:
                 names.append(meta.name)
         return names
 
-    def _prop_ref(self, prop: Property, meta: Metadata) -> str:
+    def _prop_ref(self, prop: Property, element: PropertyElement) -> str:
         """The `ref` cell of a property: a reference is `Model[key, ...]`, as the table writes it."""
-        if meta.type != "ref":
-            return meta.ref
-        ref_model = _relative(meta.ref, meta.dataset.name)
+        if element.type != "ref":
+            return element.ref
+        ref_model = _relative(element.ref, self.dataset.name)
         ref_props = self._property_names(prop)
         if ref_props:
             return f"{ref_model}[{', '.join(ref_props)}]"

@@ -63,6 +63,8 @@ from vitrina.structure.models import (
     ModelElement,
     ManifestState,
     PropertyElement,
+    EnumElement,
+    EnumItemElement,
     Version,
     VersionStatus,
     MetadataVersion,
@@ -80,6 +82,32 @@ from spinta.cli.manifest import _read_and_return_manifest
 logger = logging.getLogger(__name__)
 
 MetadataCache = Dict[str, Metadata]
+
+# The namespace of enum list uuids (spec 6.2). A list's uuid is its owner's uuid and its name, so it is the same in every
+# version. Migration 0039 copies it.
+ENUM_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://data.gov.lt/katalogas/enum")
+
+
+def enum_uuid(owner_uuid: str, name: str) -> str:
+    return str(uuid.uuid5(ENUM_NAMESPACE, json.dumps([owner_uuid, name])))
+
+
+class _ProvisionalIndex:
+    """The provisional index of the next enum row of an import. The enum rows come after the header, the models and the
+    properties, so they take no number of theirs. `render_manifest` sets the document index (spec 6.5)."""
+
+    def __init__(self, last: int) -> None:
+        self.last = last
+
+    def take(self) -> int:
+        self.last += 1
+        return self.last
+
+
+def _enum_start_index(meta: struct.Dataset, version: Version, dataset: Dataset) -> int:
+    """The index before the first enum row of an import: after the header, the models and their properties (spec 6.5)."""
+    properties = sum(len(model.properties) for model in meta.models.values())
+    return header_index(version, dataset.current_structure_id) + len(meta.models) + properties
 
 
 def _metadata_uuid_key(value) -> str:
@@ -1084,8 +1112,17 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 metadata_version=metadata_version,
                 metadata_cache=metadata_cache,
             )
+            index = _ProvisionalIndex(_enum_start_index(meta, metadata_version, dataset))
             _load_prefixes(dataset, meta.prefixes, dataset, metadata_version, metadata_cache=metadata_cache)
-            _load_enums(dataset, meta.enums, dataset, metadata_version, metadata_cache=metadata_cache)
+            _load_enums(
+                dataset,
+                meta.enums,
+                dataset,
+                metadata_version,
+                metadata_cache=metadata_cache,
+                owner_uuid=metadata.uuid,
+                index=index,
+            )
             _load_params(dataset, meta.params, dataset, metadata_version, metadata_cache=metadata_cache)
             _load_comments(
                 dataset,
@@ -1095,7 +1132,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 existing_comments=existing_dataset_comments,
                 metadata_cache=metadata_cache,
             )
-            _load_models(meta, dataset, metadata_version, metadata_cache=metadata_cache)
+            _load_models(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
             _link_distributions(meta, dataset, metadata_version, metadata_cache=metadata_cache)
             _link_models(dataset, meta, metadata_version, metadata_cache=metadata_cache)
             loaded_metadata.append(metadata)
@@ -1297,13 +1334,20 @@ def _load_enums(
     obj: Union[Dataset, Property],
     metadata_version: Version,
     metadata_cache: MetadataCache = None,
+    *,
+    owner_uuid: str,
+    index: _ProvisionalIndex,
 ) -> None:
+    """Writes the enum lists and items of `obj` (a dataset or a property): the legacy rows and the `EnumElement` and
+    `EnumItemElement` rows (spec 6.2, task 29). `owner_uuid` is the uuid of `obj` in the version."""
     ct = ContentType.objects.get_for_model(obj)
     enum_ct = ContentType.objects.get_for_model(EnumItem)
     existing_enums_qs = Enum.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version)
     existing_enum_map = {enum.name: enum for enum in existing_enums_qs}
 
     loaded_enums = []
+    loaded_list_uuids: set[str] = set()
+    loaded_item_uuids: set[str] = set()
 
     for name, enum_items in enums.items():
         if isinstance(obj, Property) and name:
@@ -1324,6 +1368,9 @@ def _load_enums(
             enum = Enum.objects.create(
                 name=enum_name, content_type=ct, object_id=obj.pk, metadata_version=metadata_version
             )
+
+        list_uuid = enum_uuid(owner_uuid, enum_name)
+        loaded_list_uuids.add(_load_enum_element(metadata_version, enum_name, owner_uuid, list_uuid, index.take()))
 
         existing_enum_items = list(
             EnumItem.objects.filter(enum=enum, metadata_version=metadata_version).prefetch_related("metadata")
@@ -1375,6 +1422,9 @@ def _load_enums(
                     dataset, meta, enum_item, order, metadata_version=metadata_version, metadata_cache=local_cache
                 )
                 loaded_enum_items.append(enum_item)
+                loaded_item_uuids.add(
+                    _load_enum_item_element(metadata_version, meta, metadata.uuid, list_uuid, index.take())
+                )
 
         loaded_enums.append(enum)
 
@@ -1386,6 +1436,7 @@ def _load_enums(
     if removed_enum_ids:
         EnumItem.objects.filter(enum_id__in=removed_enum_ids).delete()
         Enum.objects.filter(pk__in=removed_enum_ids).delete()
+    _remove_enum_rows(metadata_version, owner_uuid, loaded_list_uuids, loaded_item_uuids)
 
 
 def _load_params(
@@ -1481,6 +1532,8 @@ def _load_models(
     dataset: Dataset,
     metadata_version: Version,
     metadata_cache: MetadataCache | None = None,
+    *,
+    index: _ProvisionalIndex,
 ) -> None:
     ct = ContentType.objects.get_for_model(Model)
 
@@ -1564,6 +1617,7 @@ def _load_models(
                 metadata_cache=local_cache,
                 model_uuid=metadata.uuid,
                 first_index=properties_index,
+                index=index,
             )
             loaded_models.append(model)
             _create_errors(meta.errors, model)
@@ -1579,13 +1633,14 @@ def _load_models(
     ).exclude(uuid__in=loaded_model_uuids)
     for row in list(stale):
         delete_element(metadata_version, row.uuid)
-    # A property of a model that is gone, or no longer in the import, is removed with it (spec 6.2).
+    # A property of a model that is gone, or no longer in the import, is removed with it, and so are its enums (spec 6.2).
     stale = VersionElement.objects.filter(
         version=metadata_version,
         element_type=ContentType.objects.get_for_model(PropertyElement),
         current_id__isnull=False,
     ).exclude(uuid__in=loaded_property_uuids)
     for row in list(stale):
+        _remove_enum_rows(metadata_version, row.uuid, set(), set())
         delete_element(metadata_version, row.uuid)
 
 
@@ -1687,6 +1742,7 @@ def _load_properties(
     *,
     model_uuid: str,
     first_index: int,
+    index: _ProvisionalIndex,
 ) -> set[str]:
     """Writes the properties of a model: the `Property` row and the `PropertyElement` row (spec 6.2, task 28).
 
@@ -1767,7 +1823,15 @@ def _load_properties(
             loaded_uuids.add(
                 _load_property_element(metadata_version, meta, metadata.uuid, model_uuid, first_index + order)
             )
-            _load_enums(dataset, meta.enums, prop, metadata_version, metadata_cache=local_cache)
+            _load_enums(
+                dataset,
+                meta.enums,
+                prop,
+                metadata_version,
+                metadata_cache=local_cache,
+                owner_uuid=metadata.uuid,
+                index=index,
+            )
             loaded_props.append(prop)
             _create_errors(meta.errors, prop)
 
@@ -1812,6 +1876,77 @@ def _load_property_element(version: Version, meta: struct.Property, uuid_: str, 
         if row.index != index:
             reorder(version, uuid_, index)
     return uuid_
+
+
+def _load_enum_element(version: Version, name: str, owner_uuid: str, uuid_: str, index: int) -> str:
+    """Writes the enum list of `version` (spec 6.2, task 29). Its content is `name`, and `owner_uuid` links it to its property
+    or dataset header. The index is provisional: a list is not a row of the document, so `render_manifest` sets it to null.
+    Returns the uuid of the list.
+    """
+    values = {"name": name, "owner_uuid": owner_uuid}
+    if not VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        add_element(version, EnumElement, values, index=index, element_uuid=uuid_)
+    else:
+        edit_element(version, uuid_, values, index=index)
+    return uuid_
+
+
+def _load_enum_item_element(version: Version, meta: struct.Enum, uuid_: str, list_uuid: str, index: int) -> str:
+    """Writes the enum item row of `version` from the manifest row `meta`, with the content `Metadata` holds (spec 6.2, task
+    29). `list_uuid` is the parent link. Returns the uuid of the row.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    status = _get_status(meta.status)
+    values = {
+        "name": meta.name or "",
+        "uri": meta.uri or "",
+        "enum_uuid": list_uuid,
+        "ref": meta.ref or "",
+        "source": meta.source or "",
+        "prepare": meta.prepare or "",
+        "level_given": meta.level_given,
+        "status": status.codename if status else "",
+        "access": _get_access(_parse_access(meta.access)),
+        "visibility": _get_visibility(_parse_visibility(meta.visibility)),
+        "eli": meta.eli or "",
+        "title": {language: meta.title or ""},
+        "description": {language: meta.description or ""},
+    }
+    if not VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        add_element(version, EnumItemElement, values, index=index, element_uuid=uuid_)
+    else:
+        row = edit_element(version, uuid_, values, index=index)
+        if row.index != index:
+            reorder(version, uuid_, index)
+    return uuid_
+
+
+def _remove_enum_rows(version: Version, owner_uuid: str, loaded_lists: set[str], loaded_items: set[str]) -> None:
+    """Removes the enum lists of `owner_uuid` in `version`, and their items, that the import no longer has (spec 6.2).
+
+    With no loaded uuids, every enum of the owner is removed, as when the owner itself is removed.
+    """
+    lists = _current_rows(version, EnumElement, EnumElement.objects.filter(owner_uuid=owner_uuid))
+    items = _current_rows(
+        version, EnumItemElement, EnumItemElement.objects.filter(enum_uuid__in=[r.uuid for r in lists])
+    )
+    for row in items:
+        if row.uuid not in loaded_items:
+            delete_element(version, row.uuid)
+    for row in lists:
+        if row.uuid not in loaded_lists:
+            delete_element(version, row.uuid)
+
+
+def _current_rows(version: Version, model: type[models.Model], elements: QuerySet) -> list[VersionElement]:
+    """The rows of `version` whose current variation is one of `elements`, in index order (spec 6.2)."""
+    return list(
+        VersionElement.objects.filter(
+            version=version,
+            element_type=ContentType.objects.get_for_model(model),
+            current_id__in=elements.values("pk"),
+        ).order_by(F("index").asc(nulls_last=True), "pk")
+    )
 
 
 def _load_comments(

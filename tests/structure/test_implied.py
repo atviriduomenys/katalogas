@@ -35,6 +35,8 @@ from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import build_manifest, run_manifest_job
 from vitrina.structure.models import (
     DatasetHeader,
+    EnumElement,
+    EnumItemElement,
     Manifest,
     ManifestState,
     ModelElement,
@@ -199,11 +201,13 @@ def test_build_writes_each_own_rows_implied_from_the_document():
 def test_deleted_row_has_null_implied_and_a_dependency_has_no_row():
     version = _version(*BASIC)
     _own_rows(version, render_manifest(version))
-    # The header, model and property rows are real rows (tasks 26, 27, 28), the other own rows are the stand-ins.
+    # The header, model, property and enum rows are real rows (tasks 26-29), the other own rows are the stand-ins.
     real = [
         ContentType.objects.get_for_model(DatasetHeader),
         ContentType.objects.get_for_model(ModelElement),
         ContentType.objects.get_for_model(PropertyElement),
+        ContentType.objects.get_for_model(EnumElement),
+        ContentType.objects.get_for_model(EnumItemElement),
     ]
     deleted = VersionElement.objects.filter(version=version).exclude(element_type__in=real).order_by("index").first()
     VersionElement.objects.filter(pk=deleted.pk).update(current_id=None, index=None)
@@ -242,7 +246,9 @@ def test_release_writes_implied_to_the_released_rows():
 
     _release(version, 1)
 
-    assert VersionElement.objects.filter(version=version, current_id__isnull=False, implied__isnull=True).count() == 0
+    # An enum list is not a row of the document, so it has no implied values (spec 6.2).
+    rows = VersionElement.objects.filter(version=version, current_id__isnull=False, implied__isnull=True)
+    assert not rows.exclude(element_type=ContentType.objects.get_for_model(EnumElement)).exists()
 
 
 @pytest.mark.django_db

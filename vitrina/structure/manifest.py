@@ -1,8 +1,8 @@
 """Own rows of a version as a Spinta `simple` document (spec 6.5). No CSV: `datasets_to_tabular` is not used.
 
 Elements are numbered in the order of the CSV that `datasets_to_tabular` writes, so that `copy(doc, "csv")` gives
-the same table. The header, the models and the properties are read from `VersionElement`; the other element types are
-read from `Metadata` until tasks 29-35. The index of each such row is the number written here (spec 6.5, 6.9).
+the same table. The header, the models, the properties and the enum items are read from `VersionElement`; the other element
+types are read from `Metadata` until tasks 30-35. The index of each such row is the number written here (spec 6.5, 6.9).
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.models import (
     Base,
     DatasetHeader,
-    Enum,
-    EnumItem,
+    EnumElement,
+    EnumItemElement,
     Metadata,
     Model,
     ModelElement,
@@ -82,16 +82,17 @@ class _Renderer:
         self.version = version
         self.dataset = version.dataset
         self.elements: dict[str, dict[str, dict[str, Any]]] = {}
+        self.header_uuid = ""
         self.index = 0
         # The rows read from `VersionElement`, with the index their element has in the document.
-        self.indexed: list[tuple[VersionElement, int]] = []
+        self.indexed: list[tuple[VersionElement, int | None]] = []
 
     def render(self) -> dict[str, Any]:
         if structure := self.dataset.current_structure:
             self._prefixes(structure, MANIFEST)
         dataset = self._dataset()
         self._prefixes(self.dataset, dataset)
-        self._enums(self.dataset, dataset)
+        self._enums(self.header_uuid, dataset, named=True)
         self._params(self.dataset, dataset)
         self._resources_without_models(dataset)
         self._models(dataset)
@@ -151,6 +152,7 @@ class _Renderer:
             self.dataset.set_current_language(lang)
         row = self._header_row()
         header = row.current
+        self.header_uuid = row.uuid
         name = header.name
         if self.version.status != VersionStatus.DRAFT and self.version.major is not None:
             name = f"{header.name}/{self.version.major}"
@@ -194,33 +196,50 @@ class _Renderer:
                 {"id": meta.uuid, "uri": meta.uri, "title": meta.title, "description": meta.description},
             )
 
-    def _enums(self, obj: Any, owner: Ref) -> None:
-        enums = Enum.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
-        for enum in enums.order_by("pk"):
-            # The items of a property's enum have no enum name in the table (`ref` is written for other owners only).
-            named = bool(enum.name) and not isinstance(obj, Property)
-            items = EnumItem.objects.filter(enum=enum, metadata_version=self.version).order_by("pk")
-            for _item, meta in self._with_metadata(items):
-                item = _escape(spinta_adapter.canonical_expression(meta.prepare))
-                path = _child(owner, f"{_escape(enum.name)}/{item}" if named else item)
-                self._add(
-                    "enum",
-                    path,
-                    owner,
-                    {
-                        "id": meta.uuid,
-                        "source": meta.source,
-                        "prepare": meta.prepare,
-                        "level": meta.level_given,
-                        "access": _access(meta.access),
-                        "title": meta.title,
-                        "description": meta.description,
-                        "status": _status(meta.status),
-                        "visibility": _visibility(meta.visibility),
-                        "eli": meta.eli,
-                        "count": meta.count,
-                    },
-                )
+    def _enums(self, owner_uuid: str, owner: Ref, named: bool) -> None:
+        """The enum items of an owner (the dataset, or a property), in index order (spec 6.2, task 29).
+
+        The lists and items are read from `EnumElement` and `EnumItemElement`. A dataset's items are named by their list
+        (`name/item`). A property's items are not: the table has no name cell for them.
+        """
+        lists = self._rows(EnumElement, EnumElement.objects.filter(owner_uuid=owner_uuid))
+        names = {row.uuid: row.current.name for row in lists}
+        # A list is not a row of the document, so its index is null (spec 6.2).
+        self.indexed.extend((row, None) for row in lists)
+        items = self._rows(EnumItemElement, EnumItemElement.objects.filter(enum_uuid__in=list(names)))
+        for row in items:
+            element = row.current
+            enum_name = names[element.enum_uuid]
+            item = _escape(spinta_adapter.canonical_expression(element.prepare))
+            path = _child(owner, f"{_escape(enum_name)}/{item}" if named and enum_name else item)
+            self._add(
+                "enum",
+                path,
+                owner,
+                {
+                    "id": element.uuid,
+                    "source": element.source,
+                    "prepare": element.prepare,
+                    "level": element.level_given,
+                    "access": element.access,
+                    "title": element.safe_translation_getter("title", any_language=True) or "",
+                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                    "status": element.status,
+                    "visibility": element.visibility,
+                    "eli": element.eli,
+                },
+            )
+            self.indexed.append((row, self.index))
+
+    def _rows(self, model: type, elements: Any) -> list[VersionElement]:
+        """The rows of the version whose current variation is one of `elements`, in index order (spec 6.5)."""
+        return list(
+            VersionElement.objects.filter(
+                version=self.version,
+                element_type=_ct(model),
+                current_id__in=elements.values("pk"),
+            ).order_by(F("index").asc(nulls_last=True), "pk")
+        )
 
     def _params(self, obj: Any, owner: Ref) -> None:
         params = Param.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
@@ -418,7 +437,7 @@ class _Renderer:
             self.indexed.append((row, self.index))
             refs[element.name] = ref
             self._comments(prop, ref)
-            self._enums(prop, ref)
+            self._enums(row.uuid, ref, named=False)
 
     def _legacy_properties(self, model: Model) -> dict[str, Property]:
         """The legacy `Property` rows of the model in the version, by uuid."""

@@ -481,8 +481,10 @@ class Enum(models.Model):
         ContentType,
         models.CASCADE,
         verbose_name=_("Objekto tipas"),
+        null=True,
+        blank=True,
     )
-    object_id = models.PositiveIntegerField(_("Objekto id"))
+    object_id = models.PositiveIntegerField(_("Objekto id"), null=True, blank=True)
     object = GenericForeignKey("content_type", "object_id")
 
     metadata = GenericRelation("Metadata")
@@ -498,7 +500,7 @@ class Enum(models.Model):
 
 
 class EnumItem(models.Model):
-    enum = models.ForeignKey(Enum, models.CASCADE, verbose_name=_("Pasirinkimų sąrašas"))
+    enum = models.ForeignKey(Enum, models.CASCADE, verbose_name=_("Pasirinkimų sąrašas"), null=True, blank=True)
 
     metadata = GenericRelation("Metadata")
     objects = models.Manager()
@@ -733,6 +735,49 @@ class PropertyElement(Element, TranslatableModel):
     class Meta:
         db_table = "property_element"
         verbose_name = _("Savybės elementas")
+
+
+class EnumElement(Element):
+    """The enum list of a version, stored per variation (spec 6.2, task 29).
+
+    The list has no content of its own: `name` is the name of a dataset's enum, and `""` for a property's enum (its items
+    name nothing). `owner_uuid` is the uuid of the property, or of the dataset header, the list is in. Its uuid is derived
+    from the owner and the name (`enum_uuid` in services). It is not a row of the document, so its index is null.
+    """
+
+    owner_uuid = models.CharField(
+        _("Savybės arba duomenų rinkinio id"), max_length=255, blank=True, default="", db_index=True
+    )
+
+    class Meta:
+        db_table = "enum_element"
+        verbose_name = _("Pasirinkimų sąrašo elementas")
+
+
+class EnumItemElement(Element, TranslatableModel):
+    """The item row of a version, stored per variation (spec 6.2, task 29). Values are the CSV strings, as PropertyElement.
+
+    `enum_uuid` is the parent link: the uuid of the list the item is in, resolved in a version through `VersionElement.uuid`.
+    Not an FK to a list variation, so editing an item forks no list (spec 6.2).
+    """
+
+    translations = TranslatedFields(
+        title=models.TextField(_("Pavadinimas"), blank=True, default=""),
+        description=models.TextField(_("Aprašymas"), blank=True, default=""),
+    )
+    enum_uuid = models.CharField(_("Sąrašo id"), max_length=255, blank=True, default="", db_index=True)
+    level_given = models.IntegerField(_("Duotas brandos lygis"), null=True, blank=True)
+    ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
+    source = models.CharField(_("Šaltinis"), max_length=255, blank=True, default="")
+    prepare = models.CharField(_("Formulė"), max_length=255, blank=True, default="")
+    status = models.CharField(_("Būsena"), max_length=255, blank=True, default="")
+    access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
+    visibility = models.CharField(_("Matomumas"), max_length=255, blank=True, default="")
+    eli = models.CharField(_("Europos teisės akto identifikatorius (ELI)"), max_length=500, blank=True, default="")
+
+    class Meta:
+        db_table = "enum_item_element"
+        verbose_name = _("Pasirinkimo elementas")
 
 
 class VersionElement(models.Model):

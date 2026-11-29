@@ -174,7 +174,9 @@ class DatasetDistribution(TranslatableModel):
     version = models.IntegerField(default=1)
     deleted = models.BooleanField(blank=True, null=True)
     deleted_on = models.DateTimeField(blank=True, null=True)
-    dataset = models.ForeignKey("vitrina_datasets.Dataset", models.CASCADE)
+    # The dataset is `Version.object` for the rows the element code reads (spec 6.2, task 34); the import keeps
+    # setting it, so no row is null today.
+    dataset = models.ForeignKey("vitrina_datasets.Dataset", models.CASCADE, null=True, blank=True)
     translations = TranslatedFields(
         title=models.CharField(
             _("Pavadinimas"),

@@ -70,6 +70,7 @@ from vitrina.structure.models import (
     BaseElement,
     PrefixElement,
     ModelScopeElement,
+    DistributionElement,
     Version,
     VersionStatus,
     MetadataVersion,
@@ -1270,6 +1271,37 @@ def sync_draft_headers(dataset: Dataset, dataset_name: str) -> None:
             values["name"] = dataset_name
         if values:
             edit_element(row.version, row.uuid, values)
+
+
+def sync_distribution_element(metadata: Metadata) -> None:
+    """Writes the resource row of the distribution's version, after the resource form changed it (spec 6.9, task 34).
+
+    The import writes the row; a form edit changes the legacy row and the `Metadata` row, so the element row follows.
+    A version that is not a draft, and a distribution with no row (created outside the import), keep what they have.
+    """
+    version = metadata.metadata_version
+    if version is None or not version.is_draft():
+        return
+    row = VersionElement.objects.filter(
+        version=version,
+        element_type=ContentType.objects.get_for_model(DistributionElement),
+        uuid=metadata.uuid,
+        current_id__isnull=False,
+    ).first()
+    if row is None:
+        return
+    language = get_language() or settings.LANGUAGE_CODE
+    edit_element(
+        version,
+        metadata.uuid,
+        {
+            "name": metadata.name or "",
+            "access": _get_access(metadata.access),
+            "level_given": metadata.level_given,
+            "title": {language: metadata.title or ""},
+            "description": {language: metadata.description or ""},
+        },
+    )
 
 
 def _get_manifest_datasets_to_process(state: struct.State, dataset: Dataset) -> list[tuple[int, struct.Dataset]]:
@@ -2524,6 +2556,8 @@ def _link_resource_distributions(
         if not meta_names:
             distribution_map[(dist.download_url, None)] = dist
 
+    loaded_element_uuids: set[str] = set()
+
     distribution_comments_by_object_id: dict[int, list[Comment]] = {}
     if existing_distribution_ids:
         distribution_comment_ct = ContentType.objects.get_for_model(DatasetDistribution)
@@ -2566,6 +2600,16 @@ def _link_resource_distributions(
             metadata_version=metadata_version,
             metadata_cache=metadata_cache,
         )
+        loaded_element_uuids.add(
+            _load_distribution_element(
+                metadata_version,
+                resource_meta,
+                metadata,
+                distribution,
+                dataset_meta,
+                index.take(),
+            )
+        )
 
         _load_params(
             dataset,
@@ -2593,6 +2637,69 @@ def _link_resource_distributions(
 
         if resource_meta.errors:
             _create_errors(resource_meta.errors, dataset.current_structure)
+
+    _remove_stale_distribution_rows(dataset, metadata_version, loaded_element_uuids)
+
+
+def _load_distribution_element(
+    version: Version,
+    meta: struct.Resource,
+    metadata: Metadata,
+    distribution: DatasetDistribution,
+    dataset_meta: struct.Dataset,
+    index: int,
+) -> str:
+    """Writes the resource row of `version` from the manifest row `meta`, with the content `Metadata` holds
+    (spec 6.2, 6.9).
+
+    The uuid of the row is the uuid of the distribution's `Metadata` row, the same in every version. `title` and
+    `description` are the distribution's rendered texts, not the manifest cells: the export writes the distribution's
+    translation, which the import fills with `meta.title` or the dataset's (spec 6.9). The text goes in the language
+    the import runs in, as `_load_model_element`. Returns the uuid of the row.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    title = meta.title or dataset_meta.title or meta.name or ""
+    description = distribution.safe_translation_getter("description", any_language=True) or ""
+    values = {
+        "name": meta.name or "",
+        "uri": meta.uri or "",
+        "type": meta.type or "",
+        "ref": meta.ref or "",
+        "source": meta.source or "",
+        "prepare": meta.prepare or "",
+        "level_given": meta.level_given,
+        "access": _get_access(_parse_access(meta.access)),
+        "title": {language: title},
+        "description": {language: description},
+    }
+    if not VersionElement.objects.filter(version=version, uuid=metadata.uuid).exists():
+        add_element(version, DistributionElement, values, index=index, element_uuid=metadata.uuid)
+    else:
+        row = edit_element(version, metadata.uuid, values, index=index)
+        if row.index != index:
+            reorder(version, metadata.uuid, index)
+    return metadata.uuid
+
+
+def _remove_stale_distribution_rows(dataset: Dataset, version: Version, loaded: set[str]) -> None:
+    """Removes the resource rows of `version` whose distribution has no `Metadata` row in it any more (spec 6.2).
+
+    A distribution the import no longer has keeps its legacy row and its `Metadata`, so the render still shows it; only
+    the rows of distributions that lost their `Metadata` row (a model re-linking, `Model.save`) go.
+    """
+    kept = (
+        set(
+            Metadata.objects.filter(
+                content_type=ContentType.objects.get_for_model(DatasetDistribution),
+                dataset=dataset,
+                metadata_version=version,
+            ).values_list("uuid", flat=True)
+        )
+        | loaded
+    )
+    for row in _current_rows(version, DistributionElement, DistributionElement.objects.all()):
+        if row.uuid not in kept:
+            delete_element(version, row.uuid)
 
 
 def _create_distribution_with_status_update(

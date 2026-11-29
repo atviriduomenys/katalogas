@@ -35,6 +35,7 @@ from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import build_manifest, run_manifest_job
 from vitrina.structure.models import (
     DatasetHeader,
+    DistributionElement,
     EnumElement,
     EnumItemElement,
     Manifest,
@@ -208,7 +209,8 @@ def test_build_writes_each_own_rows_implied_from_the_document():
 def test_deleted_row_has_null_implied_and_a_dependency_has_no_row():
     version = _version(*BASIC)
     _own_rows(version, render_manifest(version))
-    # The header, prefix, model, property and enum rows are real (tasks 26-29, 32); the other own rows are stand-ins.
+    # The header, prefix, model, property, enum and resource rows are real (tasks 26-29, 32, 34); the other own rows
+    # are stand-ins.
     real = [
         ContentType.objects.get_for_model(DatasetHeader),
         ContentType.objects.get_for_model(PrefixElement),
@@ -216,6 +218,7 @@ def test_deleted_row_has_null_implied_and_a_dependency_has_no_row():
         ContentType.objects.get_for_model(PropertyElement),
         ContentType.objects.get_for_model(EnumElement),
         ContentType.objects.get_for_model(EnumItemElement),
+        ContentType.objects.get_for_model(DistributionElement),
     ]
     deleted = VersionElement.objects.filter(version=version).exclude(element_type__in=real).order_by("index").first()
     VersionElement.objects.filter(pk=deleted.pk).update(current_id=None, index=None)

@@ -902,6 +902,33 @@ class ModelScopeElement(Element, TranslatableModel):
         verbose_name = _("Srities elementas")
 
 
+class DistributionElement(Element, TranslatableModel):
+    """The resource row of a version, stored per variation (spec 6.2, task 34). Values are the CSV strings, as
+    ModelElement.
+
+    The row's uuid is the uuid of the distribution's `Metadata` row, the same in every version. The dataset is
+    `Version.object`, reached through `VersionElement.version`; the legacy `DatasetDistribution.dataset` FK stays,
+    nullable. `title` and `description` hold the distribution's rendered texts, not the manifest cells: the export
+    writes the distribution's translation (`_resource_to_tabular`). `status`, `visibility`, `eli` and `count` are not
+    stored: the reader gives none of them to a resource row (spec 6.9).
+    """
+
+    translations = TranslatedFields(
+        title=models.TextField(_("Pavadinimas"), blank=True, default=""),
+        description=models.TextField(_("Aprašymas"), blank=True, default=""),
+    )
+    level_given = models.IntegerField(_("Duotas brandos lygis"), null=True, blank=True)
+    type = models.CharField(_("Tipas"), max_length=255, blank=True, default="")
+    ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
+    source = models.CharField(_("Šaltinis"), max_length=255, blank=True, default="")
+    prepare = models.CharField(_("Formulė"), max_length=255, blank=True, default="")
+    access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "distribution_element"
+        verbose_name = _("Pateikties elementas")
+
+
 class VersionElement(models.Model):
     """One row per element per version (spec 6.2). `current` and `previous` point to the concrete child tables."""
 

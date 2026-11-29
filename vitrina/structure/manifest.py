@@ -1,9 +1,9 @@
 """Own rows of a version as a Spinta `simple` document (spec 6.5). No CSV: `datasets_to_tabular` is not used.
 
 Elements are numbered in the order of the CSV that `datasets_to_tabular` writes, so that `copy(doc, "csv")` gives
-the same table. The header, the prefixes, the models, the bases, the scopes, the properties, the enum items and the param
-items are read from `VersionElement`; the other element types are read from `Metadata` until tasks 34-35. The index of
-each such row is the number written here (spec 6.5, 6.9).
+the same table. The header, the prefixes, the models, the bases, the scopes, the properties, the enum items, the param
+items and the resources are read from `VersionElement`; the comments are still read from `Metadata` until task 35-0-1.
+The index of each such row is the number written here (spec 6.5, 6.9).
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from vitrina.structure.models import (
     Base,
     BaseElement,
     DatasetHeader,
+    DistributionElement,
     EnumElement,
     EnumItemElement,
     Metadata,
@@ -309,13 +310,29 @@ class _Renderer:
         return _order_key(self._first(distribution.metadata), distribution.pk)
 
     def _resource(self, distribution: DatasetDistribution, dataset: Ref) -> Ref | None:
+        """The resource row of `distribution`, in index order (spec 6.2, task 34). The content is read from
+        `DistributionElement` when the row exists; a distribution created outside the import has its `Metadata` row
+        but no element, so its cells fall back to the legacy read (spec 6.9)."""
         ref = None
         if meta := self._first(distribution.metadata):
-            ref = self._add(
-                "resource",
-                _child(dataset, meta.name),
-                dataset,
-                {
+            row = self._resource_row(meta.uuid)
+            if row is not None:
+                element = row.current
+                name = element.name
+                cells = {
+                    "id": element.uuid,
+                    "source": element.source,
+                    "prepare": element.prepare,
+                    "type": element.type,
+                    "ref": element.ref,
+                    "level": element.level_given,
+                    "access": element.access,
+                    "title": element.safe_translation_getter("title", any_language=True) or "",
+                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                }
+            else:
+                name = meta.name
+                cells = {
                     "id": meta.uuid,
                     "source": meta.source,
                     "prepare": meta.prepare,
@@ -325,13 +342,23 @@ class _Renderer:
                     "access": _access(meta.access),
                     "title": distribution.title,
                     "description": distribution.description,
-                },
-            )
+                }
+            ref = self._add("resource", _child(dataset, name), dataset, cells)
+            if row is not None:
+                self.indexed.append((row, self.index))
             self._params(meta.uuid, ref)
-        if ref is not None:
             # Comments need an element to hang on, so a resource without its own metadata has none.
             self._comments(distribution, ref)
         return ref
+
+    def _resource_row(self, uuid: str) -> VersionElement | None:
+        """The resource row of the version whose uuid is `uuid`, or None (spec 6.2, task 34)."""
+        return VersionElement.objects.filter(
+            version=self.version,
+            element_type=_ct(DistributionElement),
+            uuid=uuid,
+            current_id__isnull=False,
+        ).first()
 
     def _base_row(self, model_uuid: str) -> VersionElement | None:
         """The base row of the model `model_uuid` in the version, if it has one (spec 6.2, task 31)."""

@@ -69,6 +69,7 @@ from vitrina.structure.models import (
     ParamItemElement,
     BaseElement,
     PrefixElement,
+    ModelScopeElement,
     Version,
     VersionStatus,
     MetadataVersion,
@@ -1724,7 +1725,15 @@ def _load_models(
                 owner_uuid=metadata.uuid,
                 index=index,
             )
-            _load_scopes(dataset, meta.scopes, model, metadata_version, metadata_cache=local_cache)
+            _load_scopes(
+                dataset,
+                meta.scopes,
+                model,
+                metadata_version,
+                metadata_cache=local_cache,
+                model_uuid=metadata.uuid,
+                index=index,
+            )
             loaded_property_uuids |= _load_properties(
                 dataset,
                 meta,
@@ -1750,6 +1759,7 @@ def _load_models(
     for row in list(stale):
         _remove_param_rows(metadata_version, row.uuid, set(), set())
         _remove_base_rows(metadata_version, row.uuid)
+        _remove_scope_rows(metadata_version, row.uuid, set())
         delete_element(metadata_version, row.uuid)
     # A property of a model that is gone, or no longer in the import, is removed with it, and so are its enums (spec 6.2).
     stale = VersionElement.objects.filter(
@@ -1800,8 +1810,17 @@ def _load_scopes(
     model: Model,
     metadata_version: Version,
     metadata_cache: MetadataCache = None,
+    *,
+    model_uuid: str,
+    index: _ProvisionalIndex,
 ) -> None:
+    """Writes the scopes of `model`: the legacy rows and the `ModelScopeElement` rows (spec 6.2, task 33).
+
+    `model_uuid` is the uuid of the model in the version. The scope rows the import no longer has are removed, also when
+    it has no scope at all.
+    """
     if not scopes:
+        _remove_scope_rows(metadata_version, model_uuid, set())
         return
 
     scope_ct = ContentType.objects.get_for_model(ModelScope)
@@ -1832,6 +1851,7 @@ def _load_scopes(
                 break
 
     loaded_scopes = []
+    loaded_element_uuids: set[str] = set()
 
     for order, meta in enumerate(scopes, 1):
         if not meta.id and meta.ref:
@@ -1841,14 +1861,56 @@ def _load_scopes(
                 meta.id = existing_metadata.uuid
 
         scope_obj = ModelScope(model=model, metadata_version=metadata_version)
-        scope_obj, _ = _create_or_update_metadata(
+        scope_obj, metadata = _create_or_update_metadata(
             dataset, meta, scope_obj, order, metadata_version=metadata_version, metadata_cache=local_cache
         )
         loaded_scopes.append(scope_obj)
+        # A scope with no ref has no element: the document cannot name it (spec 6.5).
+        if (meta.ref or "").strip():
+            loaded_element_uuids.add(
+                _load_scope_element(metadata_version, meta, metadata.uuid, model_uuid, index.take())
+            )
 
     removed_scope_ids = [scope.pk for scope in set(existing_scopes) - set(loaded_scopes)]
     if removed_scope_ids:
         ModelScope.objects.filter(pk__in=removed_scope_ids).delete()
+    _remove_scope_rows(metadata_version, model_uuid, loaded_element_uuids)
+
+
+def _load_scope_element(version: Version, meta: struct.Scope, uuid_: str, model_uuid: str, index: int) -> str:
+    """Writes the scope row of `version` from the manifest row `meta`, with the content `Metadata` holds (spec 6.2, 6.9).
+
+    The text goes in the language the import runs in, as `_load_model_element`. Returns the uuid of the row.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    values = {
+        "name": meta.name or "",
+        "uri": meta.uri or "",
+        "model_uuid": model_uuid,
+        "level_given": meta.level_given,
+        "ref": meta.ref or "",
+        "prepare": meta.prepare or "",
+        "access": _get_access(_parse_access(meta.access)),
+        "title": {language: meta.title or ""},
+        "description": {language: meta.description or ""},
+    }
+    if not VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        add_element(version, ModelScopeElement, values, index=index, element_uuid=uuid_)
+    else:
+        row = edit_element(version, uuid_, values, index=index)
+        if row.index != index:
+            reorder(version, uuid_, index)
+    return uuid_
+
+
+def _remove_scope_rows(version: Version, model_uuid: str, loaded: set[str]) -> None:
+    """Removes the scope rows of `model_uuid` in `version` that the import no longer has (spec 6.2).
+
+    With no loaded uuids, every scope of the model is removed, as when the model itself is removed.
+    """
+    for row in _current_rows(version, ModelScopeElement, ModelScopeElement.objects.filter(model_uuid=model_uuid)):
+        if row.uuid not in loaded:
+            delete_element(version, row.uuid)
 
 
 def _load_properties(

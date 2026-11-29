@@ -1,9 +1,9 @@
 """Own rows of a version as a Spinta `simple` document (spec 6.5). No CSV: `datasets_to_tabular` is not used.
 
 Elements are numbered in the order of the CSV that `datasets_to_tabular` writes, so that `copy(doc, "csv")` gives
-the same table. The header, the prefixes, the models, the bases, the properties, the enum items and the param items
-are read from `VersionElement`; the other element types are read from `Metadata` until tasks 33-35. The index of each
-such row is the number written here (spec 6.5, 6.9).
+the same table. The header, the prefixes, the models, the bases, the scopes, the properties, the enum items and the param
+items are read from `VersionElement`; the other element types are read from `Metadata` until tasks 34-35. The index of
+each such row is the number written here (spec 6.5, 6.9).
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from vitrina.structure.models import (
     Metadata,
     Model,
     ModelElement,
-    ModelScope,
+    ModelScopeElement,
     ParamElement,
     ParamItemElement,
     PrefixElement,
@@ -412,7 +412,7 @@ class _Renderer:
                 self.elements["model"][ref[1]]["base"] = base_ref[1]
             self._comments(model, ref)
             self._params(row.uuid, ref)
-            self._scopes(model, ref)
+            self._scopes(row.uuid, ref)
             self._properties(model, ref, row.uuid)
 
     def _legacy_models(self) -> dict[str, Model]:
@@ -423,21 +423,22 @@ class _Renderer:
                 found[meta.uuid] = model
         return found
 
-    def _scopes(self, model: Model, model_ref: Ref) -> None:
-        for scope in ModelScope.objects.filter(model=model, metadata_version=self.version).order_by("pk"):
-            if meta := self._first(scope.metadata):
-                self._add(
-                    "scope",
-                    _child(model_ref, meta.ref or ""),
-                    model_ref,
-                    {
-                        "id": meta.uuid,
-                        "prepare": meta.prepare,
-                        "title": meta.title,
-                        "description": meta.description,
-                        "eli": meta.eli,
-                    },
-                )
+    def _scopes(self, model_uuid: str, model_ref: Ref) -> None:
+        """The scope rows of a model, in index order (spec 6.2, task 33). They are read from `ModelScopeElement`."""
+        for row in self._rows(ModelScopeElement, ModelScopeElement.objects.filter(model_uuid=model_uuid)):
+            element = row.current
+            self._add(
+                "scope",
+                _child(model_ref, element.ref),
+                model_ref,
+                {
+                    "id": element.uuid,
+                    "prepare": element.prepare,
+                    "title": element.safe_translation_getter("title", any_language=True) or "",
+                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                },
+            )
+            self.indexed.append((row, self.index))
 
     def _properties(self, model: Model, model_ref: Ref, model_uuid: str) -> None:
         """The property rows of the model, in index order. The content is read from `PropertyElement`; the enums, comments

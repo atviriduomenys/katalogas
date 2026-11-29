@@ -877,6 +877,31 @@ class PrefixElement(Element, TranslatableModel):
         verbose_name = _("Prefikso elementas")
 
 
+class ModelScopeElement(Element, TranslatableModel):
+    """The scope of a model in a version, stored per variation (spec 6.2, task 33). Values are the CSV strings, as
+    ModelElement.
+
+    `model_uuid` is the parent link: the uuid of the model the scope is in, resolved in a version through
+    `VersionElement.uuid`. Not an FK to a model variation, so editing a scope forks no model (spec 6.2). `name` is the
+    scope's `ref`, as the reader gives it. `source`, `status`, `visibility`, `eli` and `count` are not stored: the reader
+    gives none of them to a scope row (spec 6.9).
+    """
+
+    translations = TranslatedFields(
+        title=models.TextField(_("Pavadinimas"), blank=True, default=""),
+        description=models.TextField(_("Aprašymas"), blank=True, default=""),
+    )
+    model_uuid = models.CharField(_("Modelio id"), max_length=255, blank=True, default="", db_index=True)
+    level_given = models.IntegerField(_("Duotas brandos lygis"), null=True, blank=True)
+    ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
+    prepare = models.CharField(_("Formulė"), max_length=255, blank=True, default="")
+    access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "model_scope_element"
+        verbose_name = _("Srities elementas")
+
+
 class VersionElement(models.Model):
     """One row per element per version (spec 6.2). `current` and `previous` point to the concrete child tables."""
 
@@ -1003,7 +1028,8 @@ class MetadataVersion(models.Model):
 
 
 class ModelScope(models.Model):
-    model = models.ForeignKey(Model, models.CASCADE, related_name="model_scopes")
+    # Null for the rows the element code writes: they link to the model by `ModelScopeElement.model_uuid` (spec 6.2).
+    model = models.ForeignKey(Model, models.CASCADE, related_name="model_scopes", null=True, blank=True)
     metadata = GenericRelation("Metadata")
     metadata_version = models.ForeignKey("Version", models.CASCADE, verbose_name=_("Versija"))
 

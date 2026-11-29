@@ -65,6 +65,8 @@ from vitrina.structure.models import (
     PropertyElement,
     EnumElement,
     EnumItemElement,
+    ParamElement,
+    ParamItemElement,
     Version,
     VersionStatus,
     MetadataVersion,
@@ -90,6 +92,14 @@ ENUM_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://data.gov.lt/katalogas/e
 
 def enum_uuid(owner_uuid: str, name: str) -> str:
     return str(uuid.uuid5(ENUM_NAMESPACE, json.dumps([owner_uuid, name])))
+
+
+# The namespace of param uuids (spec 6.2, task 30). As for enum lists, a param's uuid is its owner's uuid and its name.
+PARAM_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://data.gov.lt/katalogas/param")
+
+
+def param_uuid(owner_uuid: str, name: str) -> str:
+    return str(uuid.uuid5(PARAM_NAMESPACE, json.dumps([owner_uuid, name])))
 
 
 class _ProvisionalIndex:
@@ -1123,7 +1133,15 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 owner_uuid=metadata.uuid,
                 index=index,
             )
-            _load_params(dataset, meta.params, dataset, metadata_version, metadata_cache=metadata_cache)
+            _load_params(
+                dataset,
+                meta.params,
+                dataset,
+                metadata_version,
+                metadata_cache=metadata_cache,
+                owner_uuid=metadata.uuid,
+                index=index,
+            )
             _load_comments(
                 dataset,
                 meta.comments,
@@ -1133,7 +1151,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 metadata_cache=metadata_cache,
             )
             _load_models(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
-            _link_distributions(meta, dataset, metadata_version, metadata_cache=metadata_cache)
+            _link_distributions(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
             _link_models(dataset, meta, metadata_version, metadata_cache=metadata_cache)
             loaded_metadata.append(metadata)
             loaded_headers.add(_load_dataset_header(metadata_version, dataset, meta))
@@ -1445,7 +1463,14 @@ def _load_params(
     obj: Union[Dataset, Model, DatasetDistribution],
     metadata_version: Version,
     metadata_cache: MetadataCache = None,
+    *,
+    owner_uuid: str,
+    index: _ProvisionalIndex,
 ):
+    """Writes the params of `obj`: the legacy rows and the `ParamElement` and `ParamItemElement` rows (spec 6.2, task 30).
+
+    `owner_uuid` is the uuid of `obj` in the version. A param gets a row only when one of its items is written.
+    """
     ct = ContentType.objects.get_for_model(obj)
     param_ct = ContentType.objects.get_for_model(ParamItem)
 
@@ -1453,6 +1478,8 @@ def _load_params(
     existing_param_map = {p.name: p for p in existing_params_qs}
 
     loaded_params = []
+    loaded_param_uuids: set[str] = set()
+    loaded_item_uuids: set[str] = set()
 
     for name, param_items in params.items():
         param = existing_param_map.get(name)
@@ -1460,6 +1487,10 @@ def _load_params(
             param = Param.objects.create(
                 name=name, content_type=ct, object_id=obj.pk, metadata_version=metadata_version
             )
+
+        element_uuid = param_uuid(owner_uuid, name)
+        if any(not meta.errors for meta in param_items):
+            loaded_param_uuids.add(_load_param_element(metadata_version, name, owner_uuid, element_uuid, index.take()))
 
         existing_param_items = list(
             ParamItem.objects.filter(param=param, metadata_version=metadata_version).prefetch_related("metadata")
@@ -1512,6 +1543,9 @@ def _load_params(
                     dataset, meta, param_item, order, metadata_version=metadata_version, metadata_cache=local_cache
                 )
                 loaded_param_items.append(param_item)
+                loaded_item_uuids.add(
+                    _load_param_item_element(metadata_version, meta, metadata.uuid, element_uuid, index.take())
+                )
 
         loaded_params.append(param)
 
@@ -1525,6 +1559,7 @@ def _load_params(
     if removed_param_ids:
         ParamItem.objects.filter(param_id__in=removed_param_ids).delete()
         Param.objects.filter(pk__in=removed_param_ids).delete()
+    _remove_param_rows(metadata_version, owner_uuid, loaded_param_uuids, loaded_item_uuids)
 
 
 def _load_models(
@@ -1607,7 +1642,15 @@ def _load_models(
                 existing_comments=existing_comments_by_object_id.get(model.pk, []),
                 metadata_cache=local_cache,
             )
-            _load_params(dataset, meta.params, model, metadata_version, metadata_cache=local_cache)
+            _load_params(
+                dataset,
+                meta.params,
+                model,
+                metadata_version,
+                metadata_cache=local_cache,
+                owner_uuid=metadata.uuid,
+                index=index,
+            )
             _load_scopes(dataset, meta.scopes, model, metadata_version, metadata_cache=local_cache)
             loaded_property_uuids |= _load_properties(
                 dataset,
@@ -1632,6 +1675,7 @@ def _load_models(
         current_id__isnull=False,
     ).exclude(uuid__in=loaded_model_uuids)
     for row in list(stale):
+        _remove_param_rows(metadata_version, row.uuid, set(), set())
         delete_element(metadata_version, row.uuid)
     # A property of a model that is gone, or no longer in the import, is removed with it, and so are its enums (spec 6.2).
     stale = VersionElement.objects.filter(
@@ -1919,6 +1963,67 @@ def _load_enum_item_element(version: Version, meta: struct.Enum, uuid_: str, lis
         if row.index != index:
             reorder(version, uuid_, index)
     return uuid_
+
+
+def _load_param_element(version: Version, name: str, owner_uuid: str, uuid_: str, index: int) -> str:
+    """Writes the param row of `version` (spec 6.2, task 30). Its content is `name`, and `owner_uuid` links it to its
+    dataset, model or resource. The index is provisional: a param is not a row of the document, so `render_manifest` sets
+    it to null. Returns the uuid of the param.
+    """
+    values = {"name": name, "owner_uuid": owner_uuid}
+    if not VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        add_element(version, ParamElement, values, index=index, element_uuid=uuid_)
+    else:
+        edit_element(version, uuid_, values, index=index)
+    return uuid_
+
+
+def _load_param_item_element(version: Version, meta: struct.Param, uuid_: str, param_uuid_: str, index: int) -> str:
+    """Writes the param item row of `version` from the manifest row `meta`, with the content `Metadata` holds (spec 6.2,
+    task 30). `param_uuid_` is the parent link. Returns the uuid of the row.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    status = _get_status(meta.status)
+    values = {
+        "name": meta.name or "",
+        "uri": meta.uri or "",
+        "param_uuid": param_uuid_,
+        "ref": meta.ref or "",
+        "source": meta.source or "",
+        "prepare": meta.prepare or "",
+        "level_given": meta.level_given,
+        "count": meta.count,
+        "status": status.codename if status else "",
+        "access": _get_access(_parse_access(meta.access)),
+        "visibility": _get_visibility(_parse_visibility(meta.visibility)),
+        "eli": meta.eli or "",
+        "title": {language: meta.title or ""},
+        "description": {language: meta.description or ""},
+    }
+    if not VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        add_element(version, ParamItemElement, values, index=index, element_uuid=uuid_)
+    else:
+        row = edit_element(version, uuid_, values, index=index)
+        if row.index != index:
+            reorder(version, uuid_, index)
+    return uuid_
+
+
+def _remove_param_rows(version: Version, owner_uuid: str, loaded_params: set[str], loaded_items: set[str]) -> None:
+    """Removes the params of `owner_uuid` in `version`, and their items, that the import no longer has (spec 6.2).
+
+    With no loaded uuids, every param of the owner is removed, as when the owner itself is removed.
+    """
+    params = _current_rows(version, ParamElement, ParamElement.objects.filter(owner_uuid=owner_uuid))
+    items = _current_rows(
+        version, ParamItemElement, ParamItemElement.objects.filter(param_uuid__in=[r.uuid for r in params])
+    )
+    for row in items:
+        if row.uuid not in loaded_items:
+            delete_element(version, row.uuid)
+    for row in params:
+        if row.uuid not in loaded_params:
+            delete_element(version, row.uuid)
 
 
 def _remove_enum_rows(version: Version, owner_uuid: str, loaded_lists: set[str], loaded_items: set[str]) -> None:
@@ -2232,10 +2337,14 @@ def _link_distributions(
     dataset: Dataset,
     metadata_version: Version,
     metadata_cache: MetadataCache = None,
+    *,
+    index: _ProvisionalIndex,
 ):
     """Link distribution metadata to dataset distributions."""
     if dataset_meta.resources:
-        _link_resource_distributions(dataset_meta, dataset, metadata_version, metadata_cache=metadata_cache)
+        _link_resource_distributions(
+            dataset_meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index
+        )
 
 
 def _link_resource_distributions(
@@ -2243,6 +2352,8 @@ def _link_resource_distributions(
     dataset: Dataset,
     metadata_version: Version,
     metadata_cache: MetadataCache = None,
+    *,
+    index: _ProvisionalIndex,
 ):
     """Link each resource as a separate distribution."""
     distribution_content_type = ContentType.objects.get_for_model(DatasetDistribution)
@@ -2320,7 +2431,15 @@ def _link_resource_distributions(
             metadata_cache=metadata_cache,
         )
 
-        _load_params(dataset, resource_meta.params, distribution, metadata_version, metadata_cache=metadata_cache)
+        _load_params(
+            dataset,
+            resource_meta.params,
+            distribution,
+            metadata_version,
+            metadata_cache=metadata_cache,
+            owner_uuid=metadata.uuid,
+            index=index,
+        )
         _clean_errors(distribution)
         _load_comments(
             dataset,

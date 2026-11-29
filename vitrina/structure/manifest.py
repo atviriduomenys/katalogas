@@ -1,8 +1,9 @@
 """Own rows of a version as a Spinta `simple` document (spec 6.5). No CSV: `datasets_to_tabular` is not used.
 
 Elements are numbered in the order of the CSV that `datasets_to_tabular` writes, so that `copy(doc, "csv")` gives
-the same table. The header, the models, the properties and the enum items are read from `VersionElement`; the other element
-types are read from `Metadata` until tasks 30-35. The index of each such row is the number written here (spec 6.5, 6.9).
+the same table. The header, the models, the properties, the enum items and the param items are read from `VersionElement`;
+the other element types are read from `Metadata` until tasks 31-35. The index of each such row is the number written here
+(spec 6.5, 6.9).
 """
 
 from __future__ import annotations
@@ -27,8 +28,8 @@ from vitrina.structure.models import (
     Model,
     ModelElement,
     ModelScope,
-    Param,
-    ParamItem,
+    ParamElement,
+    ParamItemElement,
     Prefix,
     Property,
     PropertyElement,
@@ -93,7 +94,7 @@ class _Renderer:
         dataset = self._dataset()
         self._prefixes(self.dataset, dataset)
         self._enums(self.header_uuid, dataset, named=True)
-        self._params(self.dataset, dataset)
+        self._params(self.header_uuid, dataset)
         self._resources_without_models(dataset)
         self._models(dataset)
         doc: dict[str, Any] = {
@@ -241,31 +242,43 @@ class _Renderer:
             ).order_by(F("index").asc(nulls_last=True), "pk")
         )
 
-    def _params(self, obj: Any, owner: Ref) -> None:
-        params = Param.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
-        for param in params.order_by("pk"):
-            items = ParamItem.objects.filter(param=param, metadata_version=self.version).order_by("pk")
-            head: Ref | None = None
-            continuation = 1
-            for _item, meta in self._with_metadata(items):
-                cells = {
-                    "id": meta.uuid,
-                    "source": meta.source,
-                    "prepare": meta.prepare,
-                    "access": _access(meta.access),
-                    "title": meta.title,
-                    "description": meta.description,
-                    "status": _status(meta.status),
-                    "visibility": _visibility(meta.visibility),
-                    "eli": meta.eli,
-                    "count": meta.count,
-                }
-                if head is None:
-                    # A param keeps its `type` keyword in `given`, as the table reads it (exchange 4.5).
-                    head = self._add("param", _child(owner, param.name), owner, {"type": "param", **cells})
-                else:
-                    continuation += 1
-                    self._add("append", f"{head[1]}#{continuation}", head, cells)
+    def _params(self, owner_uuid: str, owner: Ref) -> None:
+        """The param items of an owner (the dataset, a model or a resource), in index order (spec 6.2, task 30).
+
+        The params are read from `ParamElement` and `ParamItemElement`. The first item of a param is its head row, with the
+        `param` type, and the others are continuation rows, as the table reads them.
+        """
+        params = self._rows(ParamElement, ParamElement.objects.filter(owner_uuid=owner_uuid))
+        names = {row.uuid: row.current.name for row in params}
+        # A param is not a row of the document, so its index is null (spec 6.2).
+        self.indexed.extend((row, None) for row in params)
+        items = self._rows(ParamItemElement, ParamItemElement.objects.filter(param_uuid__in=list(names)))
+        heads: dict[str, Ref] = {}
+        continuation: dict[str, int] = {}
+        for row in items:
+            element = row.current
+            cells = {
+                "id": element.uuid,
+                "source": element.source,
+                "prepare": element.prepare,
+                "access": element.access,
+                "title": element.safe_translation_getter("title", any_language=True) or "",
+                "description": element.safe_translation_getter("description", any_language=True) or "",
+                "status": element.status,
+                "visibility": element.visibility,
+                "eli": element.eli,
+                "count": element.count,
+            }
+            if element.param_uuid not in heads:
+                # A param keeps its `type` keyword in `given`, as the table reads it (exchange 4.5).
+                heads[element.param_uuid] = self._add(
+                    "param", _child(owner, names[element.param_uuid]), owner, {"type": "param", **cells}
+                )
+            else:
+                head = heads[element.param_uuid]
+                continuation[element.param_uuid] = continuation.get(element.param_uuid, 1) + 1
+                self._add("append", f"{head[1]}#{continuation[element.param_uuid]}", head, cells)
+            self.indexed.append((row, self.index))
 
     def _resources_without_models(self, dataset: Ref) -> None:
         with_models = Model.objects.filter(
@@ -297,7 +310,7 @@ class _Renderer:
                     "description": distribution.description,
                 },
             )
-            self._params(distribution, ref)
+            self._params(meta.uuid, ref)
         if ref is not None:
             # Comments need an element to hang on, so a resource without its own metadata has none.
             self._comments(distribution, ref)
@@ -368,7 +381,7 @@ class _Renderer:
                 # The model's `base` key is the path of its base element (spec 6.9).
                 self.elements["model"][ref[1]]["base"] = base_ref[1]
             self._comments(model, ref)
-            self._params(model, ref)
+            self._params(row.uuid, ref)
             self._scopes(model, ref)
             self._properties(model, ref, row.uuid)
 

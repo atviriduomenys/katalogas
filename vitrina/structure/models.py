@@ -522,8 +522,10 @@ class Param(models.Model):
         ContentType,
         models.CASCADE,
         verbose_name=_("Objekto tipas"),
+        null=True,
+        blank=True,
     )
-    object_id = models.PositiveIntegerField(_("Objekto id"))
+    object_id = models.PositiveIntegerField(_("Objekto id"), null=True, blank=True)
     object = GenericForeignKey("content_type", "object_id")
 
     metadata = GenericRelation("Metadata")
@@ -539,7 +541,7 @@ class Param(models.Model):
 
 
 class ParamItem(models.Model):
-    param = models.ForeignKey(Param, models.CASCADE, verbose_name=_("Parametras"))
+    param = models.ForeignKey(Param, models.CASCADE, verbose_name=_("Parametras"), null=True, blank=True)
 
     metadata = GenericRelation("Metadata")
     objects = models.Manager()
@@ -778,6 +780,49 @@ class EnumItemElement(Element, TranslatableModel):
     class Meta:
         db_table = "enum_item_element"
         verbose_name = _("Pasirinkimo elementas")
+
+
+class ParamElement(Element):
+    """The param of a version, stored per variation (spec 6.2, task 30).
+
+    The param has no content of its own: `name` is the param's name. `owner_uuid` is the uuid of the dataset header, the
+    model or the resource the param is in. Its uuid is derived from the owner and the name (`param_uuid` in services). It
+    is not a row of the document, so its index is null.
+    """
+
+    owner_uuid = models.CharField(_("Savininko id"), max_length=255, blank=True, default="", db_index=True)
+
+    class Meta:
+        db_table = "param_element"
+        verbose_name = _("Parametro elementas")
+
+
+class ParamItemElement(Element, TranslatableModel):
+    """The item row of a param in a version, stored per variation (spec 6.2, task 30). Values are the CSV strings, as
+    EnumItemElement.
+
+    `param_uuid` is the parent link: the uuid of the param the item is in, resolved in a version through
+    `VersionElement.uuid`. Not an FK to a param variation, so editing an item forks no param (spec 6.2).
+    """
+
+    translations = TranslatedFields(
+        title=models.TextField(_("Pavadinimas"), blank=True, default=""),
+        description=models.TextField(_("Aprašymas"), blank=True, default=""),
+    )
+    param_uuid = models.CharField(_("Parametro id"), max_length=255, blank=True, default="", db_index=True)
+    level_given = models.IntegerField(_("Duotas brandos lygis"), null=True, blank=True)
+    ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
+    source = models.CharField(_("Šaltinis"), max_length=255, blank=True, default="")
+    prepare = models.CharField(_("Formulė"), max_length=255, blank=True, default="")
+    status = models.CharField(_("Būsena"), max_length=255, blank=True, default="")
+    access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
+    visibility = models.CharField(_("Matomumas"), max_length=255, blank=True, default="")
+    eli = models.CharField(_("Europos teisės akto identifikatorius (ELI)"), max_length=500, blank=True, default="")
+    count = models.PositiveIntegerField(_("Eilučių kiekis"), null=True, blank=True)
+
+    class Meta:
+        db_table = "param_item_element"
+        verbose_name = _("Parametro dalies elementas")
 
 
 class VersionElement(models.Model):

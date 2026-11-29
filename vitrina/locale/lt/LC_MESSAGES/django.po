@@ -7124,3 +7124,47 @@ msgstr ""
 #: vitrina/resources/forms.py
 msgid "Pašalinti schemas"
 msgstr ""
+
+#: vitrina/api_example/services.py
+msgid "{number} įrašas nėra objektas."
+msgstr ""
+
+#: vitrina/api_example/services.py
+msgid "{number} įraše nenurodytas _type."
+msgstr ""
+
+#: vitrina/api_example/services.py
+msgid "{number} įrašas: modelis {model} nerastas duomenų rinkinio struktūroje."
+msgstr ""
+
+#: vitrina/api_example/services.py
+msgid "{number} įrašas ({model}): savybė {prop} nerasta modelyje."
+msgstr ""
+
+#: vitrina/api_example/services.py
+msgid "{number} įrašas ({model}): savybės {prop} reikšmė {value} neatitinka tipo {type}."
+msgstr ""
+
+#: vitrina/api_example/views.py
+msgid "Duomenų rinkinys neturi struktūros, pagal kurią būtų galima patikrinti pavyzdžius."
+msgstr ""
+
+#: vitrina/api_example/views.py
+msgid "Neteisingas YAML failas."
+msgstr ""
+
+#: vitrina/api_example/views.py
+msgid "Atnaujinimas sėkmingas."
+msgstr ""
+
+#: vitrina/api_example/views.py
+msgid "Jokių atnaujinimų nepastebėta."
+msgstr ""
+
+#: vitrina/api_example/views.py
+msgid "Naujas pavyzdinis failas sėkmingai pridėtas."
+msgstr ""
+
+#: vitrina/structure/templates/vitrina/structure/api.html
+msgid "Saugykloje šio modelio duomenų nėra, todėl rodomi duomenų teikėjo pateikti pavyzdiniai duomenys."
+msgstr ""

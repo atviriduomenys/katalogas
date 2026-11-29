@@ -46,6 +46,11 @@
        </div>
        <div>
            <h4 class="custom-title is-size-4-mobile">{% translate "Atsakymas" %}</h4>
+           {% if is_example_data %}
+           <div class="notification is-info is-light" id="example-data-notice">
+               {% translate "Saugykloje šio modelio duomenų nėra, todėl rodomi duomenų teikėjo pateikti pavyzdiniai duomenys." %}
+           </div>
+           {% endif %}
            {{ response|safe }}
        </div>
     </div>

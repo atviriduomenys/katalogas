@@ -7756,3 +7756,47 @@ msgstr "Sources"
 #: vitrina/resources/forms.py
 msgid "Pašalinti schemas"
 msgstr "Remove schemas"
+
+#: vitrina/api_example/services.py
+msgid "{number} įrašas nėra objektas."
+msgstr "Record {number} is not an object."
+
+#: vitrina/api_example/services.py
+msgid "{number} įraše nenurodytas _type."
+msgstr "Record {number} has no _type."
+
+#: vitrina/api_example/services.py
+msgid "{number} įrašas: modelis {model} nerastas duomenų rinkinio struktūroje."
+msgstr "Record {number}: model {model} is not in the structure of the dataset."
+
+#: vitrina/api_example/services.py
+msgid "{number} įrašas ({model}): savybė {prop} nerasta modelyje."
+msgstr "Record {number} ({model}): property {prop} is not in the model."
+
+#: vitrina/api_example/services.py
+msgid "{number} įrašas ({model}): savybės {prop} reikšmė {value} neatitinka tipo {type}."
+msgstr "Record {number} ({model}): value {value} of property {prop} does not match type {type}."
+
+#: vitrina/api_example/views.py
+msgid "Duomenų rinkinys neturi struktūros, pagal kurią būtų galima patikrinti pavyzdžius."
+msgstr "The dataset has no structure to check the examples against."
+
+#: vitrina/api_example/views.py
+msgid "Neteisingas YAML failas."
+msgstr "Invalid YAML file."
+
+#: vitrina/api_example/views.py
+msgid "Atnaujinimas sėkmingas."
+msgstr "Updated successfully."
+
+#: vitrina/api_example/views.py
+msgid "Jokių atnaujinimų nepastebėta."
+msgstr "No changes found."
+
+#: vitrina/api_example/views.py
+msgid "Naujas pavyzdinis failas sėkmingai pridėtas."
+msgstr "A new example file has been added."
+
+#: vitrina/structure/templates/vitrina/structure/api.html
+msgid "Saugykloje šio modelio duomenų nėra, todėl rodomi duomenų teikėjo pateikti pavyzdiniai duomenys."
+msgstr "The data store has no data of this model, so example data given by the data provider is shown."

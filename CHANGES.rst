@@ -4,6 +4,17 @@ Changes
 v 1.28.0 (current)
 ==================
 
+- Show the example data a data provider uploaded (YAML) on the model's "API" page (getall and getone)
+  when Saugykla has no data of the model, with a note that the data is an example.
+- Check uploaded example data against the latest structure version of the dataset: every record has
+  to name a model of the dataset in ``_type``, use only that model's properties and give values of
+  the property type (integer, number, boolean, string, date, datetime, ref). This replaces the
+  ``spinta getall`` call, which only checked the first model and read properties by their ``source``.
+- Fix the example upload page, which linked to the model data page without a structure version, and
+  say "Naujas pavyzdinis failas sėkmingai pridėtas." on the first upload.
+
+https://github.com/atviriduomenys/katalogas/issues/1371
+
 - Update ``authlib`` to 1.9.10, ``oauthlib`` to 4.0.1, ``joserfc`` to 1.8.0, ``soupsieve`` to 4.1.3 and
   ``certifi`` to 2026.11.20 to fix the open Dependabot alerts. Raise the Python floor to 3.11.5,
   because ``soupsieve`` 4 does not support older 3.11 releases.

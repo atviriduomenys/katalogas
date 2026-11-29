@@ -29,8 +29,9 @@ population: 305000
 
 
 def _dataset_with_city_model():
-    version = VersionFactory()
-    dataset = version.dataset
+    dataset = DatasetFactory()
+    # DatasetFactory already adds a version; a newer one becomes the latest structure version.
+    version = VersionFactory(dataset=dataset, version=dataset.latest_version().version + 1)
     model = ModelFactory(dataset=dataset, metadata_version=version)
     MetadataFactory(
         content_type=ContentType.objects.get_for_model(model),

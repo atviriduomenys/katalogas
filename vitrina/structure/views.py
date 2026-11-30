@@ -67,6 +67,7 @@ from vitrina.structure.models import (
     ParamItem,
     ParamItemElement,
     Param,
+    VersionElement,
     VersionStatus,
     UMLDiagram,
     UMLDiagramStatus,
@@ -76,7 +77,7 @@ from vitrina.structure.models import (
 )
 from vitrina.structure.models import Version as _Version
 from vitrina.structure.element_reads import element_child
-from vitrina.structure.element_rows import ModelRow, shown_model_rows
+from vitrina.structure.element_rows import ModelRow, shown_model_rows, shown_property_row_ids
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest_build import ManifestNotExportable, export_csv, ready_manifest, start_manifest_job
 from vitrina.structure.services import (
@@ -3157,7 +3158,7 @@ class DatasetStructureHistoryView(StructureMixin, PlanMixin, HistoryView):
     tabs_template_name = "vitrina/datasets/tabs.html"
 
     object: Dataset
-    models: List[Model]
+    models: List[ModelRow]
     can_manage_structure: bool
 
     def dispatch(self, request, *args, **kwargs):
@@ -3179,21 +3180,9 @@ class DatasetStructureHistoryView(StructureMixin, PlanMixin, HistoryView):
                 )
 
         self.can_manage_structure = has_perm(self.request.user, Action.STRUCTURE, Dataset, self.object)
-        allowed_visibilities = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
-        visibility_filter = Q(metadata__visibility__in=allowed_visibilities) | Q(metadata__visibility__isnull=True)
-        if self.can_manage_structure:
-            self.models = (
-                Model.objects.filter(dataset=self.object)
-                .filter(visibility_filter, metadata_version=self.metadata_version)
-                .order_by("metadata__name")
-            )
-        else:
-            self.models = (
-                Model.objects.annotate(access=Max("model_properties__metadata__access"))
-                .filter(dataset=self.object, access__gte=Metadata.PUBLIC, metadata_version=self.metadata_version)
-                .filter(visibility_filter)
-                .order_by("metadata__name")
-            )
+        self.models = _structure_models(
+            self.metadata_version, self.request.user, self.object, self.can_manage_structure
+        )
         return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
@@ -3267,32 +3256,21 @@ class DatasetStructureHistoryView(StructureMixin, PlanMixin, HistoryView):
             return reverse("dataset-structure-history-no-version", kwargs={"pk": self.kwargs.get("pk")})
 
     def get_history_objects(self):
-        model_ids = self.models.values_list("pk", flat=True)
         allowed_visibilities = get_allowed_visibilities(
             self.request.user, self.object, Action.VIEW, model_class=Property
         )
-        visibility_filter = Q(metadata__visibility__in=allowed_visibilities) | Q(metadata__visibility__isnull=True)
-        if self.can_manage_structure:
-            property_ids = (
-                Property.objects.filter(model__pk__in=model_ids, given=True)
-                .filter(visibility_filter)
-                .values_list("pk", flat=True)
-            )
-        else:
-            property_ids = (
-                Property.objects.filter(
-                    model__pk__in=model_ids,
-                    given=True,
-                    metadata__access__gte=Metadata.PUBLIC,
-                )
-                .filter(visibility_filter)
-                .values_list("pk", flat=True)
-            )
-
-        property_history_objects = Version.objects.get_for_model(Property).filter(object_id__in=list(property_ids))
-        model_history_objects = Version.objects.get_for_model(Model).filter(object_id__in=list(model_ids))
-        history_objects = property_history_objects | model_history_objects
-        return history_objects.order_by("-revision__date_created")
+        model_uuids = [model.uuid for model in self.models]
+        row_ids = [model.row.pk for model in self.models] + shown_property_row_ids(
+            self.metadata_version,
+            model_uuids,
+            allowed_visibilities,
+            public_only=not self.can_manage_structure,
+        )
+        return (
+            Version.objects.get_for_model(VersionElement)
+            .filter(object_id__in=row_ids)
+            .order_by("-revision__date_created")
+        )
 
 
 class ModelHistoryView(StructureMixin, PlanMixin, HistoryView):

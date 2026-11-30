@@ -17,27 +17,21 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% for param in params %}
-                        {% for param_item in param.paramitem_set.all %}
+                    {% for param, lines in params %}
+                        {% for line in lines %}
                             <tr>
+                                <td>{% if forloop.first %}{{ param.name }}{% endif %}</td>
+                                <td>{{ line.prepare }}</td>
+                                <td>{{ line.source }}</td>
+                                <td>{{ line.title }}</td>
+                                <td>{{ line.description | markdown | safe }}</td>
                                 <td>
-                                    {% if last_item.metadata.first.name and param_item.metadata.first.name and last_item.metadata.first.name != param_item.metadata.first.name %}
-                                        {{ param_item.metadata.first.name }}
-                                    {% elif not last_item %}
-                                        {{ param_item.metadata.first.name }}
-                                    {% endif %}
-                                </td>
-                                <td>{{ param_item.metadata.first.prepare }}</td>
-                                <td>{{ param_item.metadata.first.source }}</td>
-                                <td>{{ param_item.metadata.first.title }}</td>
-                                <td>{{ param_item.metadata.first.description | markdown | safe }}</td>
-                                <td>
-                                    {% if can_update or can_manage_structure %}
+                                    {% if forloop.first and params_resource and can_update or forloop.first and params_resource and can_manage_structure %}
                                         <div class="buttons is-right">
-                                            <a href="{%url 'param-update' dataset.pk param_item.pk %}" class="button is-link is-small">
+                                            <a href="{% url 'param-update' dataset.pk params_version.pk params_resource param.name %}" class="button is-link is-small">
                                                 {% translate "Redaguoti" %}
                                             </a>
-                                            <form method="post" action="{% url 'param-delete' dataset.pk param_item.pk %}">
+                                            <form method="post" action="{% url 'param-delete' dataset.pk params_version.pk params_resource param.name %}">
                                                 {% csrf_token %}
                                                 <button type="submit"
                                                         class="button is-link is-small"
@@ -49,7 +43,31 @@
                                     {% endif %}
                                 </td>
                             </tr>
-                            {% define param_item as last_item %}
+                        {% empty %}
+                            <tr>
+                                <td>{{ param.name }}</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td>
+                                    {% if params_resource and can_update or params_resource and can_manage_structure %}
+                                        <div class="buttons is-right">
+                                            <a href="{% url 'param-update' dataset.pk params_version.pk params_resource param.name %}" class="button is-link is-small">
+                                                {% translate "Redaguoti" %}
+                                            </a>
+                                            <form method="post" action="{% url 'param-delete' dataset.pk params_version.pk params_resource param.name %}">
+                                                {% csrf_token %}
+                                                <button type="submit"
+                                                        class="button is-link is-small"
+                                                        data-action="confirm" data-confirm-message="{% translate 'Ar tikrai norite ištrinti?' %}">
+                                                    {% translate "Ištrinti" %}
+                                                </button>
+                                            </form>
+                                        </div>
+                                    {% endif %}
+                                </td>
+                            </tr>
                         {% endfor %}
                     {% endfor %}
                 </tbody>
@@ -58,10 +76,9 @@
             <p>{% translate "Nėra parametrų." %}</p>
          {% endif %}
      </div>
-     {% if can_update or can_manage_structure %}
+     {% if params_resource and can_update or params_resource and can_manage_structure %}
         <div class="buttons is-right">
-            {% get_content_type object as content_type %}
-            <a href="{% url 'param-create' dataset.pk content_type.pk object.pk %}" class="button is-primary is-normal m-t-md is-size-6-mobile">
+            <a href="{% url 'param-create' dataset.pk params_version.pk params_resource %}" class="button is-primary is-normal m-t-md is-size-6-mobile">
                 {% translate "Naujas parametras" %}
             </a>
         </div>

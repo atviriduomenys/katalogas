@@ -34,6 +34,7 @@ from vitrina.structure.element_reads import (
     header_element,
     implied_of,
     model_elements,
+    param_element,
     param_lines,
     prefix_is_known,
     property_elements,
@@ -46,6 +47,7 @@ from vitrina.structure.services import (
     ServiceMemberConflict,
     check_member_conflict,
     enum_uuid,
+    param_line_values,
     open_draft_on,
     join_service,
     latest_released_version,
@@ -1396,23 +1398,39 @@ class PropertyForm(forms.ModelForm):
         return visibility
 
 
-class ParamForm(forms.ModelForm):
-    name = forms.CharField(label=_("Kodinis pavadinimas"))
-    prepare = forms.CharField(label=_("Formulė"), widget=forms.Textarea(attrs={"rows": 4}))
+def _param_lines(prepare: str) -> list[str]:
+    """The formulas of a param, one per non-empty line (spec 6.9)."""
+    return [line.strip() for line in prepare.splitlines() if line.strip()]
 
-    class Meta:
-        model = Metadata
-        fields = ("name", "source", "prepare", "title", "description")
+
+class ParamForm(forms.Form):
+    """A param of a resource: its name, its source, texts and formulas, one formula per line (spec 6.9; task 35-1-02f).
+
+    The lines are `ParamItemElement` rows; the form reads them from the element rows of `param_uuid`.
+    """
+
+    name = forms.CharField(label=_("Kodinis pavadinimas"))
+    source = forms.CharField(label=_("Šaltinis"), max_length=255, required=False)
+    prepare = forms.CharField(
+        label=_("Formulė"),
+        widget=forms.Textarea(attrs={"rows": 4}),
+        help_text=_("Kiekviena eilutė yra atskira formulė."),
+    )
+    title = forms.CharField(label=_("Pavadinimas"), required=False)
+    description = forms.CharField(label=_("Aprašymas"), required=False, widget=forms.Textarea(attrs={"rows": 2}))
 
     def __init__(
         self,
         *args,
         metadata_version: Version | None = None,
         param_uuid: str | None = None,
+        owner_uuid: str | None = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
-        instance = self.instance if self.instance and self.instance.pk else None
+        self.metadata_version = metadata_version
+        self.owner_uuid = owner_uuid
+        self.param_uuid = param_uuid
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "param-form"
@@ -1424,7 +1442,7 @@ class ParamForm(forms.ModelForm):
             Field("description", rows="2"),
             Submit(
                 "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
+                _("Redaguoti") if param_uuid else _("Sukurti"),
                 css_class="button is-primary",
             ),
         )
@@ -1461,15 +1479,23 @@ class ParamForm(forms.ModelForm):
                 )
             elif not name.isascii():
                 raise ValidationError(_("Kodiniame pavadinime gali būti naudojamos tik lotyniškos raidės."))
+            if self.metadata_version is not None and self.owner_uuid:
+                existing = param_element(self.metadata_version, self.owner_uuid, name)
+                if existing is not None and existing.uuid != self.param_uuid:
+                    raise ValidationError(_("Šis resurso parametras su tokiu pavadinimu jau yra."))
         return name
 
     def clean_prepare(self):
-        prepare = self.cleaned_data.get("prepare")
-        if prepare:
+        prepare = self.cleaned_data.get("prepare") or ""
+        for number, line in enumerate(_param_lines(prepare), 1):
+            if len(line) > 255:
+                raise ValidationError(_("Formulės %(line)s eilutė ilgesnė nei 255 simboliai.") % {"line": number})
             try:
-                spinta_adapter.parse_expression(prepare)
+                spinta_adapter.parse_expression(line)
             except ParseError as e:
-                raise ValidationError(e)
+                raise ValidationError(
+                    _("Formulės %(line)s eilutė neteisinga: %(error)s") % {"line": number, "error": e}
+                )
         return prepare
 
     def clean_description(self):
@@ -1481,6 +1507,15 @@ class ParamForm(forms.ModelForm):
             except Exception:
                 raise ValidationError(_("Aprašymas neatitinka Markdown formato."))
         return description
+
+    def line_values(self) -> list[dict]:
+        """The values of the lines to write, in order (spec 6.9)."""
+        return param_line_values(
+            _param_lines(self.cleaned_data["prepare"]),
+            source=self.cleaned_data.get("source") or "",
+            title=self.cleaned_data.get("title") or "",
+            description=self.cleaned_data.get("description") or "",
+        )
 
 
 class PublishForm(forms.ModelForm):

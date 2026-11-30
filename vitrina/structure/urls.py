@@ -164,19 +164,19 @@ urlpatterns = [
         name="object-data-table-data",  # not used
     ),
     path(
-        "datasets/<int:pk>/params/<int:content_type_id>/<int:object_id>/add/",
+        "datasets/<int:pk>/versions/<int:version_id>/resource/<str:resource>/params/add/",
         ParamCreateView.as_view(),
-        name="param-create",  # no way to navigate to
+        name="param-create",
     ),
     path(
-        "datasets/<int:pk>/params/<int:param_id>/change/",
+        "datasets/<int:pk>/versions/<int:version_id>/resource/<str:resource>/params/<str:param>/change/",
         ParamUpdateView.as_view(),
-        name="param-update",  # no way to navigate to
+        name="param-update",
     ),
     path(
-        "datasets/<int:pk>/params/<int:param_id>/delete/",
+        "datasets/<int:pk>/versions/<int:version_id>/resource/<str:resource>/params/<str:param>/delete/",
         ParamDeleteView.as_view(),
-        name="param-delete",  # no way to navigate to
+        name="param-delete",
     ),
     path(
         "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/<str:prop>/inherit/",

@@ -4,7 +4,7 @@ import logging
 import uuid
 import json
 from io import StringIO
-from typing import Any, List, Union
+from typing import Any, List
 from urllib import parse
 from urllib.parse import unquote, urlparse
 from flags.decorators import flag_required
@@ -16,7 +16,6 @@ from django.contrib.auth.mixins import PermissionRequiredMixin, LoginRequiredMix
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.db import IntegrityError
-from django.forms import BaseForm
 from django.db import transaction
 from django.http import Http404, HttpRequest, JsonResponse, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
@@ -64,9 +63,7 @@ from vitrina.structure.models import (
     Enum,
     PropertyList,
     Base,
-    ParamItem,
-    ParamItemElement,
-    Param,
+    ParamElement,
     EnumElement,
     EnumItemElement,
     VersionElement,
@@ -81,11 +78,12 @@ from vitrina.structure.models import (
 )
 from vitrina.structure.models import Version as _Version
 from vitrina.structure.element_reads import (
-    element_child,
     enum_element,
     enum_item_element,
     enum_items,
+    distribution_uuid,
     nearest_base_properties,
+    param_element,
     property_elements,
     property_enum,
     scope_elements,
@@ -119,11 +117,13 @@ from vitrina.structure.services import (
     add_inline_enum_item,
     create_draft,
     delete_element,
+    delete_param,
     edit_element,
     enum_uuid,
     inline_item_values,
     release_draft,
     version_changes,
+    write_param,
 )
 from vitrina.datasets.structure import read as read_structure
 from vitrina.structure.release_checks import ReleaseBlocked
@@ -2847,26 +2847,47 @@ class DeleteBasePropertyView(PermissionRequiredMixin, View):
         return redirect(model_url)
 
 
-class ParamCreateView(PermissionRequiredMixin, CreateView):
-    model = Metadata
-    form_class = ParamForm
-    template_name = "base_form.html"
+class _ParamMixin(PermissionRequiredMixin):
+    """A param of a resource of the version, by the resource name and the param name (spec 6.9). Changes need a draft."""
 
     dataset: Dataset
-    rel_object: Union[Model, DatasetDistribution]
+    metadata_version: _Version
+    owner_uuid: str
+    param: ParamElement | None
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
-        content_type = get_object_or_404(ContentType, pk=kwargs.get("content_type_id"))
-        self.rel_object = get_object_or_404(content_type.model_class(), pk=kwargs.get("object_id"))
+        self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
+        owner_uuid = distribution_uuid(self.metadata_version, kwargs.get("resource"))
+        if owner_uuid is None:
+            raise Http404("No Resource matches the given query.")
+        self.owner_uuid = owner_uuid
+        self.param = None
+        if "param" in kwargs:
+            self.param = param_element(self.metadata_version, owner_uuid, kwargs["param"])
+            if self.param is None:
+                raise Http404("No Param matches the given query.")
+        if not self.metadata_version.is_draft():
+            messages.error(request, _("Negalima keisti parametrų, kai versijos būsena nėra juodraštis."))
+            return redirect(self._resource_url())
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
         return has_perm(self.request.user, Action.UPDATE, self.dataset)
 
+    def _resource_url(self) -> str:
+        distribution = DatasetDistribution.objects.filter(
+            dataset=self.dataset, metadata_version=self.metadata_version, metadata__uuid=self.owner_uuid
+        ).first()
+        if distribution is None:
+            return reverse("dataset-structure", args=[self.dataset.pk, self.metadata_version.pk])
+        return reverse(
+            "resource-detail",
+            kwargs={"pk": self.dataset.pk, "resource_id": distribution.pk, "version_id": self.metadata_version.pk},
+        )
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["current_title"] = _("Parametro pridėjimas")
         context["parent_links"] = {
             reverse("home"): _("Pradžia"),
             reverse("dataset-list"): _("Duomenų ištekliai"),
@@ -2874,127 +2895,58 @@ class ParamCreateView(PermissionRequiredMixin, CreateView):
         }
         return context
 
-    def form_valid(self, form):
-        self.object: Metadata = form.save(commit=False)
 
-        param, created = Param.objects.get_or_create(
-            content_type=ContentType.objects.get_for_model(self.rel_object),
-            object_id=self.rel_object.pk,
-            name=form.cleaned_data.get("name"),
-        )
-        param_item = ParamItem.objects.create(param=param)
-        self.object.object = param_item
-        self.object.dataset = self.dataset
-        self.object.uuid = str(uuid.uuid4())
-        self.object.version = 1
-        self.object.ref = self.object.name
-        self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
-        self.object.save()
-
-        # Save history
-        if isinstance(self.rel_object, Model):
-            self.rel_object.save()
-
-        return redirect(self.rel_object.get_absolute_url())
-
-
-class ParamUpdateView(PermissionRequiredMixin, UpdateView):
-    model = Metadata
+class ParamCreateView(_ParamMixin, FormView):
     form_class = ParamForm
     template_name = "base_form.html"
 
-    dataset: Dataset
-    param_item: ParamItem
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["metadata_version"] = self.metadata_version
+        kwargs["owner_uuid"] = self.owner_uuid
+        return kwargs
 
-    def dispatch(self, request, *args, **kwargs):
-        self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
-        self.param_item = get_object_or_404(ParamItem, pk=kwargs.get("param_id"))
-        return super().dispatch(request, *args, **kwargs)
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["current_title"] = _("Parametro pridėjimas")
+        return context
 
-    def has_permission(self):
-        return has_perm(self.request.user, Action.UPDATE, self.dataset)
+    def form_valid(self, form):
+        write_param(self.metadata_version, self.owner_uuid, form.cleaned_data["name"], form.line_values())
+        return redirect(self._resource_url())
 
-    def get_object(self, queryset=None):
-        metadata = self.param_item.metadata.first()
-        if not metadata:
-            raise Http404("No Property matches the given query.")
-        return metadata
+
+class ParamUpdateView(_ParamMixin, FormView):
+    form_class = ParamForm
+    template_name = "base_form.html"
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
-        version = self.param_item.metadata_version
-        item = element_child(version, ParamItemElement, self.object.uuid) if version else None
-        kwargs["metadata_version"] = version
-        kwargs["param_uuid"] = item.param_uuid if item else None
+        kwargs["metadata_version"] = self.metadata_version
+        kwargs["owner_uuid"] = self.owner_uuid
+        kwargs["param_uuid"] = self.param.uuid
         return kwargs
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["current_title"] = _("Parametro redagavimas")
-        context["parent_links"] = {
-            reverse("home"): _("Pradžia"),
-            reverse("dataset-list"): _("Duomenų ištekliai"),
-            reverse("dataset-detail", args=[self.dataset.pk]): self.dataset.title,
-        }
         return context
 
     def form_valid(self, form):
-        self.object: Metadata = form.save(commit=False)
-
-        param_item = self.object.object
-        rel_object = param_item.param.object
-
-        if "name" in form.changed_data:
-            if param_item.param.paramitem_set.count() == 1:
-                param_item.param.name = self.object.name
-                param_item.param.save()
-            else:
-                param, created = Param.objects.get_or_create(
-                    content_type=ContentType.objects.get_for_model(rel_object),
-                    object_id=rel_object.pk,
-                    name=form.cleaned_data.get("name"),
-                )
-                param_item.param = param
-                param_item.save()
-
-        self.object.version += 1
-        self.object.ref = self.object.name
-        self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
-        self.object.save()
-
-        # Save history
-        if isinstance(rel_object, Model):
-            rel_object.save()
-
-        return redirect(rel_object.get_absolute_url())
+        write_param(
+            self.metadata_version,
+            self.owner_uuid,
+            form.cleaned_data["name"],
+            form.line_values(),
+            param=self.param.uuid,
+        )
+        return redirect(self._resource_url())
 
 
-class ParamDeleteView(PermissionRequiredMixin, DeleteView):
-    model = ParamItem
-    pk_url_kwarg = "param_id"
-
-    dataset: Dataset
-
-    def dispatch(self, request, *args, **kwargs):
-        self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
-        return super().dispatch(request, *args, **kwargs)
-
-    def has_permission(self):
-        return has_perm(self.request.user, Action.UPDATE, self.dataset)
-
-    def get_success_url(self):
-        return self.object.param.object.get_absolute_url()
-
-    def form_valid(self, form: BaseForm) -> HttpResponse:
-        self.object = self.get_object()
-        rel_object = self.object.param.object
-        response = super().form_valid(form)
-
-        # Save history
-        if isinstance(rel_object, Model):
-            rel_object.save()
-
-        return response
+class ParamDeleteView(_ParamMixin, View):
+    def post(self, request, *args, **kwargs):
+        delete_param(self.metadata_version, self.param.uuid)
+        return redirect(self._resource_url())
 
 
 class DatasetStructureHistoryView(StructureMixin, PlanMixin, HistoryView):

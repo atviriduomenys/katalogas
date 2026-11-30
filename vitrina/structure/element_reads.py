@@ -162,6 +162,17 @@ def distribution_element(version: Version, name: str) -> DistributionElement | N
     return _by_copies(version, DistributionElement, name)
 
 
+def param_elements(version: Version, owner_uuid: str) -> list[ParamElement]:
+    """The params of the owner `owner_uuid` (a resource, a model or the header) in `version`, by name (spec 6.9)."""
+    return list(_current(version, ParamElement).filter(owner_uuid=owner_uuid).order_by("name"))
+
+
+def distribution_uuid(version: Version, name: str) -> str | None:
+    """The uuid of the resource (distribution) `name` of `version`, the owner of its params (spec 6.9)."""
+    row = distribution_element(version, name)
+    return _uuid_of(version, row) if row is not None else None
+
+
 def enum_items(version: Version, list_uuid: str) -> models.QuerySet:
     """The current items of the list `list_uuid` in `version`."""
     return _current(version, EnumItemElement).filter(enum_uuid=list_uuid)
@@ -277,16 +288,19 @@ def prefix_is_known(version: Version, name: str) -> bool:
     return _current(version, PrefixElement).filter(name=name).exists()
 
 
-def param_lines(version: Version, param_uuid: str) -> list[ParamItemElement]:
-    """The lines of a param in `version` (spec 6.9), in their order (`VersionElement.index`)."""
+def param_line_rows(version: Version, param_uuid: str) -> list[VersionElement]:
+    """The current rows of the lines of a param in `version` (spec 6.9), in their order (`VersionElement.index`, unindexed last)."""
     rows = list(
         VersionElement.objects.filter(
             version=version, element_type=ContentType.objects.get_for_model(ParamItemElement), current_id__isnull=False
         ).order_by("index", "pk")
     )
     items = ParamItemElement.objects.in_bulk([row.current_id for row in rows])
-    return [
-        items[row.current_id]
-        for row in rows
-        if row.current_id in items and items[row.current_id].param_uuid == param_uuid
-    ]
+    return [row for row in rows if row.current_id in items and items[row.current_id].param_uuid == param_uuid]
+
+
+def param_lines(version: Version, param_uuid: str) -> list[ParamItemElement]:
+    """The lines of a param in `version` (spec 6.9), in their order (`VersionElement.index`)."""
+    rows = param_line_rows(version, param_uuid)
+    items = ParamItemElement.objects.in_bulk([row.current_id for row in rows])
+    return [items[row.current_id] for row in rows]

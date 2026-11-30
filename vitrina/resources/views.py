@@ -22,7 +22,8 @@ from vitrina.requests.models import Request
 from vitrina.resources.forms import DatasetResourceForm
 from vitrina.resources.models import DatasetDistribution
 from vitrina.resources.view_helpers import get_default_distribution_name
-from vitrina.structure.models import Version
+from vitrina.structure.element_reads import element_child, param_elements, param_lines
+from vitrina.structure.models import DistributionElement, Version
 from vitrina.structure.services import sync_distribution_element
 from vitrina.structure.views import DatasetStructureMixin, ModelCreateView
 from vitrina.views import HistoryMixin
@@ -66,11 +67,28 @@ class ResourceDetailView(PermissionRequiredMixin, HistoryMixin, DatasetStructure
         # TODO: use spinta POST /:inspect to fetch manifest after #477 is done
         # TODO: do not change to True until inspect is finished and html is correct
         context["structure_acceptable"] = False
-        context["params"] = self.object.params.all().order_by("name")
+        context.update(self._param_context())
         context["models"] = self.object.model_set.all()
         context["is_disabled"] = (
             self.object.metadata_version is not None and not self.object.metadata_version.is_draft()
         )
+        return context
+
+    def _param_context(self) -> dict:
+        """The params of the resource's element in its version, with their lines (spec 6.9, D-014). The element is found
+        by the legacy row's `Metadata` uuid, as the manifest finds it. No element, no params and no param links.
+        """
+        version = self.object.metadata_version
+        context = {"params_version": version, "params_resource": None, "params": []}
+        uuid = (
+            self.object.metadata.filter(metadata_version=version).values_list("uuid", flat=True).first()
+            if version
+            else None
+        )
+        element = element_child(version, DistributionElement, uuid) if uuid else None
+        if element is not None:
+            context["params_resource"] = element.name
+            context["params"] = [(param, param_lines(version, param.uuid)) for param in param_elements(version, uuid)]
         return context
 
 

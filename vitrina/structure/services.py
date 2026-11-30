@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 from io import StringIO
 from json import JSONDecodeError
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Union, Tuple, List, Dict, Generator
 from functools import lru_cache, cache
 from urllib.parse import quote
@@ -47,6 +47,7 @@ from vitrina.structure.header import header_index, implied_header
 from vitrina.structure.helpers import get_type_repr, translation_map
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.element_reads import element_of  # noqa: F401 (re-exported)
+from vitrina.structure.element_reads import param_line_rows
 from vitrina.structure.models import (
     Metadata,
     Model,
@@ -2314,6 +2315,68 @@ def _load_param_item_element(version: Version, meta: struct.Param, uuid_: str, p
         if row.index != index:
             reorder(version, uuid_, index)
     return uuid_
+
+
+def param_line_values(
+    prepares: Sequence[str], *, source: str = "", title: str = "", description: str = ""
+) -> list[dict[str, Any]]:
+    """The values of the lines of a param, one formula per line (spec 6.9, task 35-1-02f transitional save).
+
+    The form has one source, title and description for the param, so they go to the first line only; the other lines
+    keep theirs when they are saved again.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    first = {
+        "prepare": prepares[0],
+        "source": source,
+        "title": {language: title},
+        "description": {language: description},
+    }
+    return [first, *({"prepare": prepare} for prepare in prepares[1:])]
+
+
+def write_param(
+    version: Version,
+    owner_uuid: str,
+    name: str,
+    lines: Sequence[Mapping[str, Any]],
+    *,
+    param: str | None = None,
+) -> str:
+    """Writes the param `name` of the owner `owner_uuid` to the draft `version`, with one `ParamItemElement` per line (spec 6.9).
+
+    `lines` are the values of the lines, in order (`param_line_values`). The line at a position keeps its uuid and its
+    values that `lines` does not give. New lines are added last, and lines beyond `lines` are deleted. `param` is the uuid
+    of the param before the write: when the name changes, the param moves to the uuid of the new name with its lines.
+    Returns the uuid of the param.
+    """
+    _ensure_draft(version)
+    new_uuid = param_uuid(owner_uuid, name)
+    with transaction.atomic():
+        _load_param_element(version, name, owner_uuid, new_uuid, 0)  # the index of a param is provisional (spec 6.2)
+        if param is not None and param != new_uuid:
+            for row in param_line_rows(version, param):
+                edit_element(version, row.uuid, {"param_uuid": new_uuid, "name": name, "ref": name})
+            delete_element(version, param)
+        rows = param_line_rows(version, new_uuid)
+        for position, values in enumerate(lines):
+            values = {**values, "name": name, "ref": name, "param_uuid": new_uuid}
+            if position < len(rows):
+                edit_element(version, rows[position].uuid, values)
+            else:
+                add_element(version, ParamItemElement, values, element_uuid=str(uuid.uuid4()))
+        for row in rows[len(lines) :]:
+            delete_element(version, row.uuid)
+    return new_uuid
+
+
+def delete_param(version: Version, param: str) -> None:
+    """Deletes the param `param` and its lines from the draft `version` (spec 6.9)."""
+    _ensure_draft(version)
+    with transaction.atomic():
+        for row in param_line_rows(version, param):
+            delete_element(version, row.uuid)
+        delete_element(version, param)
 
 
 def _remove_param_rows(version: Version, owner_uuid: str, loaded_params: set[str], loaded_items: set[str]) -> None:

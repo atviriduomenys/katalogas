@@ -319,6 +319,31 @@
                             {% endif %}
                         {% endif %}
                         </div>
+                        <div class="column is-2">
+                            {% if model.name and prop.name and can_manage_structure %}
+                                {% if not is_disabled %}
+                                    <a href="{% url 'enum-update' dataset.pk version_id.pk model.name prop.name enum_item.uuid %}"
+                                       class="button is-primary is-small">
+                                        {% translate "Keisti" %}
+                                    </a>
+                                    <a href="{% url 'enum-delete' dataset.pk version_id.pk model.name prop.name enum_item.uuid %}"
+                                       data-action="confirm" data-confirm-message="{% translate 'Ar jūs tikrai norite ištrinti?' %}"
+                                       class="button is-link is-small"
+                                       id="delete_enum">
+                                        {% translate "Ištrinti" %}
+                                    </a>
+                                {% else %}
+                                    <a class="button is-primary is-small is-disabled"
+                                       aria-disabled="true">
+                                        {% translate "Keisti" %}
+                                    </a>
+                                    <a class="button is-link is-small is-disabled"
+                                       aria-disabled="true">
+                                        {% translate "Ištrinti" %}
+                                    </a>
+                                {% endif %}
+                            {% endif %}
+                        </div>
                     </div>
                 {% empty %}
                     <p>{% translate "Galimos reikšmės neapibrėžtos." %}</p>

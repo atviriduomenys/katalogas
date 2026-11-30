@@ -221,21 +221,6 @@ urlpatterns = [
         DatasetStructureExportOpenAPIView.as_view(),
         name="dataset-structure-export-openapi-no-version",
     ),
-    path(
-        "datasets/<int:pk>/versions/<int:version_id>/<str:model>/<str:prop>/enum/add/",
-        EnumCreateView.as_view(),
-        name="enum-create",
-    ),
-    path(
-        "datasets/<int:pk>/versions/<int:version_id>/<str:model>/<str:prop>/enum/<int:enum_id>/change/",
-        EnumUpdateView.as_view(),
-        name="enum-update",
-    ),
-    path(
-        "datasets/<int:pk>/versions/<int:version_id>/<str:model>/<str:prop>/enum/<int:enum_id>/delete/",
-        EnumDeleteView.as_view(),
-        name="enum-delete",
-    ),
     path("get_updated_summary/", get_updated_summary, name="get_updated_summary"),
     path(
         "datasets/<int:pk>/versions/<int:version_id>/manifest/",
@@ -288,5 +273,21 @@ urlpatterns = [
         "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/scope/<int:scope_id>/",
         ModelScopeDetailView.as_view(),
         name="model-scope-detail",
+    ),
+    # After the scope routes: `<str:prop>/<str:enum_item>/change/` would take `scope/<scope>/change/`.
+    path(
+        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/<str:prop>/enum/add/",
+        EnumCreateView.as_view(),
+        name="enum-create",
+    ),
+    path(
+        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/<str:prop>/<str:enum_item>/change/",
+        EnumUpdateView.as_view(),
+        name="enum-update",
+    ),
+    path(
+        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/<str:prop>/<str:enum_item>/delete/",
+        EnumDeleteView.as_view(),
+        name="enum-delete",
     ),
 ]

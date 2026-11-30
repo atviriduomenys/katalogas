@@ -630,6 +630,10 @@ class EnumItemRow:
         return self.element.pk
 
     @property
+    def uuid(self) -> str:
+        return self.row.uuid
+
+    @property
     def title(self) -> str:
         return translated(self.element, "title")
 

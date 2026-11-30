@@ -11,13 +11,11 @@ from flags.decorators import flag_required
 from django.utils.decorators import method_decorator
 
 from django.contrib import messages
-from django.db.models import Q
 from django.conf import settings
 from django.contrib.auth.mixins import PermissionRequiredMixin, LoginRequiredMixin
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.db import IntegrityError
-from django.db.models import Func, F, Value, TextField
 from django.forms import BaseForm
 from django.http import Http404, HttpRequest, JsonResponse, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
@@ -67,6 +65,7 @@ from vitrina.structure.models import (
     ParamItem,
     ParamItemElement,
     Param,
+    EnumItemElement,
     VersionElement,
     VersionStatus,
     UMLDiagram,
@@ -76,7 +75,13 @@ from vitrina.structure.models import (
     ManifestState,
 )
 from vitrina.structure.models import Version as _Version
-from vitrina.structure.element_reads import element_child, property_elements, property_enum, visibility_level
+from vitrina.structure.element_reads import (
+    element_child,
+    enum_item_element,
+    property_elements,
+    property_enum,
+    visibility_level,
+)
 from vitrina.structure.element_rows import (
     ModelRow,
     PropertyRow,
@@ -101,6 +106,7 @@ from vitrina.structure.services import (
     get_allowed_visibilities,
     build_rql_query,
     create_draft,
+    enum_uuid,
     release_draft,
     version_changes,
 )
@@ -1584,12 +1590,6 @@ class DatasetStructureExportOpenAPIView(DatasetStructureMixin, PermissionRequire
         return meta.name
 
 
-def _element_uuid(obj) -> str | None:
-    """The uuid of a legacy structure object, from its `Metadata`. Kept for EnumUpdateView (35-1-02f deletes it)."""
-    metadata = obj.metadata.first()
-    return metadata.uuid if metadata else None
-
-
 def _legacy_metadata(version: _Version, model_cls: type, element_uuid: str) -> Metadata | None:
     """The legacy `Metadata` row of an element in `version`: the form instance and the writes that stay legacy (D-008)."""
     return Metadata.objects.filter(
@@ -1736,79 +1736,61 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
     model = EnumItem
     form_class = EnumForm
     template_name = "base_form.html"
-    pk_url_kwarg = "enum_id"
 
     dataset: Dataset
-    model_obj: Model
-    property: Property
+    metadata_version: _Version
+    model_obj: ModelRow
+    property: PropertyRow
+    item: EnumItemElement
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
-        model_name = kwargs.get("model")
         allowed_visibility_model = get_allowed_visibilities(self.request.user, self.dataset, Action.VIEW)
-        visibility_filter_model = Q(metadata__visibility__in=allowed_visibility_model) | Q(
-            metadata__visibility__isnull=True
-        )
         allowed_visibility_property = get_allowed_visibilities(
             self.request.user, self.dataset, Action.VIEW, model_class=Property
         )
-        visibility_filter_property = Q(metadata__visibility__in=allowed_visibility_property) | Q(
-            metadata__visibility__isnull=True
-        )
-        self.model_obj = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.dataset, metadata_version=self.metadata_version)
-            .filter(visibility_filter_model)
-            .first()
-        )
-        if not self.model_obj:
+        self.model_obj = model_row_named(self.metadata_version, kwargs.get("model"))
+        if self.model_obj is None or not _is_visible(self.model_obj.element.visibility, allowed_visibility_model):
             raise Http404("No Model matches the given query.")
-        prop_name = kwargs.get("prop")
-        self.property = get_object_or_404(
-            Property.objects.filter(visibility_filter_property),
-            model=self.model_obj,
-            metadata__name=prop_name,
-            metadata_version=self.metadata_version,
+        self.property = property_row(
+            self.metadata_version, self.model_obj.uuid, self.model_obj.name, kwargs.get("prop")
         )
-        if not self.property:
+        if self.property is None or not _is_visible(self.property.element.visibility, allowed_visibility_property):
             raise Http404("No Property matches the given query.")
         if self.metadata_version and not self.metadata_version.is_draft():
             messages.error(request, _("Negalima redaguoti reikšmės, kai versijos būsena nėra juodraštis."))
             return redirect(self.property.get_absolute_url())
 
-        if (metadata := self.property.metadata.first()) and metadata.type not in TYPE_CHECKER_MAP:
+        if self.property.type not in TYPE_CHECKER_MAP:
             error_msg = _('Reikšmių duomenų lauko tipui "{metadata_type}" keisti negalima').format(
-                metadata_type=metadata.type
+                metadata_type=self.property.type
             )
             messages.error(request, error_msg)
             return redirect(self.property.get_absolute_url())
 
+        self.item = enum_item_element(self.metadata_version, enum_uuid(self.property.uuid, ""), kwargs.get("enum_item"))
+        if self.item is None:
+            raise Http404("No Enum item matches the given query.")
         return super().dispatch(request, *args, **kwargs)
 
+    def get_object(self, queryset=None):
+        metadata = _legacy_metadata(self.metadata_version, EnumItem, self.item.uuid)
+        if metadata is None and self.request.method == "POST":
+            raise Http404("No Enum item matches the given query.")
+        return metadata.object if metadata else None
+
     def has_permission(self):
-        if metadata := self.get_object().metadata.first():
-            return has_perm(
-                self.request.user, Action.STRUCTURE, Dataset, self.dataset
-            ) and metadata.visibility in get_allowed_visibilities(
-                self.request.user, self.dataset, Action.VIEW, model_class=Enum
-            )
-        else:
-            return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset) and _is_visible(
+            self.item.visibility,
+            get_allowed_visibilities(self.request.user, self.dataset, Action.VIEW, model_class=Enum),
+        )
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["version"] = self.metadata_version
-        kwargs["prop_uuid"] = _element_uuid(self.property)
-        kwargs["item_uuid"] = _element_uuid(self.get_object())
+        kwargs["prop_uuid"] = self.property.uuid
+        kwargs["item_uuid"] = self.item.uuid
         kwargs["user"] = self.request.user
         return kwargs
 
@@ -1836,9 +1818,10 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
         return context
 
     def form_valid(self, form):
+        legacy_prop = _legacy_row_or_404(self.metadata_version, Property, self.property.uuid).object
         self.object: EnumItem = form.save()
         value = form.cleaned_data.get("value")
-        old_metadata = self.get_object().metadata.first()
+        old_metadata = self.object.metadata.first()
 
         if metadata := self.object.metadata.first():
             metadata.prepare = value
@@ -1869,7 +1852,7 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
                 metadata.status = Status.objects.filter(is_default=True).first()
             metadata.save()
         # Save history
-        self.property.save()
+        legacy_prop.save()
 
         return redirect(self.property.get_absolute_url())
 
@@ -1888,50 +1871,44 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
 
 class EnumDeleteView(PermissionRequiredMixin, DeleteView):
     model = EnumItem
-    pk_url_kwarg = "enum_id"
     template_name = "confirm_delete.html"
 
     dataset: Dataset
-    model_obj: Model
-    property: Property
+    metadata_version: _Version
+    model_obj: ModelRow
+    property: PropertyRow
+    item: EnumItemElement
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
-        model_name = kwargs.get("model")
-        self.model_obj = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.dataset, metadata_version=self.metadata_version)
-            .first()
-        )
-        if not self.model:
+        self.model_obj = model_row_named(self.metadata_version, kwargs.get("model"))
+        if self.model_obj is None:
             raise Http404("No Model matches the given query.")
-        prop_name = kwargs.get("prop")
-        self.property = get_object_or_404(
-            Property, model=self.model_obj, metadata__name=prop_name, metadata_version=self.metadata_version
+        self.property = property_row(
+            self.metadata_version, self.model_obj.uuid, self.model_obj.name, kwargs.get("prop")
         )
+        if self.property is None:
+            raise Http404("No Property matches the given query.")
         if self.metadata_version and not self.metadata_version.is_draft():
             messages.error(request, _("Negalima trinti reikšmės, kai versijos būsena nėra juodraštis."))
             return redirect(self.property.get_absolute_url())
+        self.item = enum_item_element(self.metadata_version, enum_uuid(self.property.uuid, ""), kwargs.get("enum_item"))
+        if self.item is None:
+            raise Http404("No Enum item matches the given query.")
         return super().dispatch(request, *args, **kwargs)
 
+    def get_object(self, queryset=None):
+        metadata = _legacy_metadata(self.metadata_version, EnumItem, self.item.uuid)
+        if metadata is None and self.request.method == "POST":
+            raise Http404("No Enum item matches the given query.")
+        return metadata.object if metadata else None
+
     def has_permission(self):
-        if metadata := self.get_object().metadata.first():
-            return has_perm(
-                self.request.user, Action.STRUCTURE, Dataset, self.dataset
-            ) and metadata.visibility in get_allowed_visibilities(
-                self.request.user, self.dataset, Action.VIEW, model_class=Enum
-            )
-        else:
-            return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset) and _is_visible(
+            self.item.visibility,
+            get_allowed_visibilities(self.request.user, self.dataset, Action.VIEW, model_class=Enum),
+        )
 
     def get_success_url(self):
         return self.property.get_absolute_url()
@@ -1963,10 +1940,11 @@ class EnumDeleteView(PermissionRequiredMixin, DeleteView):
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
         success_url = self.get_success_url()
+        legacy_prop = _legacy_row_or_404(self.metadata_version, Property, self.property.uuid).object
         self.object.delete()
 
         # Save history
-        self.property.save()
+        legacy_prop.save()
 
         return redirect(success_url)
 

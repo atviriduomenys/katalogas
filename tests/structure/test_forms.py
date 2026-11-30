@@ -12,14 +12,17 @@ from vitrina.structure.factories import (
     EnumFactory,
 )
 from tests.structure.test_dataset_header import _csv, _model, _name
+from tests.structure.test_base_element import BASE as BASE_CELLS
 from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
 from tests.structure.test_manifest_dependencies import _dataset, _import
-from vitrina.structure.forms import EnumForm, ModelChoiceTypeField
+from vitrina.structure.forms import EnumForm, ModelChoiceTypeField, ModelCreateForm, ModelUpdateForm
 from vitrina.structure.models import (
     EnumItem,
     EnumItemElement,
     Metadata,
     Model,
+    ModelElement,
+    Prefix,
     Property,
     PropertyElement,
     VersionElement,
@@ -361,3 +364,104 @@ class TestEnumFormReadsElementRows:
 
         assert not form.is_valid()
         assert "visibility" in form.errors
+
+
+def _model_import(slug: str, model_cells: dict | None = None, rows=(), prefixes: int = 0):
+    """A version with the model `Person` (its row has `model_cells`), read from its element rows, and no `Metadata` row."""
+    rows = [*_model("Person", title="A", **(model_cells or {})), *rows]
+    version = _import(_dataset(_name(slug)), _csv(_name(slug), rows=rows, prefixes=prefixes))
+    Metadata.objects.filter(metadata_version=version).delete()
+    Prefix.objects.filter(metadata_version=version).delete()
+    return version
+
+
+def _model_uuid(version) -> str:
+    return _uuid_of(version, ModelElement, name__endswith="/Person")
+
+
+class TestModelFormsReadElementRows:
+    """The model forms read the model row, its base row and the property rows of the version (spec 5.9, 6.2; task 35-1-02c)."""
+
+    def test_update_form_shows_the_given_values_of_the_model_row(self):
+        version = _model_import(
+            "model-given", {"level": "3", "visibility": "protected", "eli": "https://a.example/law"}
+        )
+        form = ModelUpdateForm(None, version.dataset, version, model_uuid=_model_uuid(version))
+
+        assert form.initial["name"] == "Person"
+        assert form.initial["title"] == "A"
+        assert form.initial["level"] == 3
+        assert form.initial["visibility"] == 1
+        assert form.initial["eli"] == "https://a.example/law"
+
+    def test_a_value_that_is_only_implied_leaves_the_field_empty_and_is_the_placeholder(self):
+        version = _model_import("model-implied")
+        model_uuid = _model_uuid(version)
+        VersionElement.objects.filter(version=version, uuid=model_uuid).update(implied={"title": "Derived", "level": 2})
+
+        form = ModelUpdateForm(None, version.dataset, version, model_uuid=model_uuid)
+
+        assert form.initial["title"] == ""
+        assert form.fields["title"].widget.attrs["placeholder"] == "Derived"
+        assert form.initial["level"] == "None"
+        assert form.fields["level"].choices[0][0] == ""
+
+    def test_base_level_comes_from_the_base_row(self):
+        version = _model_import(
+            "model-base-level",
+            rows=[
+                {"base": "Person", **BASE_CELLS},
+                *_model("Child", title="C"),
+            ],
+        )
+        child_uuid = _uuid_of(version, ModelElement, name__endswith="/Child")
+        Metadata.objects.filter(metadata_version=version).delete()
+
+        form = ModelUpdateForm(None, version.dataset, version, model_uuid=child_uuid)
+
+        assert form.initial["base_level"] == 2
+
+    def test_model_name_is_taken_by_another_model_of_the_version(self):
+        version = _model_import("model-name-taken", rows=_model("Other", title="O"))
+        data = {"name": "Other", "level": "None", "visibility": "None", "base_ref": [], "ref": []}
+
+        create = ModelCreateForm(None, version.dataset, version, data=data)
+        assert not create.is_valid()
+        assert "name" in create.errors
+
+        own = ModelUpdateForm(
+            None,
+            version.dataset,
+            version,
+            model_uuid=_uuid_of(version, ModelElement, name__endswith="/Other"),
+            data=data,
+        )
+        assert "name" not in own.errors
+
+    def test_uri_prefix_is_known_when_the_version_has_it(self):
+        version = _model_import("model-prefix", prefixes=1)
+        data = {"name": "Other", "uri": "p0:thing", "level": "None", "visibility": "None", "base_ref": [], "ref": []}
+
+        form = ModelCreateForm(None, version.dataset, version, data=data)
+
+        assert "uri" not in form.errors
+        assert not Prefix.objects.filter(metadata_version=version).exists()
+
+    def test_prepare_checks_the_properties_of_the_model_row(self):
+        version = _model_import("model-prepare", rows=[{"property": "size", "type": "integer"}])
+        model_uuid = _model_uuid(version)
+        data = {
+            "name": "Other",
+            "prepare": "bind(size)",
+            "level": "None",
+            "visibility": "None",
+            "base_ref": [],
+            "ref": [],
+        }
+
+        ok = ModelUpdateForm(None, version.dataset, version, model_uuid=model_uuid, data=data)
+        assert "prepare" not in ok.errors
+
+        data["prepare"] = "bind(missing)"
+        bad = ModelUpdateForm(None, version.dataset, version, model_uuid=model_uuid, data=data)
+        assert "prepare" in bad.errors

@@ -10,6 +10,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.utils import translation
 
 from tests.structure.test_dataset_header import _csv, _header, _model, _name
+from tests.structure.test_distribution_element import _resource
 from tests.structure.test_implied import _replace
 from tests.structure.test_manifest_dependencies import (
     A_CSV,
@@ -22,6 +23,7 @@ from tests.structure.test_manifest_dependencies import (
 )
 from tests.structure.helpers import as_lt, lt_arguments
 from vitrina.datasets.models import DCATResourceSubclass
+from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import VersionStatus
 from vitrina.structure import spinta as adapter
 from vitrina.structure.factories import VersionFactory
@@ -31,6 +33,7 @@ from vitrina.structure.models import DatasetHeader, Metadata, Model, ModelElemen
 from vitrina.structure.services import edit_element, pin_base, record_implied
 
 backfill = importlib.import_module("vitrina.structure.migrations.0035_model_element_backfill")
+flags = importlib.import_module("vitrina.structure.migrations.0054_element_flags")
 
 
 def _model_type() -> ContentType:
@@ -371,3 +374,68 @@ def test_a_model_with_no_match_is_an_error_only_when_public_or_package(visibilit
         e for e in found if e["code"] == "DefaultBaseNotFound" and e["context"]["model"] == f"{GROUP}child/Town"
     ]
     assert len(unmatched) == errors
+
+
+def _named(version: Version, name: str) -> VersionElement:
+    """The model row of `version` whose name ends with `name`."""
+    return next(row for row in _rows(version) if row.current.name.endswith(f"/{name}"))
+
+
+def _distribution_uuid(version: Version, model_uuid: str) -> str:
+    """The uuid of the resource the legacy model `model_uuid` is linked to in `version`, or "" for none."""
+    model = Model.objects.get(pk=_legacy(version, model_uuid).object_id)
+    if model.distribution_id is None:
+        return ""
+    resource = Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(DatasetDistribution),
+        metadata_version=version,
+        object_id=model.distribution_id,
+    )
+    return str(resource.uuid)
+
+
+@pytest.mark.django_db
+def test_import_stores_the_resource_a_model_is_linked_to():
+    dataset = _dataset(_name("model-dist"))
+    version = _import(dataset, _csv(_name("model-dist"), rows=[_resource("r1"), *_model("Person")]))
+
+    row = _named(version, "Person")
+    resource = Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(DatasetDistribution), metadata_version=version
+    )
+    assert row.current.distribution_uuid == str(resource.uuid) == _distribution_uuid(version, row.uuid)
+
+
+@pytest.mark.django_db
+def test_a_model_with_no_resource_has_no_distribution_and_is_not_parameterized():
+    dataset = _dataset(_name("model-none"))
+    version = _import(dataset, _csv(_name("model-none"), rows=_model("Person")))
+
+    element = _named(version, "Person").current
+    assert (element.distribution_uuid, element.is_parameterized) == ("", False)
+
+
+@pytest.mark.django_db
+def test_a_model_linked_to_another_resource_follows_the_link():
+    dataset = _dataset(_name("model-relink"))
+    version = _import(dataset, _csv(_name("model-relink"), rows=[_resource("r1"), *_model("Person")]))
+    row = _named(version, "Person")
+    _import(dataset, _csv(_name("model-relink"), rows=[_resource("r2"), *_model("Person")]), version)
+
+    element = ModelElement.objects.get(pk=_named(version, "Person").current_id)
+    assert element.distribution_uuid == _distribution_uuid(version, row.uuid) != ""
+
+
+@pytest.mark.django_db
+def test_backfill_gives_the_model_row_its_resource_and_its_parameterized_flag():
+    dataset = _dataset(_name("model-flags"))
+    version = _import(dataset, _csv(_name("model-flags"), rows=[_resource("r1"), *_model("Person")]))
+    row = _named(version, "Person")
+    Model.objects.filter(pk=_legacy(version, row.uuid).object_id).update(is_parameterized=True)
+    ModelElement.objects.update(distribution_uuid="", is_parameterized=False)
+
+    flags.backfill_element_flags(django_apps, None)
+
+    element = ModelElement.objects.get(pk=row.current_id)
+    assert element.distribution_uuid == _distribution_uuid(version, row.uuid) != ""
+    assert element.is_parameterized is True

@@ -30,6 +30,7 @@ from vitrina.structure.models import (
 from vitrina.structure.services import create_draft, edit_element
 
 backfill = importlib.import_module("vitrina.structure.migrations.0037_property_element_backfill")
+flags = importlib.import_module("vitrina.structure.migrations.0054_element_flags")
 
 
 def _property_type() -> ContentType:
@@ -396,3 +397,42 @@ def test_backfill_gives_no_row_to_a_property_whose_model_is_not_in_the_version()
     backfill.backfill_properties(django_apps, None)
 
     assert not _rows(version).exists()
+
+
+def _reference_rows(ref: str) -> list[dict]:
+    """A `Continent` with the keys `id` and `code`, and a `Country` whose `continent` refers to it by `ref`."""
+    return [
+        *_model("Continent", title="Žemynas"),
+        {"property": "code", "type": "string"},
+        *_model("Country"),
+        {"property": "continent", "type": "ref", "ref": ref},
+    ]
+
+
+@pytest.mark.django_db
+def test_import_stores_the_keys_of_a_reference_that_the_property_list_has():
+    dataset = _dataset(_name("ref-keys"))
+    version = _import(dataset, _csv(_name("ref-keys"), rows=_reference_rows("Continent[id, code, missing]")))
+
+    assert _rows(version).get(uuid=_uuid(version, "continent")).current.ref_props == "id, code"
+    assert _rows(version).get(uuid=_uuid(version, "code")).current.ref_props == ""
+
+
+@pytest.mark.django_db
+def test_a_changed_reference_changes_the_keys_of_the_property_row():
+    dataset = _dataset(_name("ref-change"))
+    version = _import(dataset, _csv(_name("ref-change"), rows=_reference_rows("Continent[id]")))
+    _import(dataset, _csv(_name("ref-change"), rows=_reference_rows("Continent[id, code]")), version)
+
+    assert _rows(version).get(uuid=_uuid(version, "continent")).current.ref_props == "id, code"
+
+
+@pytest.mark.django_db
+def test_backfill_gives_a_reference_row_the_keys_of_its_property_list():
+    dataset = _dataset(_name("ref-backfill"))
+    version = _import(dataset, _csv(_name("ref-backfill"), rows=_reference_rows("Continent[id, code]")))
+    PropertyElement.objects.update(ref_props="")
+
+    flags.backfill_element_flags(django_apps, None)
+
+    assert _rows(version).get(uuid=_uuid(version, "continent")).current.ref_props == "id, code"

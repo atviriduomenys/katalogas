@@ -18,6 +18,7 @@ from pygments.formatters.html import HtmlFormatter
 from pygments.lexers.data import JsonLexer
 from pygments.lexers.special import TextLexer
 from pygments.styles import get_style_by_name
+from reversion import create_revision
 from reversion.models import Version
 
 from tests.structure.helpers import import_structure
@@ -6444,3 +6445,44 @@ def test_dataset_history_lists_only_the_public_models_for_a_public_user(app: Dja
     assert resp.html.find(id="data_tab")["href"] == reverse(
         "model-data", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "Open"}
     )
+
+
+def _history_entries(resp) -> list[tuple[str, str | None]]:
+    return [obj for entry in resp.context["history"] for obj in entry["action"]["objects"]]
+
+
+@pytest.mark.django_db
+def test_dataset_history_lists_the_entries_of_the_model_rows_of_the_version_given(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    with create_revision():
+        add_model(draft, "m-1", "x/Person")
+        add_property(draft, "p-1", "m-1", "id", access="public")
+    with create_revision():
+        add_model(released, "m-1", "x/Person")
+        add_property(released, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(reverse("dataset-structure-history", args=[dataset.pk, released.pk]))
+
+    model_urls = {url for name, url in _history_entries(resp) if name == "x/Person"}
+    assert model_urls == {
+        reverse("model-structure", kwargs={"pk": dataset.pk, "version_id": released.pk, "model": "Person"})
+    }
+
+
+@pytest.mark.django_db
+def test_dataset_history_lists_the_entries_of_the_public_rows_for_a_public_user(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    with create_revision():
+        add_model(version, "m-1", "x/Aaa")
+        add_property(version, "p-1", "m-1", "secret", access="private")
+        add_model(version, "m-2", "x/Open")
+        add_property(version, "p-2", "m-2", "code", access="public")
+
+    resp = app.get(reverse("dataset-structure-history", args=[dataset.pk, version.pk]))
+
+    names = {name for name, _ in _history_entries(resp)}
+    assert {"x/Open", "code"} <= names
+    assert names.isdisjoint({"x/Aaa", "secret"})

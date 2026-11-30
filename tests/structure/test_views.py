@@ -25,7 +25,7 @@ from reversion.models import Version
 
 from tests.structure.helpers import import_structure
 from tests.structure.test_dataset_header import _csv, _model
-from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed
+from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed, _uuid_of
 from tests.structure.test_element_rows import add_element, add_model, add_property, mirror_legacy_structure
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_param_element import _resource_with_param
@@ -44,8 +44,6 @@ from vitrina.structure.factories import (
     ModelScopeFactory,
     MetadataFactory,
     PropertyFactory,
-    EnumFactory,
-    EnumItemFactory,
     PrefixFactory,
     ParamItemFactory,
     ParamFactory,
@@ -1247,9 +1245,9 @@ def test_property_enum_item_update(app: DjangoTestApp):
     version = _enum_import("enum-view-update", prop_cells={"type": "integer"}, items=(UPDATE_ITEM,), keep_metadata=True)
     model, prop = _routed(version)
     dataset = version.dataset
-    enum_item = EnumItem.objects.get(enum__object_id=prop.pk, metadata__prepare="1")
+    item_uuid = _uuid_of(version, EnumItemElement, prepare="1")
 
-    form = app.get(reverse("enum-update", args=[dataset.pk, version.pk, model.name, prop.name, enum_item.pk])).forms[
+    form = app.get(reverse("enum-update", args=[dataset.pk, version.pk, model.name, prop.name, item_uuid])).forms[
         "enum-form"
     ]
     form["access"] = Metadata.PUBLIC
@@ -1282,50 +1280,13 @@ def test_property_enum_item_delete(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
     app.set_user(user)
 
-    version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    version = _enum_import("enum-view-delete", prop_cells={"type": "integer"}, items=(UPDATE_ITEM,), keep_metadata=True)
+    model, prop = _routed(version)
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="integer",
-        metadata_version=version,
-    )
+    enum_item = EnumItem.objects.get(enum__object_id=prop.pk, metadata__prepare="1")
+    item_uuid = _uuid_of(version, EnumItemElement, prepare="1")
 
-    enum = EnumFactory(
-        content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk, metadata_version=version
-    )
-    enum_item = EnumItemFactory(enum=enum, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(enum_item),
-        object_id=enum_item.pk,
-        dataset=dataset,
-        title="Test value",
-        description="For testing",
-        prepare="1",
-        access=Metadata.OPEN,
-        source="TEST",
-        metadata_version=version,
-    )
-
-    resp = app.post(reverse("enum-delete", args=[dataset.pk, version.pk, model.name, prop.name, enum_item.pk]))
+    resp = app.post(reverse("enum-delete", args=[dataset.pk, version.pk, model.name, prop.name, item_uuid]))
 
     assert resp.url == prop.get_absolute_url()
     assert EnumItem.objects.filter(pk=enum_item.pk).count() == 0
@@ -1344,51 +1305,19 @@ def test_property_enum_item_delete_in_pre_released_property(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
     app.set_user(user)
 
-    version = VersionFactory(status=VersionStatus.PRE_RELEASE)
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    version = _enum_import(
+        "enum-view-released", prop_cells={"type": "integer"}, items=(UPDATE_ITEM,), keep_metadata=True
+    )
+    version.status = VersionStatus.PRE_RELEASE
+    version.draft = False
+    version.save()
+    model, prop = _routed(version)
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="integer",
-        metadata_version=version,
-    )
-
-    enum = EnumFactory(
-        content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk, metadata_version=version
-    )
-    enum_item = EnumItemFactory(enum=enum, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(enum_item),
-        object_id=enum_item.pk,
-        dataset=dataset,
-        title="Test value",
-        description="For testing",
-        prepare="1",
-        access=Metadata.OPEN,
-        source="TEST",
-        metadata_version=version,
-    )
+    enum_item = EnumItem.objects.get(enum__object_id=prop.pk, metadata__prepare="1")
+    item_uuid = _uuid_of(version, EnumItemElement, prepare="1")
 
     response = app.post(
-        reverse("enum-delete", args=[dataset.pk, version.pk, model.name, prop.name, enum_item.pk]), expect_errors=True
+        reverse("enum-delete", args=[dataset.pk, version.pk, model.name, prop.name, item_uuid]), expect_errors=True
     )
 
     assert response.status_code == 302
@@ -3460,8 +3389,7 @@ def test_updating_metadata_in_not_draft_version_not_allowed(app: DjangoTestApp, 
     version.save()
     enum_meta = Metadata.objects.filter(dataset=structure.dataset, name="", metadata_version=version).first()
 
-    enum = enum_meta.object
-    enum_id = enum.id
+    enum_id = enum_meta.uuid
 
     model_form = app.get(
         reverse("model-update", args=[structure.dataset.pk, version.pk, "Country"]), expect_errors=True
@@ -3520,8 +3448,7 @@ def test_draft_metadata_defaults_to_develop_after_hard_change(app: DjangoTestApp
 
     enum_meta = Metadata.objects.filter(dataset=structure.dataset, metadata_version=version, name="").first()
 
-    enum = enum_meta.object
-    enum_id = enum.id
+    enum_id = enum_meta.uuid
     new_enum_name = "Largety"
 
     model_form = app.get(reverse("model-update", args=[structure.dataset.pk, version.pk, "Country"])).forms[
@@ -3583,8 +3510,7 @@ def test_changing_multiple_fields_in_draft_structure_respects_status(app: Django
 
     enum_meta = Metadata.objects.filter(dataset=structure.dataset, metadata_version=version, name="").first()
 
-    enum = enum_meta.object
-    enum_id = enum.id
+    enum_id = enum_meta.uuid
     new_enum_name = "Largety"
 
     model_form = app.get(reverse("model-update", args=[structure.dataset.pk, version.pk, "Country"])).forms[
@@ -3649,8 +3575,7 @@ def test_draft_metadata_form_does_not_change_status_is_kept(app: DjangoTestApp):
 
     enum_meta = Metadata.objects.filter(dataset=structure.dataset, metadata_version=version, prepare="'SMALL'").first()
 
-    enum = enum_meta.object
-    enum_id = enum.id
+    enum_id = enum_meta.uuid
 
     model_form = app.get(reverse("model-update", args=[structure.dataset.pk, version.pk, "Country"])).forms[
         "model-form"
@@ -3691,52 +3616,16 @@ def test_property_enum_item_update__not_allowed_for_types_that_have_no_type_chec
     user = UserFactory(is_staff=True)
     app.set_user(user)
 
-    version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
-    dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        visibility=Metadata.PRIVATE,
-        metadata_version=version,
+    version = _enum_import(
+        "enum-view-type",
+        prop_cells={"type": not_allowed_type},
+        items=(UPDATE_ITEM,),
+        keep_metadata=True,
     )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type=not_allowed_type,
-        metadata_version=version,
-    )
-    enum = EnumFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        metadata_version=version,
-    )
-    enum_item = EnumItemFactory(enum=enum, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(enum_item),
-        object_id=enum_item.pk,
-        dataset=dataset,
-        title="Test value",
-        description="For testing",
-        prepare="",
-        access=Metadata.OPEN,
-        source="TEST",
-        metadata_version=version,
-    )
+    model, prop = _routed(version)
+    item_uuid = _uuid_of(version, EnumItemElement, prepare="1")
 
-    response = app.get(reverse("enum-update", args=[dataset.pk, version.pk, model.name, prop.name, enum_item.pk]))
+    response = app.get(reverse("enum-update", args=[version.dataset.pk, version.pk, model.name, prop.name, item_uuid]))
 
     assert response.status_code == 302
     assert response.url == prop.get_absolute_url()

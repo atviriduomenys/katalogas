@@ -27,7 +27,6 @@ from vitrina.structure.forms import (
     PropertyForm,
 )
 from vitrina.structure.models import (
-    EnumItem,
     EnumItemElement,
     Metadata,
     Model,
@@ -179,10 +178,10 @@ class TestEnumForm:
 
         version = _enum_import("enum-dup-update", items=(FIRST_ITEM, SECOND_ITEM), keep_metadata=True)
         model, prop = _routed(version)
-        enum_item2 = EnumItem.objects.get(enum__object_id=prop.pk, metadata__prepare='"Second"')
+        item_uuid = _uuid_of(version, EnumItemElement, prepare='"Second"')
 
         form = app.get(
-            reverse("enum-update", args=[version.dataset.pk, version.pk, model.name, prop.name, enum_item2.pk])
+            reverse("enum-update", args=[version.dataset.pk, version.pk, model.name, prop.name, item_uuid])
         ).forms["enum-form"]
         form["source"] = "TEST"
         form["value"] = '"First"'
@@ -198,10 +197,10 @@ class TestEnumForm:
 
         version = _enum_import("enum-own-update", items=(FIRST_ITEM,), keep_metadata=True)
         model, prop = _routed(version)
-        enum_item = EnumItem.objects.get(enum__object_id=prop.pk, metadata__prepare='"First"')
+        item_uuid = _uuid_of(version, EnumItemElement, prepare='"First"')
 
         form = app.get(
-            reverse("enum-update", args=[version.dataset.pk, version.pk, model.name, prop.name, enum_item.pk])
+            reverse("enum-update", args=[version.dataset.pk, version.pk, model.name, prop.name, item_uuid])
         ).forms["enum-form"]
         form["value"] = '"First2"'
         resp = form.submit()

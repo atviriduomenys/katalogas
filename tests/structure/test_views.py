@@ -23,6 +23,7 @@ from reversion.models import Version
 from tests.structure.helpers import import_structure
 from tests.structure.test_dataset_header import _csv, _model
 from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed
+from tests.structure.test_element_rows import add_model, add_property
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_param_element import _resource_with_param
 from vitrina.cms.factories import FilerFileFactory
@@ -6346,3 +6347,46 @@ class TestExportNotWritable(BaseTestCreateManifest):
         response = app.get(reverse(url_name, args=[dataset.pk, version.pk]), expect_errors=True)
 
         assert response.status_code == HTTPStatus.CONFLICT
+
+
+@pytest.mark.django_db
+def test_dataset_structure_lists_the_models_of_the_version_from_the_element_rows(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "datasets/x/Person", title="Asmuo")
+    add_property(version, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(reverse("dataset-structure", args=[dataset.pk, version.pk]))
+
+    assert [row.full_name for row in resp.context["models"]] == ["datasets/x/Person"]
+    assert resp.context["models"][0].title == "Asmuo"
+    assert reverse("model-structure", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "Person"}) in resp.text
+
+
+@pytest.mark.django_db
+def test_dataset_structure_shows_the_model_of_the_version_it_is_given(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    add_model(draft, "m-1", "x/Person", title="Juodraštis")
+    add_property(draft, "p-1", "m-1", "id", access="public")
+    add_model(released, "m-1", "x/Person", title="Išleista")
+    add_property(released, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(reverse("dataset-structure", args=[dataset.pk, released.pk]))
+
+    assert [row.title for row in resp.context["models"]] == ["Išleista"]
+
+
+@pytest.mark.django_db
+def test_dataset_structure_hides_a_model_without_public_access_from_anonymous(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Private")
+    add_property(version, "p-1", "m-1", "id", access="private")
+    add_model(version, "m-2", "x/Open")
+    add_property(version, "p-2", "m-2", "id", access="public")
+
+    resp = app.get(reverse("dataset-structure", args=[dataset.pk, version.pk]))
+
+    assert [row.full_name for row in resp.context["models"]] == ["x/Open"]

@@ -1,7 +1,11 @@
 Changes
 #######
 
-v 1.29.0 (current)
+v 1.30.0 (current)
+==================
+
+
+v 1.29.0 (2026-11-30)
 ==================
 
 https://github.com/atviriduomenys/katalogas/issues/2846
@@ -46,6 +50,7 @@ https://github.com/atviriduomenys/katalogas/issues/2846
 
 
 v 1.28.0 (2026-11-30)
+==================
 
 - Update ``authlib`` to 1.9.10, ``oauthlib`` to 4.0.1, ``joserfc`` to 1.8.0, ``soupsieve`` to 4.1.3 and
   ``certifi`` to 2026.11.20 to fix the open Dependabot alerts. Raise the Python floor to 3.11.5,

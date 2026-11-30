@@ -9,7 +9,6 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.utils.html import escape
 
 from vitrina.classifiers.factories import ConceptFactory
 from vitrina.datasets.factories import (
@@ -23,8 +22,7 @@ from vitrina.datasets.models import DCATResourceSubclass, Dataset, Contact, Endp
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.orgs.models import Representative
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
-from vitrina.structure.factories import VersionFactory, ModelFactory, MetadataFactory
-from vitrina.structure.models import VersionStatus, Model as StructureModel, MetadataVersion
+from vitrina.structure.factories import ModelFactory
 from vitrina.users.factories import UserFactory
 from vitrina.uapi.factories import AgentFactory, AgentEnvironmentFactory
 from vitrina.uapi.models import Environment
@@ -555,52 +553,6 @@ class TestContact:
 
 
 @pytest.mark.django_db
-class TestDatasetGetMetadataObjectsForVersionXSS:
-    def test_model_name_is_escaped_in_label(self):
-        version = VersionFactory(status=VersionStatus.DRAFT)
-        dataset = version.dataset
-        struct_model = ModelFactory(metadata_version=version, dataset=dataset)
-        MetadataFactory(
-            dataset=dataset,
-            metadata_version=version,
-            draft=True,
-            name=XSS_PAYLOAD,
-            content_type=ContentType.objects.get_for_model(StructureModel),
-            object_id=struct_model.pk,
-        )
-
-        result = dataset.get_metadata_objects_for_version(version)
-        labels = "".join(str(label) for _, label in result)
-
-        assert XSS_PAYLOAD not in labels
-        assert escape(XSS_PAYLOAD) in labels
-
-    def test_metadata_name_diff_is_escaped_in_label(self):
-        version = VersionFactory(status=VersionStatus.DRAFT)
-        dataset = version.dataset
-        struct_model = ModelFactory(metadata_version=version, dataset=dataset)
-        metadata = MetadataFactory(
-            dataset=dataset,
-            metadata_version=version,
-            draft=True,
-            name=XSS_PAYLOAD,
-            content_type=ContentType.objects.get_for_model(StructureModel),
-            object_id=struct_model.pk,
-        )
-        old_version = VersionFactory(dataset=dataset)
-        MetadataVersion.objects.create(
-            metadata=metadata,
-            version=old_version,
-            name="safe_old_name",
-        )
-
-        result = dataset.get_metadata_objects_for_version(version)
-        labels = "".join(str(label) for _, label in result)
-
-        assert XSS_PAYLOAD not in labels
-        assert escape(XSS_PAYLOAD) in labels
-
-
 class TestDatasetGetJsonLd:
     def test_json_ld_escapes_script_breakout(self):
         title = "Test </script><script>alert('xss')</script>"

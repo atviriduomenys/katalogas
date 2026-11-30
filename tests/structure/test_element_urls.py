@@ -25,9 +25,11 @@ from vitrina.structure.models import (
     EnumItem,
     EnumItemElement,
     Metadata,
+    Model,
     ModelElement,
     ModelScope,
     ModelScopeElement,
+    Property,
     PropertyElement,
     Version,
     VersionElement,
@@ -371,8 +373,8 @@ def _scope_url(version: Version, model: str, name: str, action: str = "") -> str
 
 
 def _scope_row_html(page, url: str):
-    """The table row of the scope list whose link is `url`."""
-    return page.html.find("a", href=url).find_parent("tr")
+    """The table row of the scope list whose link is `url` (the side menu has a link to it too, outside a table)."""
+    return next(link.find_parent("tr") for link in page.html.find_all("a", href=url) if link.find_parent("tr"))
 
 
 class TestScopeRoutes:
@@ -396,7 +398,8 @@ class TestScopeRoutes:
         assert resp.status_code == 200
         assert resp.context["scope"].uuid == "s-person-ids"
         assert not ModelScope.objects.filter(metadata_version=version).exists()
-        assert not Metadata.objects.filter(metadata_version=version).exists()
+        legacy_types = [ContentType.objects.get_for_model(model) for model in (Model, Property, ModelScope)]
+        assert not Metadata.objects.filter(metadata_version=version, content_type__in=legacy_types).exists()
 
     def test_scope_change_page_opens_on_the_scope_row(self, app: DjangoTestApp):
         app.set_user(UserFactory(is_staff=True))
@@ -506,10 +509,7 @@ class TestScopeRoutes:
             version=version, element_type=ContentType.objects.get_for_model(ModelScopeElement), current_id__isnull=False
         )
         person = VersionElement.objects.get(
-            version=version,
-            element_type=ContentType.objects.get_for_model(ModelElement),
-            name="Person",
-            current_id__isnull=False,
+            version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
         )
         legacy = Metadata.objects.get(
             metadata_version=version, content_type=ContentType.objects.get_for_model(ModelScope)

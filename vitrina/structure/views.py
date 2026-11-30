@@ -74,6 +74,7 @@ from vitrina.structure.models import (
     UMLDiagram,
     UMLDiagramStatus,
     ModelScope,
+    ModelScopeElement,
     Manifest,
     ManifestState,
 )
@@ -85,6 +86,8 @@ from vitrina.structure.element_reads import (
     enum_items,
     property_elements,
     property_enum,
+    scope_elements,
+    scope_element,
     visibility_level,
 )
 from vitrina.structure.element_rows import (
@@ -441,6 +444,10 @@ class ModelStructureView(
         context["prop_dict"] = {prop.name: prop for prop in self.props}
         context["props_without_base"] = model_props_excluding_base(self.metadata_version, self.model.uuid, self.props)
         context["base_sections"] = base_sections(self.metadata_version, self.model.uuid)
+        context["scopes"] = scope_elements(self.metadata_version, self.model.uuid)
+        context["show_scopes"] = True
+        context["version_pk"] = self.metadata_version.pk
+        context["external_version"] = self.metadata_version.external_version
         context["can_view_members"] = has_perm(
             self.request.user,
             Action.VIEW,
@@ -662,6 +669,9 @@ class PropertyStructureView(
         context["prop"] = self.property
         context["props"] = self.props
         context["show_props"] = True
+        context["scopes"] = scope_elements(self.metadata_version, self.model.uuid)
+        context["show_scopes"] = True
+        context["version_pk"] = self.metadata_version.pk
         context["can_view_members"] = has_perm(
             self.request.user,
             Action.VIEW,
@@ -3647,6 +3657,24 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
             self.object.prepare_ast = ""
 
         self.object.save()
+        # The legacy row and the scope row share the uuid, so the scope routes find the legacy row (D-008, D-012).
+        language = get_language() or settings.LANGUAGE_CODE
+        add_element(
+            self.metadata_version,
+            ModelScopeElement,
+            {
+                "name": self.object.ref,
+                "ref": self.object.ref,
+                "model_uuid": self.model_obj.uuid,
+                "level_given": self.object.level_given,
+                "prepare": self.object.prepare,
+                "uri": "",
+                "access": "",
+                "title": {language: self.object.title or ""},
+                "description": {language: self.object.description or ""},
+            },
+            element_uuid=self.object.uuid,
+        )
 
         legacy_model.update_level()
         self.dataset.update_level()
@@ -3685,40 +3713,60 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
         return kwargs
 
 
-class ModelScopeUpdateView(PermissionRequiredMixin, UpdateView):
-    model = Metadata
-    form_class = ModelScopeForm
-    template_name = "base_form.html"
+class _ModelScopeMixin(PermissionRequiredMixin):
+    """A scope of the model in the URL, by its name (spec 6.9). The legacy row is the write handle (D-008)."""
 
     dataset: Dataset
-    model_obj: Model
-    scope: ModelScope
+    metadata_version: _Version
+    model_obj: ModelRow
+    scope: ModelScopeElement
 
-    def dispatch(self, request, *args, **kwargs) -> HttpResponse:
+    def _resolve(self, kwargs) -> None:
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
-        self.scope = get_object_or_404(ModelScope, pk=kwargs.get("scope_id"))
-        self.model_obj = self.scope.model
-        if self.model_obj.dataset != self.dataset:
-            raise Http404
-        if not self.metadata_version.is_draft():
-            messages.error(request, _("Negalima redaguoti, kai versijos būsena nėra juodraštis."))
-            return redirect(self.model_obj.get_absolute_url())
-        return super().dispatch(request, *args, **kwargs)
+        self.model_obj = model_row_named(self.metadata_version, kwargs.get("model"))
+        if self.model_obj is None:
+            raise Http404("No Model matches the given query.")
+        self.scope = scope_element(self.metadata_version, self.model_obj.uuid, kwargs.get("scope"))
+        if self.scope is None:
+            raise Http404("No Scope matches the given query.")
 
     def has_permission(self) -> bool:
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
-    def get_object(self, queryset=None) -> Metadata:
-        metadata = self.scope.metadata.first()
-        if not metadata:
-            raise Http404
+    def _model_url(self) -> str:
+        return _model_url(self.metadata_version, self.model_obj.name)
+
+
+class ModelScopeUpdateView(_ModelScopeMixin, UpdateView):
+    model = Metadata
+    form_class = ModelScopeForm
+    template_name = "base_form.html"
+
+    def dispatch(self, request, *args, **kwargs) -> HttpResponse:
+        self._resolve(kwargs)
+        if not self.metadata_version.is_draft():
+            messages.error(request, _("Negalima redaguoti, kai versijos būsena nėra juodraštis."))
+            return redirect(self._model_url())
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_object(self, queryset=None) -> Metadata | None:
+        metadata = _legacy_metadata(self.metadata_version, ModelScope, self.scope.uuid)
+        if metadata is None and self.request.method == "POST":
+            raise Http404("No legacy row for the scope.")
         return metadata
 
     def get_form_kwargs(self) -> dict[str, Any]:
         kwargs = super().get_form_kwargs()
         kwargs["dataset"] = self.dataset
         kwargs["user"] = self.request.user
+        if self.object is None:  # no legacy row: the form shows the scope row (D-008)
+            kwargs["initial"] = {
+                "ref": self.scope.ref,
+                "prepare": self.scope.prepare,
+                "title": self.scope.title,
+                "description": self.scope.description,
+            }
         return kwargs
 
     def form_valid(self, form) -> HttpResponse:
@@ -3730,52 +3778,49 @@ class ModelScopeUpdateView(PermissionRequiredMixin, UpdateView):
         else:
             self.object.prepare_ast = ""
         self.object.save()
-        return redirect(self.model_obj.get_absolute_url())
+        return redirect(self._model_url())
 
 
-class ModelScopeDeleteView(PermissionRequiredMixin, DeleteView):
+class ModelScopeDeleteView(_ModelScopeMixin, DeleteView):
     model = ModelScope
-    pk_url_kwarg = "scope_id"
-
-    dataset: Dataset
+    template_name = "confirm_delete.html"
 
     def dispatch(self, request, *args, **kwargs) -> HttpResponse:
-        self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
-        self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
+        self._resolve(kwargs)
         if not self.metadata_version.is_draft():
-            scope = get_object_or_404(ModelScope, pk=kwargs.get("scope_id"))
             messages.error(request, _("Negalima ištrinti, kai versijos būsena nėra juodraštis."))
-            return redirect(scope.model.get_absolute_url())
+            return redirect(self._model_url())
         return super().dispatch(request, *args, **kwargs)
 
-    def has_permission(self) -> bool:
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+    def get_object(self, queryset=None) -> ModelScope | None:
+        metadata = _legacy_metadata(self.metadata_version, ModelScope, self.scope.uuid)
+        if metadata is None:
+            if self.request.method == "POST":
+                raise Http404("No legacy row for the scope.")
+            return None
+        return metadata.object
+
+    def get_context_data(self, **kwargs) -> dict[str, Any]:
+        context = super().get_context_data(**kwargs)
+        context["object"] = self.scope.ref or self.scope.name
+        return context
 
     def get_success_url(self) -> str:
-        return self.object.model.get_absolute_url()
+        return self._model_url()
 
     def form_valid(self, form) -> HttpResponse:
-        self.object = self.get_object()
         model = self.object.model
         response = super().form_valid(form)
-        model.save()
+        if model is not None:
+            model.save()
         return response
 
 
-class ModelScopeDetailView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, TemplateView):
+class ModelScopeDetailView(_ModelScopeMixin, DatasetBreadcrumbsMixin, TemplateView):
     template_name = "vitrina/structure/scope_detail.html"
 
-    dataset: Dataset
-    model_obj: Model
-    scope: ModelScope
-
     def dispatch(self, request, *args, **kwargs) -> HttpResponse:
-        self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
-        self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
-        self.scope = get_object_or_404(ModelScope, pk=kwargs.get("scope_id"))
-        self.model_obj = self.scope.model
-        if self.model_obj.dataset != self.dataset:
-            raise Http404
+        self._resolve(kwargs)
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self) -> bool:
@@ -3800,29 +3845,28 @@ class ModelScopeDetailView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Tem
                 url=reverse("model-structure", args=[self.dataset.pk, self.metadata_version.pk, self.model_obj.name]),
             )
         )
-        meta = self.scope.metadata.first()
-        scope_label = (meta.ref if meta and meta.ref else None) or str(self.scope.pk)
-        crumbs.append(Crumb(title=scope_label, url=None, is_current=True))
+        crumbs.append(Crumb(title=self.scope.ref or self.scope.name, url=None, is_current=True))
         return crumbs
 
     def get_context_data(self, **kwargs) -> dict[str, Any]:
         context = super().get_context_data(**kwargs)
-        meta = self.scope.metadata.first()
+        can_manage = has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
         context.update(
             {
                 "dataset": self.dataset,
                 "version_id": self.metadata_version.pk,
+                "version_pk": self.metadata_version.pk,
+                "external_version": self.metadata_version.external_version,
                 "model": self.model_obj,
-                "models": Model.objects.filter(dataset=self.dataset, metadata_version=self.metadata_version).order_by(
-                    "metadata__name"
-                ),
-                "scopes": self.model_obj.model_scopes.filter(metadata_version=self.metadata_version),
+                "models": _structure_models(self.metadata_version, self.request.user, self.dataset, can_manage),
+                "scopes": scope_elements(self.metadata_version, self.model_obj.uuid),
                 "show_scopes": True,
-                "props": self.model_obj.get_given_props(),
+                "props": _shown_props(
+                    self.metadata_version, self.request.user, self.dataset, self.model_obj, can_manage
+                ),
                 "show_props": True,
                 "scope": self.scope,
-                "metadata": meta,
-                "can_manage_structure": has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset),
+                "can_manage_structure": can_manage,
                 "is_disabled": not self.metadata_version.is_draft(),
                 "structure_url": reverse(
                     "dataset-structure", kwargs={"pk": self.dataset.pk, "version_id": self.metadata_version.pk}

@@ -467,6 +467,10 @@
         </div>
         {% endif %}
 
+        {% if scopes %}
+            {% include 'vitrina/structure/scopes.html' %}
+        {% endif %}
+
         {% if can_manage_structure and model.name %}
             <div class="buttons is-right mt-5">
                 {% if not is_disabled %}

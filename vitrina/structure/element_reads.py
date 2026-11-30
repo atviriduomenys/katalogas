@@ -139,6 +139,19 @@ def scope_element(version: Version, model_uuid: str, name: str) -> ModelScopeEle
     return _by_copies(version, ModelScopeElement, name, parent_uuid=model_uuid)
 
 
+def scope_elements(version: Version, model_uuid: str) -> list[ModelScopeElement]:
+    """The scopes of the model `model_uuid` in `version`, in their index order (spec 6.9, D-003)."""
+    scopes = list(_current(version, ModelScopeElement).filter(model_uuid=model_uuid))
+    index = dict(
+        VersionElement.objects.filter(
+            version=version,
+            element_type=ContentType.objects.get_for_model(ModelScopeElement),
+            current_id__in=[scope.pk for scope in scopes],
+        ).values_list("current_id", "index")
+    )
+    return sorted(scopes, key=lambda scope: (index.get(scope.pk) is None, index.get(scope.pk) or 0, scope.pk))
+
+
 def param_element(version: Version, owner_uuid: str, name: str) -> ParamElement | None:
     """The param of the owner `owner_uuid` (the dataset header, a model or a resource) with that name."""
     return _current(version, ParamElement).filter(owner_uuid=owner_uuid, name=name).first()

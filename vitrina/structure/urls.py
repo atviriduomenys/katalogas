@@ -262,17 +262,17 @@ urlpatterns = [
         name="model-scope-create",
     ),
     path(
-        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/scope/<int:scope_id>/change/",
+        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/scope/<str:scope>/change/",
         ModelScopeUpdateView.as_view(),
         name="model-scope-update",
     ),
     path(
-        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/scope/<int:scope_id>/delete/",
+        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/scope/<str:scope>/delete/",
         ModelScopeDeleteView.as_view(),
         name="model-scope-delete",
     ),
     path(
-        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/scope/<int:scope_id>/",
+        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/scope/<str:scope>/",
         ModelScopeDetailView.as_view(),
         name="model-scope-detail",
     ),

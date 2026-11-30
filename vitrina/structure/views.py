@@ -76,6 +76,7 @@ from vitrina.structure.models import (
 )
 from vitrina.structure.models import Version as _Version
 from vitrina.structure.element_reads import element_child
+from vitrina.structure.element_rows import ModelRow, shown_model_rows
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest_build import ManifestNotExportable, export_csv, ready_manifest, start_manifest_job
 from vitrina.structure.services import (
@@ -137,6 +138,14 @@ class StructureMixin:
         return self.api_url
 
 
+def _structure_models(version: _Version | None, user, dataset: Dataset, can_manage: bool) -> list[ModelRow]:
+    """The models of `version` the user sees on the dataset page (spec 6.9, the element rows)."""
+    if version is None:
+        return []
+    allowed = get_allowed_visibilities(user, dataset, Action.VIEW)
+    return shown_model_rows(version, allowed, public_only=not can_manage)
+
+
 class DatasetStructureMixin(StructureMixin):
     dataset: Dataset
     models: List[Model]
@@ -161,20 +170,9 @@ class DatasetStructureMixin(StructureMixin):
         else:
             self.metadata_version = None
 
-        allowed_visibilities = get_allowed_visibilities(self.request.user, self.dataset, Action.VIEW)
-        if self.can_manage_structure:
-            self.models = (
-                Model.objects.filter(dataset=self.dataset, metadata_version=self.metadata_version)
-                .filter(Q(metadata__visibility__in=allowed_visibilities) | Q(metadata__visibility__isnull=True))
-                .order_by("metadata__name")
-            )
-        else:
-            self.models = (
-                Model.objects.annotate(access=Max("model_properties__metadata__access"))
-                .filter(dataset=self.dataset, access__gte=Metadata.PUBLIC, metadata_version=self.metadata_version)
-                .filter(Q(metadata__visibility__in=allowed_visibilities) | Q(metadata__visibility__isnull=True))
-                .order_by("metadata__name")
-            )
+        self.models = _structure_models(
+            self.metadata_version, self.request.user, self.dataset, self.can_manage_structure
+        )
         return super().dispatch(request, *args, **kwargs)
 
     def get_structure_url(self):
@@ -198,7 +196,7 @@ class DatasetStructureMixin(StructureMixin):
                 kwargs={
                     "pk": self.dataset.pk,
                     "model": self.models[0].name,
-                    "version_id": self.models[0].metadata_version.pk,
+                    "version_id": self.models[0].version.pk,
                 },
             )
         return None
@@ -248,26 +246,9 @@ class DatasetStructureView(
         if self.metadata_version:
             self.breadcrumb_title = self.metadata_version.title
 
-        allowed_visibilities = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
-        self.models = Model.objects.filter(dataset=self.object, metadata_version=self.metadata_version)
-        if self.can_manage_structure:
-            self.models = (
-                Model.objects.filter(dataset=self.object, metadata_version=self.metadata_version)
-                .filter(Q(metadata__visibility__in=allowed_visibilities) | Q(metadata__visibility__isnull=True))
-                .order_by("metadata__name")
-            )
-        else:
-            self.models = (
-                Model.objects.annotate(access=Max("model_properties__metadata__access"))
-                .filter(
-                    dataset=self.object,
-                    access__gte=Metadata.PUBLIC,
-                    metadata_version=self.metadata_version,
-                )
-                .filter(Q(metadata__visibility__in=allowed_visibilities) | Q(metadata__visibility__isnull=True))
-                .order_by("metadata__name")
-            )
-
+        self.models = _structure_models(
+            self.metadata_version, self.request.user, self.object, self.can_manage_structure
+        )
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
@@ -297,7 +278,7 @@ class DatasetStructureView(
         context["models"] = self.models
         context["version"] = dataset.dataset_version.filter(deployed__isnull=False).order_by("-deployed").first()
         context["version_id"] = self.metadata_version.pk if self.metadata_version else None
-        context["has_structure"] = self.models.exists()
+        context["has_structure"] = bool(self.models)
         return context
 
     def get_structure_url(self):
@@ -321,7 +302,7 @@ class DatasetStructureView(
                 kwargs={
                     "pk": self.kwargs.get("pk"),
                     "model": self.models[0].name,
-                    "version_id": self.models[0].metadata_version.pk,
+                    "version_id": self.models[0].version.pk,
                 },
             )
         return None
@@ -3912,7 +3893,7 @@ class DatasetStructureUMLView(
         context["can_manage_structure"] = self.can_manage_structure
         context["version_id"] = self.metadata_version.pk if self.metadata_version else None
         context["uml_diagram"] = self.uml_diagram
-        context["has_structure"] = self.models.exists()
+        context["has_structure"] = bool(self.models)
         return context
 
     def get_structure_url(self) -> str:

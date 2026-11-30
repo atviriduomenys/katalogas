@@ -235,6 +235,11 @@ def model_levels(version: Version, model_uuid: str) -> list[int]:
     return [row.level_given for row in rows if row is not None and row.level_given is not None]
 
 
+def prefix_element(version: Version, name: str) -> PrefixElement | None:
+    """The prefix of `version` called `name`."""
+    return _current(version, PrefixElement).filter(name=name).first()
+
+
 def prefix_is_known(version: Version, name: str) -> bool:
     """True when `version` has a prefix called `name`."""
     return _current(version, PrefixElement).filter(name=name).exists()

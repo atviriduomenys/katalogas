@@ -111,6 +111,7 @@ from vitrina.structure.services import (
     get_allowed_visibilities,
     build_rql_query,
     add_element,
+    add_inline_enum_item,
     create_draft,
     delete_element,
     edit_element,
@@ -1713,9 +1714,24 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
         visibility = form.cleaned_data.get("visibility")
         status = form.cleaned_data.get("status") or Status.objects.filter(is_default=True).first()
         eli = form.cleaned_data.get("eli")
+        # The legacy row and the item row share the uuid, so the item routes find the legacy row (D-008).
+        item_uuid = str(uuid.uuid4())
 
+        add_inline_enum_item(
+            self.metadata_version,
+            self.property.uuid,
+            item_uuid,
+            prepare=value,
+            source=form.cleaned_data.get("source"),
+            access=form.cleaned_data.get("access") or None,
+            visibility=visibility,
+            status=status,
+            eli=eli,
+            title=form.cleaned_data.get("title"),
+            description=form.cleaned_data.get("description"),
+        )
         Metadata.objects.create(
-            uuid=str(uuid.uuid4()),
+            uuid=item_uuid,
             dataset=self.dataset,
             content_type=ContentType.objects.get_for_model(EnumItem),
             object_id=self.object.pk,

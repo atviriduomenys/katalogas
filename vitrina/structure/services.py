@@ -833,6 +833,57 @@ def add_element(
     return row
 
 
+def add_inline_enum_item(
+    version: Version,
+    owner_uuid: str,
+    item_uuid: str,
+    *,
+    prepare: str,
+    source: str,
+    access: Any,
+    visibility: Any,
+    status: Status | None,
+    eli: str,
+    title: str,
+    description: str,
+) -> VersionElement:
+    """Adds an inline item of the property `owner_uuid` to the draft, and its list if missing (spec 6.9, D-012).
+
+    `access` and `visibility` are the legacy integers, stored as the element strings. The new item has no index until the
+    manifest is rendered, so it is listed last.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    list_uuid = enum_uuid(owner_uuid, "")
+    list_values = {"name": "", "owner_uuid": owner_uuid}
+    list_row = VersionElement.objects.filter(version=version, uuid=list_uuid).first()
+    if list_row is None:
+        add_element(version, EnumElement, list_values, element_uuid=list_uuid)
+    elif list_row.current_id is None:
+        edit_element(version, list_uuid, list_values, index=0)  # a list has no index in the manifest (spec 6.2)
+    values = {
+        "name": "",
+        "uri": "",
+        "enum_uuid": list_uuid,
+        "ref": "",
+        "source": source or "",
+        "prepare": prepare or "",
+        "status": status.codename if status else "",
+        "access": _get_access(_int_or_none(access)),
+        "visibility": _get_visibility(_int_or_none(visibility)),
+        "eli": eli or "",
+        "title": {language: title or ""},
+        "description": {language: description or ""},
+    }
+    return add_element(version, EnumItemElement, values, element_uuid=item_uuid)
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def edit_element(version: Version, uuid: str, values: Mapping[str, Any], index: int | None = None) -> VersionElement:
     """Writes `values` to element `uuid` of the draft `version` (spec 6.3).
 

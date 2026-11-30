@@ -26,7 +26,7 @@ from reversion.models import Version
 from tests.structure.helpers import import_structure
 from tests.structure.test_dataset_header import _csv, _model
 from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed
-from tests.structure.test_element_rows import add_element, add_model, add_property
+from tests.structure.test_element_rows import add_element, add_model, add_property, mirror_legacy_structure
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_param_element import _resource_with_param
 from vitrina.cms.factories import FilerFileFactory
@@ -1093,6 +1093,7 @@ def test_property_enum_item_create__string(app: DjangoTestApp):
         metadata_version=version,
     )
 
+    mirror_legacy_structure(version)
     form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, model.name, prop.name])).forms["enum-form"]
     form["value"] = "test"
     form["source"] = "TEST"
@@ -1158,6 +1159,7 @@ def test_property_enum_item_create__enum_name_is_empty(app: DjangoTestApp):
         metadata_version=version,
     )
 
+    mirror_legacy_structure(version)
     form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, model.name, prop.name])).forms["enum-form"]
     form["value"] = "test"
     form["source"] = "TEST"
@@ -1201,6 +1203,7 @@ def test_property_enum_item_create__integer(app: DjangoTestApp, integer_value: i
         metadata_version=version,
     )
 
+    mirror_legacy_structure(version)
     form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, model.name, prop.name])).forms["enum-form"]
     form["value"] = integer_value
     form["source"] = "TEST"
@@ -2735,6 +2738,7 @@ def test_property_create_with_in_released_version(app: DjangoTestApp):
         visibility=Metadata.PRIVATE,
         metadata_version=version,
     )
+    mirror_legacy_structure(version)
     form = app.get(reverse("property-create", args=[dataset.pk, version.pk, model.name]), expect_errors=True)
     assert form.status_code == 302
     assert form.location == model.get_absolute_url()
@@ -2764,6 +2768,7 @@ def test_property_create_visibility_choices_restricted_for_open_data_representat
     )
     app.set_user(user)
 
+    mirror_legacy_structure(version)
     form = app.get(reverse("property-create", args=[dataset.pk, version.pk, model.name])).forms["property-form"]
     visibility_values = [option[0] for option in form["visibility"].options]
 
@@ -2797,6 +2802,7 @@ def test_property_create_visibility_choices_not_restricted_for_resource_manager(
     )
     app.set_user(user)
 
+    mirror_legacy_structure(version)
     form = app.get(reverse("property-create", args=[dataset.pk, version.pk, model.name])).forms["property-form"]
     visibility_values = [option[0] for option in form["visibility"].options]
 
@@ -2837,6 +2843,7 @@ def test_property_create_visibility_choices_restricted_for_open_data_representat
     )
     app.set_user(user)
 
+    mirror_legacy_structure(version)
     form = app.get(reverse("property-create", args=[dataset.pk, version.pk, model.name])).forms["property-form"]
     visibility_values = [option[0] for option in form["visibility"].options]
 
@@ -2926,6 +2933,7 @@ def test_enum_create_visibility_choices_restricted_for_open_data_representative(
     )
     app.set_user(user)
 
+    mirror_legacy_structure(version)
     form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, model.name, prop.name])).forms["enum-form"]
     visibility_values = [option[0] for option in form["visibility"].options]
 
@@ -2969,6 +2977,7 @@ def test_enum_create_visibility_choices_not_restricted_for_resource_manager(app:
     )
     app.set_user(user)
 
+    mirror_legacy_structure(version)
     form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, model.name, prop.name])).forms["enum-form"]
     visibility_values = [option[0] for option in form["visibility"].options]
 
@@ -3019,6 +3028,7 @@ def test_enum_create_visibility_choices_restricted_for_open_data_representative_
     )
     app.set_user(user)
 
+    mirror_legacy_structure(version)
     form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, model.name, prop.name])).forms["enum-form"]
     visibility_values = [option[0] for option in form["visibility"].options]
 
@@ -3060,6 +3070,7 @@ def test_property_enum_create_with_in_released_version(app: DjangoTestApp):
         type="integer",
         metadata_version=version,
     )
+    mirror_legacy_structure(version)
     resp = app.get(
         reverse("enum-create", args=[dataset.pk, version.pk, model.name, prop.name]),
     )
@@ -3131,6 +3142,7 @@ def test_property_enum_item_create__not_allowed_for_types_that_have_no_type_chec
         type=not_allowed_type,
         metadata_version=version,
     )
+    mirror_legacy_structure(version)
     response = app.get(
         reverse("enum-create", args=[dataset.pk, version.pk, model.name, prop.name]),
     )
@@ -3846,6 +3858,7 @@ class TestModelDelete:
             metadata_version=metadata_version,
         )
 
+        mirror_legacy_structure(metadata_version)
         resp = app.post(reverse("model-delete", args=[dataset.pk, metadata_version.pk, "TestModel"]))
         assert resp.json == {"success": True}
         assert not Model.objects.filter(pk=model.pk).exists()
@@ -3864,6 +3877,7 @@ class TestModelDelete:
             metadata_version=metadata_version,
         )
 
+        mirror_legacy_structure(metadata_version)
         resp = app.post(
             reverse("model-delete", args=[dataset.pk, metadata_version.pk, "TestModel"]), expect_errors=True
         )
@@ -3887,6 +3901,7 @@ class TestModelDelete:
             metadata_version=metadata_version,
         )
 
+        mirror_legacy_structure(metadata_version)
         resp = app.post(
             reverse("model-delete", args=[dataset.pk, metadata_version.pk, "TestModel"]), expect_errors=True
         )
@@ -3899,6 +3914,7 @@ class TestModelDelete:
         app.set_user(user)
         dataset = DatasetFactory()
         metadata_version = dataset.metadata.first().metadata_version
+        mirror_legacy_structure(metadata_version)
         resp = app.post(
             reverse("model-delete", args=[dataset.pk, metadata_version.pk, "NonExistent"]), expect_errors=True
         )
@@ -3916,6 +3932,7 @@ class TestModelDelete:
             metadata_version=metadata_version,
         )
 
+        mirror_legacy_structure(metadata_version)
         resp = app.post(reverse("model-delete", args=[dataset.pk, metadata_version.pk, "TestModel"]))
         assert resp.status_code == 302  # redirect to login
         assert Model.objects.filter(pk=model.pk).exists()
@@ -3934,6 +3951,7 @@ class TestModelDelete:
             metadata_version=metadata_version,
         )
 
+        mirror_legacy_structure(metadata_version)
         app.post(reverse("model-delete", args=[dataset.pk, metadata_version.pk, "TestModel"]))
 
         assert not Model.objects.filter(pk=model.pk).exists()
@@ -3953,6 +3971,7 @@ class TestModelDelete:
             metadata_version=metadata_version,
         )
 
+        mirror_legacy_structure(metadata_version)
         resp = app.get(reverse("model-delete", args=[dataset.pk, metadata_version.pk, "TestModel"]), expect_errors=True)
         assert resp.status_code == 405
 
@@ -5245,6 +5264,7 @@ class TestModelScopeCreate:
             metadata_version=version,
         )
 
+        mirror_legacy_structure(version)
         form = app.get(reverse("model-scope-create", args=[dataset.pk, version.pk, "TestModel"])).forms["property-form"]
         form["ref"] = "test_scope"
         form["prepare"] = "open"
@@ -5270,6 +5290,7 @@ class TestModelScopeCreate:
             metadata_version=version,
         )
 
+        mirror_legacy_structure(version)
         resp = app.get(
             reverse("model-scope-create", args=[dataset.pk, version.pk, "TestModel"]),
             expect_errors=True,
@@ -5293,6 +5314,7 @@ class TestModelScopeCreate:
         )
         url = reverse("model-scope-create", args=[dataset.pk, version.pk, "TestModel"])
 
+        mirror_legacy_structure(version)
         get_resp = app.get(url)
         post_resp = app.post(
             url, {"dataset_id": dataset.pk, "model_id": model.pk, "ref": "test_scope", "prepare": "open"}
@@ -5314,6 +5336,7 @@ class TestModelScopeCreate:
             metadata_version=version,
         )
 
+        mirror_legacy_structure(version)
         resp = app.get(reverse("model-scope-create", args=[dataset.pk, version.pk, "TestModel"]))
         assert resp.status_code == HTTPStatus.FOUND
         assert model.model_scopes.count() == 0
@@ -6601,4 +6624,25 @@ def test_model_scope_create_form_is_built_from_the_model_element_row(app: Django
     resp = app.get(reverse("model-scope-create", args=[version.dataset.pk, version.pk, "Person"]))
 
     assert resp.forms["property-form"]["dataset_id"].value == str(version.dataset.pk)
-    assert "Asmuo" in [crumb.title for crumb in resp.context["breadcrumbs"]]
+    assert "model_id" not in resp.forms["property-form"].fields
+
+
+@pytest.mark.django_db
+def test_model_scope_create_writes_the_model_of_the_version_given(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    draft_model = _legacy_model(draft, "m-1", "x/Person")
+    released_model = _legacy_model(released, "m-1", "x/Person")
+    add_model(draft, "m-1", "x/Person")
+    add_model(released, "m-1", "x/Person")
+
+    form = app.get(reverse("model-scope-create", args=[dataset.pk, draft.pk, "Person"])).forms["property-form"]
+    form["ref"] = "test_scope"
+    form["prepare"] = "open"
+    resp = form.submit()
+
+    assert resp.location.endswith(reverse("model-structure", args=[dataset.pk, draft.pk, "Person"]))
+    assert draft_model.model_scopes.count() == 1
+    assert released_model.model_scopes.count() == 0

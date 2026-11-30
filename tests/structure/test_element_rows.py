@@ -13,7 +13,16 @@ from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import VersionStatus
 from vitrina.structure.element_rows import model_row, model_rows
 from vitrina.structure.factories import VersionFactory
-from vitrina.structure.models import BaseElement, Metadata, ModelElement, PrefixElement, PropertyElement, VersionElement
+from vitrina.structure.models import (
+    BaseElement,
+    Metadata,
+    Model,
+    ModelElement,
+    PrefixElement,
+    Property,
+    PropertyElement,
+    VersionElement,
+)
 
 
 def add_element(version, element, uuid, *, index=None, implied=None, kind=None, parent_uuid=""):
@@ -162,3 +171,16 @@ def test_model_row_urls_point_at_the_version_it_is_read_from(version):
     assert row.get_api_url() == reverse(
         "getall-api", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person"}
     )
+
+
+def mirror_legacy_structure(version) -> None:
+    """The element rows of the legacy models and properties of `version`, with the same uuid (the views read the element rows)."""
+    for metadata in Metadata.objects.filter(
+        metadata_version=version, content_type=ContentType.objects.get_for_model(Model)
+    ):
+        add_model(version, str(metadata.uuid), metadata.name)
+    for metadata in Metadata.objects.filter(
+        metadata_version=version, content_type=ContentType.objects.get_for_model(Property)
+    ):
+        model_metadata = metadata.object.model.metadata.first()
+        add_property(version, str(metadata.uuid), str(model_metadata.uuid), metadata.name, type=metadata.type)

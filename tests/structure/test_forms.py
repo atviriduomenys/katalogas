@@ -13,6 +13,7 @@ from vitrina.structure.factories import (
 )
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_base_element import BASE as BASE_CELLS
+from tests.structure.test_element_rows import mirror_legacy_structure
 from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_param_element import _resource_with_param
@@ -136,6 +137,7 @@ class TestEnumForm:
             metadata_version=version,
         )
 
+        mirror_legacy_structure(version)
         form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, model.name, string_property.name])).forms[
             "enum-form"
         ]

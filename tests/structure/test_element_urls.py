@@ -34,6 +34,7 @@ from vitrina.structure.models import (
     Version,
     VersionElement,
 )
+from vitrina.structure.element_rows import model_row_named
 from vitrina.structure.services import create_draft, enum_uuid
 from vitrina.users.factories import UserFactory
 
@@ -655,3 +656,215 @@ class TestElementWrites:
         assert not Metadata.objects.filter(metadata_version=version, uuid=item_uuid).exists()
         page = app.get(reverse("property-structure", args=[version.dataset_id, version.pk, "Person", "size"])).text
         assert change not in page
+
+
+def _chain(slug: str, *, child_rows: list[dict] = ()) -> Version:
+    """A draft of Grand <- Parent <- Child (each a base of the next). `code` is in Grand and Parent, `other` in Parent.
+
+    `child_rows` are the rows of Child after its model row (its own properties).
+    """
+    rows = [
+        *_model("Grand"),
+        _property("code", type="string"),
+        {"base": "Grand"},
+        *_model("Parent"),
+        _property("code", type="integer"),
+        _property("other", type="string"),
+        {"base": "Parent"},
+        *_model("Child"),
+        *child_rows,
+    ]
+    return _import(_dataset(_name(slug)), _csv(_name(slug), rows=rows))
+
+
+def _model_uuid_of(version: Version, name: str) -> str:
+    return model_row_named(version, name).uuid
+
+
+def _base_url(version: Version, model: str, prop: str, action: str) -> str:
+    """The inherit ("create") or uninherit ("delete") URL of the base property `prop` of `model`."""
+    route = {"inherit": "base-property-create", "uninherit": "base-property-delete"}[action]
+    return reverse(route, args=[version.dataset_id, version.pk, model, prop])
+
+
+def _model_page(version: Version, model: str) -> str:
+    return reverse("model-structure", args=[version.dataset_id, version.pk, model])
+
+
+def _current_prop_uuid(version: Version, model_uuid: str, name: str) -> str | None:
+    """The uuid of the current property row `name` of the model `model_uuid` in `version`, None when there is none."""
+    for row in VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(PropertyElement), current_id__isnull=False
+    ):
+        if row.current.model_uuid == model_uuid and row.current.name == name:
+            return row.uuid
+    return None
+
+
+def _prop_legacy_rows(version: Version, uuid_: str) -> list[Metadata]:
+    return list(
+        Metadata.objects.filter(
+            metadata_version=version, content_type=ContentType.objects.get_for_model(Property), uuid=uuid_
+        )
+    )
+
+
+class TestBasePropertyRoutes:
+    """The base property routes take the model and property names (spec 6.9, D-006, D-008)."""
+
+    def test_base_property_routes_are_keyed_by_the_model_and_property_names(self):
+        version = _chain("url-base-keys")
+
+        base = f"/datasets/{version.dataset_id}/versions/{version.pk}/models/Child/code/"
+        assert _base_url(version, "Child", "code", "inherit") == base + "inherit/"
+        assert _base_url(version, "Child", "code", "uninherit") == base + "uninherit/"
+
+    def test_no_base_route_has_an_int_converter_for_an_element_key(self):
+        routes = dict(_all_patterns(get_resolver().url_patterns))
+
+        for name in ("base-property-create", "base-property-delete"):
+            converters = set(re.findall(r"<int:(\w+)>", routes[name]))
+            assert converters <= {"pk", "version_id"}, (name, routes[name])
+
+    def test_inherit_takes_the_nearest_model_of_the_chain_that_has_the_name(self):
+        from vitrina.structure import element_reads
+
+        version = _chain("url-base-nearest")
+        found = element_reads.nearest_base_properties(version, _model_uuid_of(version, "Child"))
+
+        base_uuid, prop = found["code"]
+        assert base_uuid == _model_uuid_of(version, "Parent")
+        assert prop.type == "integer"
+        assert found["other"][0] == _model_uuid_of(version, "Parent")
+        assert set(found) == {"id", "code", "other"}
+
+    def test_inherit_adds_the_property_with_its_element_row_and_the_legacy_row_of_one_uuid(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-inherit")
+        child = _model_uuid_of(version, "Child")
+
+        resp = app.get(_base_url(version, "Child", "code", "inherit"))
+
+        uuid_ = _current_prop_uuid(version, child, "code")
+        assert resp.status_code == 302
+        assert resp.location == _model_page(version, "Child")
+        assert VersionElement.objects.get(version=version, uuid=uuid_).current.type == ""
+        [legacy] = _prop_legacy_rows(version, uuid_)
+        assert legacy.name == "code"
+        assert legacy.type == "inherit"
+
+    def test_inherit_resolves_the_base_property_with_no_legacy_row_of_the_base(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-inherit-no-legacy")
+        Metadata.objects.filter(
+            metadata_version=version,
+            content_type=ContentType.objects.get_for_model(Property),
+            name__in=["code", "other"],
+        ).delete()
+
+        resp = app.get(_base_url(version, "Child", "code", "inherit"))
+
+        assert resp.status_code == 302
+        assert _current_prop_uuid(version, _model_uuid_of(version, "Child"), "code") is not None
+
+    def test_inherit_of_a_name_no_base_has_is_404(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-inherit-none")
+
+        assert app.get(_base_url(version, "Child", "nothing", "inherit"), expect_errors=True).status_code == 404
+
+    def test_inherit_of_a_name_the_model_has_adds_nothing(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-inherit-own", child_rows=[_property("code", type="string")])
+        child = _model_uuid_of(version, "Child")
+        before = _current_prop_uuid(version, child, "code")
+
+        resp = app.get(_base_url(version, "Child", "code", "inherit"))
+
+        assert resp.status_code == 302
+        assert _current_prop_uuid(version, child, "code") == before
+        assert len(_prop_legacy_rows(version, before)) == 1
+
+    def test_inherit_on_a_released_version_changes_nothing(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-inherit-released")
+        Version.objects.filter(pk=version.pk).update(draft=False, status=VersionStatus.PRE_RELEASE)
+
+        resp = app.get(_base_url(version, "Child", "code", "inherit"))
+
+        assert resp.status_code == 302
+        assert _current_prop_uuid(version, _model_uuid_of(version, "Child"), "code") is None
+
+    def test_uninherit_removes_the_own_inherited_property_and_its_legacy_row(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-uninherit", child_rows=[_property("code", type="string")])
+        child = _model_uuid_of(version, "Child")
+        uuid_ = _current_prop_uuid(version, child, "code")
+
+        resp = app.get(_base_url(version, "Child", "code", "uninherit"))
+
+        assert resp.status_code == 302
+        assert resp.location == _model_page(version, "Child")
+        assert _current_prop_uuid(version, child, "code") is None
+        assert _prop_legacy_rows(version, uuid_) == []
+
+    def test_uninherit_of_a_property_no_base_has_is_404_and_changes_nothing(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-uninherit-own", child_rows=[_property("own", type="string")])
+        child = _model_uuid_of(version, "Child")
+        uuid_ = _current_prop_uuid(version, child, "own")
+
+        assert app.get(_base_url(version, "Child", "own", "uninherit"), expect_errors=True).status_code == 404
+        assert _current_prop_uuid(version, child, "own") == uuid_
+
+    def test_uninherit_without_the_legacy_row_is_404_and_changes_nothing(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-uninherit-no-legacy", child_rows=[_property("code", type="string")])
+        child = _model_uuid_of(version, "Child")
+        uuid_ = _current_prop_uuid(version, child, "code")
+        Metadata.objects.filter(metadata_version=version, uuid=uuid_).delete()
+
+        assert app.get(_base_url(version, "Child", "code", "uninherit"), expect_errors=True).status_code == 404
+        assert _current_prop_uuid(version, child, "code") == uuid_
+
+    def test_model_page_shows_pridėti_once_for_a_name_of_two_models_of_the_chain(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-button-nearest")
+
+        page = app.get(_model_page(version, "Child"))
+
+        url = _base_url(version, "Child", "code", "inherit")
+        [link] = page.html.find_all("a", href=url)
+        row = link.find_parent("div", class_="mb-2")
+        section = row.find_parent("div", class_="mb-5").find("h4").get_text(strip=True)
+        assert section == "Parent"
+        assert "Pridėti" in row.get_text()
+        assert _base_url(version, "Child", "other", "inherit") in page.text
+
+    def test_model_page_has_no_pridėti_for_a_name_the_model_has(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-button-own", child_rows=[_property("code", type="string")])
+
+        html = app.get(_model_page(version, "Child")).text
+
+        assert _base_url(version, "Child", "code", "inherit") not in html
+        assert _base_url(version, "Child", "other", "inherit") in html
+
+    def test_model_page_shows_ištrinti_on_the_own_inherited_properties_only(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-button-delete", child_rows=[_property("code", type="string"), _property("own")])
+
+        html = app.get(_model_page(version, "Child")).text
+
+        assert html.count(f'href="{_base_url(version, "Child", "code", "uninherit")}"') == 1
+        assert _base_url(version, "Child", "own", "uninherit") not in html
+        assert _base_url(version, "Child", "other", "uninherit") not in html
+
+    def test_model_page_has_no_base_button_for_a_released_version(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _chain("url-base-button-released")
+        Version.objects.filter(pk=version.pk).update(draft=False, status=VersionStatus.PRE_RELEASE)
+
+        html = app.get(_model_page(version, "Child")).text
+
+        assert _base_url(version, "Child", "other", "inherit") not in html

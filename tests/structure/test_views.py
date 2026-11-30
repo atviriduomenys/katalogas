@@ -9,6 +9,7 @@ from urllib.parse import unquote
 import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
+from bs4 import BeautifulSoup
 from django_webtest import DjangoTestApp
 from unittest.mock import Mock, patch
 
@@ -100,49 +101,17 @@ class BaseTestCreateManifest:
 @pytest.mark.django_db
 def test_model_data(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop_1", "string"), ("prop_2", "integer")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop_1 = PropertyFactory(model=model, metadata_version=version)
-    prop_2 = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_1),
-        object_id=prop_1.pk,
-        dataset=dataset,
-        name="prop_1",
-        type="string",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_2),
-        object_id=prop_2.pk,
-        dataset=dataset,
-        name="prop_2",
-        type="integer",
-        metadata_version=version,
-    )
     data = {
         "_data": [
             {"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "prop_1": "test 1", "prop_2": 1},
             {"_id": "5bfd5a54-0ded-4803-9363-349f6e1b4523", "prop_1": "test 2", "prop_2": 2},
         ]
     }
-    resp = app.post(reverse("model-data-table", args=[dataset.pk, version.pk, model.name]), {"data": json.dumps(data)})
+    resp = app.post(reverse("model-data-table", args=[dataset.pk, version.pk, "TestModel"]), {"data": json.dumps(data)})
     assert resp.context["headers"] == ["_id", "prop_1", "prop_2"]
-    assert resp.context["properties"] == {"prop_1": prop_1, "prop_2": prop_2}
+    assert list(resp.context["properties"]) == ["prop_1", "prop_2"]
     assert resp.context["tags"] == []
     assert resp.context["select"] == "select(*)"
     assert resp.context["selected_cols"] == ["_id", "prop_1", "prop_2"]
@@ -151,44 +120,12 @@ def test_model_data(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_model_data_select(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop_1", "string"), ("prop_2", "integer")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop_1 = PropertyFactory(model=model, metadata_version=version)
-    prop_2 = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_1),
-        object_id=prop_1.pk,
-        dataset=dataset,
-        name="prop_1",
-        type="string",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_2),
-        object_id=prop_2.pk,
-        dataset=dataset,
-        name="prop_2",
-        type="integer",
-        metadata_version=version,
-    )
 
     data = {"_data": [{"prop_1": "test 1"}, {"prop_1": "test 2"}]}
     resp = app.post(
-        reverse("model-data-table", args=[dataset.pk, version.pk, model.name]),
+        reverse("model-data-table", args=[dataset.pk, version.pk, "TestModel"]),
         {
             "data": json.dumps(data),
             "query": "?select(prop_1)",
@@ -203,40 +140,8 @@ def test_model_data_select(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_model_data_sort(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop_1", "string"), ("prop_2", "integer")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop_1 = PropertyFactory(model=model, metadata_version=version)
-    prop_2 = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_1),
-        object_id=prop_1.pk,
-        dataset=dataset,
-        name="prop_1",
-        type="string",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_2),
-        object_id=prop_2.pk,
-        dataset=dataset,
-        name="prop_2",
-        type="integer",
-        metadata_version=version,
-    )
 
     data = {
         "_data": [
@@ -245,7 +150,7 @@ def test_model_data_sort(app: DjangoTestApp):
         ]
     }
     resp = app.post(
-        reverse("model-data-table", args=[dataset.pk, version.pk, model.name]),
+        reverse("model-data-table", args=[dataset.pk, version.pk, "TestModel"]),
         {
             "data": json.dumps(data),
             "query": "?select(prop_1)&sort(-prop_1)",
@@ -261,40 +166,8 @@ def test_model_data_sort(app: DjangoTestApp):
 @pytest.mark.parametrize("operator", ["=", "<><=", ">="])
 def test_model_data_with_compare_operators(app: DjangoTestApp, operator: str):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop_1", "string"), ("prop_2", "integer")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop_1 = PropertyFactory(model=model, metadata_version=version)
-    prop_2 = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_1),
-        object_id=prop_1.pk,
-        dataset=dataset,
-        name="prop_1",
-        type="string",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_2),
-        object_id=prop_2.pk,
-        dataset=dataset,
-        name="prop_2",
-        type="integer",
-        metadata_version=version,
-    )
 
     data = {
         "_data": [
@@ -302,7 +175,7 @@ def test_model_data_with_compare_operators(app: DjangoTestApp, operator: str):
         ]
     }
     resp = app.post(
-        reverse("model-data-table", args=[dataset.pk, version.pk, model.name]),
+        reverse("model-data-table", args=[dataset.pk, version.pk, "TestModel"]),
         {
             "data": json.dumps(data),
             "query": f"?select(prop_2)&prop_2{operator}2",
@@ -318,40 +191,8 @@ def test_model_data_with_compare_operators(app: DjangoTestApp, operator: str):
 @pytest.mark.parametrize("operator", ["contains", "startswith", "endswith"])
 def test_model_data_with_string_operators(app: DjangoTestApp, operator: str):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop_1", "string"), ("prop_2", "integer")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop_1 = PropertyFactory(model=model, metadata_version=version)
-    prop_2 = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_1),
-        object_id=prop_1.pk,
-        dataset=dataset,
-        name="prop_1",
-        type="string",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_2),
-        object_id=prop_2.pk,
-        dataset=dataset,
-        name="prop_2",
-        type="integer",
-        metadata_version=version,
-    )
 
     data = {
         "_data": [
@@ -359,7 +200,7 @@ def test_model_data_with_string_operators(app: DjangoTestApp, operator: str):
         ]
     }
     resp = app.post(
-        reverse("model-data-table", args=[dataset.pk, version.pk, model.name]),
+        reverse("model-data-table", args=[dataset.pk, version.pk, "TestModel"]),
         {
             "data": json.dumps(data),
             "query": f"?select(prop_1)&{operator}('test')",
@@ -371,43 +212,22 @@ def test_model_data_with_string_operators(app: DjangoTestApp, operator: str):
     assert resp.context["selected_cols"] == ["prop_1"]
 
 
+@pytest.mark.django_db
 def test_model_data_page_contains_correct_table_url(client):
     user = UserFactory(is_staff=True)
     client.force_login(user)
 
-    dataset = DatasetFactory(metadata="test/dataset")
-    dataset_metadata = Metadata.objects.get(object_id=dataset.pk, dataset=dataset)
-    version = dataset_metadata.metadata_version
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    version = VersionFactory()
+    dataset = version.dataset
+    _data_model(version, [("prop", "string")])
 
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-
-    resp = client.get(
-        reverse(
-            "model-data",
-            kwargs={
-                "pk": dataset.pk,
-                "version_id": version.pk,
-                "model": model.name,
-            },
-        )
-    )
+    resp = client.get(reverse("model-data", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "TestModel"}))
 
     assert resp.status_code == 200
 
     expected_url = reverse(
         "model-data-table",
-        kwargs={
-            "pk": dataset.pk,
-            "version_id": version.pk,
-            "model": model.name,
-        },
+        kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "TestModel"},
     )
 
     assert expected_url in resp.content.decode()
@@ -416,50 +236,20 @@ def test_model_data_page_contains_correct_table_url(client):
 @pytest.mark.django_db
 def test_object_data(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop_1", "string"), ("prop_2", "integer")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop_1 = PropertyFactory(model=model, metadata_version=version)
-    prop_2 = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_1),
-        object_id=prop_1.pk,
-        dataset=dataset,
-        name="prop_1",
-        type="string",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop_2),
-        object_id=prop_2.pk,
-        dataset=dataset,
-        name="prop_2",
-        type="integer",
-        metadata_version=version,
-    )
 
     data = {"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "prop_1": "test 1", "prop_2": 1}
     resp = app.post(
-        reverse("object-data-table", args=[dataset.pk, version.pk, model.name, "c7d66fa2-a880-443d-8ab5-2ab7f9c79886"]),
+        reverse(
+            "object-data-table", args=[dataset.pk, version.pk, "TestModel", "c7d66fa2-a880-443d-8ab5-2ab7f9c79886"]
+        ),
         {
             "data": json.dumps(data),
         },
     )
     assert resp.context["headers"] == ["_id", "prop_1", "prop_2"]
-    assert resp.context["properties"] == {"prop_1": prop_1, "prop_2": prop_2}
+    assert list(resp.context["properties"]) == ["prop_1", "prop_2"]
 
 
 @pytest.mark.django_db
@@ -759,35 +549,12 @@ def test_data_tab_from_property_structure(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_data_tab_from_object_data(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
-    resp = app.get(reverse("object-data", args=[dataset.pk, version.pk, model.name, str(uuid.uuid4())]))
+    resp = app.get(reverse("object-data", args=[dataset.pk, version.pk, "TestModel", str(uuid.uuid4())]))
     resp = resp.click(linkid="data_tab")
-    assert resp.request.path == model.get_data_url()
+    assert resp.request.path == reverse("model-data", args=[dataset.pk, version.pk, "TestModel"])
 
 
 @pytest.mark.django_db
@@ -991,31 +758,8 @@ def test_private_comment_with_access(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_getall(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
     with patch("vitrina.structure.services.requests.get") as mock_get:
         data = {
@@ -1024,7 +768,7 @@ def test_getall(app: DjangoTestApp):
             ]
         }
         mock_get.return_value = Mock(content=json.dumps(data))
-        resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]))
+        resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, "TestModel"]))
         assert resp.context["tabs"] == {
             "http": {
                 "name": "HTTP",
@@ -1059,31 +803,8 @@ def test_getall(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_getall_with_query(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
     with patch("vitrina.structure.services.requests.get") as mock_get:
         data = {
@@ -1094,7 +815,7 @@ def test_getall_with_query(app: DjangoTestApp):
         mock_get.return_value = Mock(content=json.dumps(data))
         resp = app.get(
             "%s%s"
-            % (reverse("getall-api", args=[dataset.pk, version.pk, model.name]), "?select(_id,prop_2)&sort(-prop2)")
+            % (reverse("getall-api", args=[dataset.pk, version.pk, "TestModel"]), "?select(_id,prop_2)&sort(-prop2)")
         )
         assert resp.context["tabs"] == {
             "http": {
@@ -1140,37 +861,14 @@ def test_getall_with_query(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_getone(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
     with patch("vitrina.structure.services.requests.get") as mock_get:
         data = {"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "prop_1": "test 1", "prop_2": 1}
         mock_get.return_value = Mock(content=json.dumps(data))
         resp = app.get(
-            reverse("getone-api", args=[dataset.pk, version.pk, model.name, "c7d66fa2-a880-443d-8ab5-2ab7f9c79886"])
+            reverse("getone-api", args=[dataset.pk, version.pk, "TestModel", "c7d66fa2-a880-443d-8ab5-2ab7f9c79886"])
         )
         assert resp.context["tabs"] == {
             "http": {
@@ -1212,38 +910,15 @@ def test_getone(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_changes(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
     with patch("vitrina.structure.services.requests.get") as mock_get:
         data = {
             "_data": [{"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "_op": "insert", "prop_1": "test 1", "prop_2": 1}]
         }
         mock_get.return_value = Mock(content=json.dumps(data))
-        resp = app.get(reverse("changes-api", args=[dataset.pk, version.pk, model.name]))
+        resp = app.get(reverse("changes-api", args=[dataset.pk, version.pk, "TestModel"]))
         assert resp.context["tabs"] == {
             "http": {
                 "name": "HTTP",
@@ -1287,207 +962,75 @@ def test_changes(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_api_tab_from_model_data(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
-    resp = app.get(reverse("model-data", args=[dataset.pk, version.pk, model.name]))
+    resp = app.get(reverse("model-data", args=[dataset.pk, version.pk, "TestModel"]))
     resp = resp.click(linkid="api_tab")
-    assert resp.request.path == model.get_api_url()
+    assert resp.request.path == reverse("getall-api", args=[dataset.pk, version.pk, "TestModel"])
 
 
 @pytest.mark.django_db
 def test_api_tab_from_model_data_with_query(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
-    resp = app.get("%s%s" % (reverse("model-data", args=[dataset.pk, version.pk, model.name]), "?select(prop)"))
+    resp = app.get("%s%s" % (reverse("model-data", args=[dataset.pk, version.pk, "TestModel"]), "?select(prop)"))
     resp = resp.click(linkid="api_tab")
-    assert resp.request.path_qs == "%s%s" % (model.get_api_url(), "?select(prop)")
+    assert resp.request.path_qs == "%s%s" % (
+        reverse("getall-api", args=[dataset.pk, version.pk, "TestModel"]),
+        "?select(prop)",
+    )
 
 
 @pytest.mark.django_db
 def test_api_tab_from_object_data(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
     _id = str(uuid.uuid4())
-    resp = app.get(reverse("object-data", args=[dataset.pk, version.pk, model.name, _id]))
+    resp = app.get(reverse("object-data", args=[dataset.pk, version.pk, "TestModel", _id]))
     resp = resp.click(linkid="api_tab")
-    assert resp.request.path == reverse("getone-api", args=[dataset.pk, version.pk, model.name, _id])
+    assert resp.request.path == reverse("getone-api", args=[dataset.pk, version.pk, "TestModel", _id])
 
 
 @pytest.mark.django_db
 def test_data_tab_from_getone(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
     _id = str(uuid.uuid4())
-    resp = app.get(reverse("getone-api", args=[dataset.pk, version.pk, model.name, _id]))
+    resp = app.get(reverse("getone-api", args=[dataset.pk, version.pk, "TestModel", _id]))
     resp = resp.click(linkid="data_tab")
-    assert resp.request.path == reverse("object-data", args=[dataset.pk, version.pk, model.name, _id])
+    assert resp.request.path == reverse("object-data", args=[dataset.pk, version.pk, "TestModel", _id])
 
 
 @pytest.mark.django_db
 def test_data_tab_from_getall(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
-    resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]))
+    resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, "TestModel"]))
     resp = resp.click(linkid="data_tab")
-    assert resp.request.path == reverse("model-data", args=[dataset.pk, version.pk, model.name])
+    assert resp.request.path == reverse("model-data", args=[dataset.pk, version.pk, "TestModel"])
 
 
 @pytest.mark.django_db
 def test_data_tab_from_getall_with_query(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    _data_model(version, [("prop", "string")])
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
 
-    resp = app.get("%s%s" % (reverse("getall-api", args=[dataset.pk, version.pk, model.name]), "?select(prop)"))
+    resp = app.get("%s%s" % (reverse("getall-api", args=[dataset.pk, version.pk, "TestModel"]), "?select(prop)"))
     resp = resp.click(linkid="data_tab")
-    assert resp.request.path_qs == "%s%s" % (model.get_data_url(), "?select(prop)")
+    assert resp.request.path_qs == "%s%s" % (
+        reverse("model-data", args=[dataset.pk, version.pk, "TestModel"]),
+        "?select(prop)",
+    )
 
 
 @pytest.mark.django_db
@@ -2459,33 +2002,10 @@ def test_property_structure_with_non_public_dataset_with_access(app: DjangoTestA
 def test_model_data_with_non_public_dataset_without_access(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=False)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
+    _data_model(version, [("prop", "string")])
     user = UserFactory()
     app.set_user(user)
-    response = app.get(reverse("model-data", args=[dataset.pk, version.pk, model.name]), expect_errors=True)
+    response = app.get(reverse("model-data", args=[dataset.pk, version.pk, "TestModel"]), expect_errors=True)
     assert response.status_code == 403
 
 
@@ -2500,71 +2020,25 @@ def test_model_data_with_non_public_dataset_without_access(app: DjangoTestApp):
 def test_model_data_with_non_public_dataset_with_access(app: DjangoTestApp, role: str):
     dataset = DatasetFactory(is_public=False)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
+    _data_model(version, [("prop", "string")])
     user = UserFactory()
     RepresentativeFactory(
         content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk, user=user, role=role
     )
     app.set_user(user)
-    response = app.get(reverse("model-data", args=[dataset.pk, version.pk, model.name]))
-    assert response.context["model"] == model
+    response = app.get(reverse("model-data", args=[dataset.pk, version.pk, "TestModel"]))
+    assert response.context["model"].name == "TestModel"
 
 
 @pytest.mark.django_db
 def test_object_data_with_non_public_dataset_without_access(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=False)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
+    _data_model(version, [("prop", "string")])
     user = UserFactory()
     app.set_user(user)
     response = app.get(
-        reverse("object-data", args=[dataset.pk, version.pk, model.name, "123456789"]), expect_errors=True
+        reverse("object-data", args=[dataset.pk, version.pk, "TestModel", "123456789"]), expect_errors=True
     )
     assert response.status_code == 403
 
@@ -2580,70 +2054,24 @@ def test_object_data_with_non_public_dataset_without_access(app: DjangoTestApp):
 def test_object_data_with_non_public_dataset_with_access(app: DjangoTestApp, role: str):
     dataset = DatasetFactory(is_public=False)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
+    _data_model(version, [("prop", "string")])
     user = UserFactory()
     RepresentativeFactory(
         content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk, user=user, role=role
     )
     app.set_user(user)
-    response = app.get(reverse("object-data", args=[dataset.pk, version.pk, model.name, "123456789"]))
-    assert response.context["model"] == model
+    response = app.get(reverse("object-data", args=[dataset.pk, version.pk, "TestModel", "123456789"]))
+    assert response.context["model"].name == "TestModel"
 
 
 @pytest.mark.django_db
 def test_api_with_non_public_dataset_without_access(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=False)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
+    _data_model(version, [("prop", "string")])
     user = UserFactory()
     app.set_user(user)
-    response = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]), expect_errors=True)
+    response = app.get(reverse("getall-api", args=[dataset.pk, version.pk, "TestModel"]), expect_errors=True)
     assert response.status_code == 403
 
 
@@ -2658,37 +2086,14 @@ def test_api_with_non_public_dataset_without_access(app: DjangoTestApp):
 def test_api_with_non_public_dataset_with_access(app: DjangoTestApp, role: str):
     dataset = DatasetFactory(is_public=False)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
+    _data_model(version, [("prop", "string")])
     user = UserFactory()
     RepresentativeFactory(
         content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk, user=user, role=role
     )
     app.set_user(user)
-    response = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]))
-    assert response.context["model"] == model
+    response = app.get(reverse("getall-api", args=[dataset.pk, version.pk, "TestModel"]))
+    assert response.context["model"].name == "TestModel"
 
 
 @pytest.mark.django_db
@@ -5485,41 +4890,13 @@ class TestStructureExportDependentModels(BaseTestCreateManifest):
         assert "GrandparentModel" in resp.text
 
 
-def _setup_download_model(version):
-    dataset = version.dataset
-    model = ModelFactory(dataset=dataset, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
-    return dataset, model
-
-
 @pytest.mark.django_db
 @patch("vitrina.structure.views.SPINTA_SERVER_URL", "https://get.data.gov.lt")
 def test_model_data_download_redirects_to_spinta(app: DjangoTestApp):
     version = VersionFactory()
-    dataset, model = _setup_download_model(version)
-    url = reverse("model-data", args=[dataset.pk, version.pk, model.name])
+    dataset = version.dataset
+    _data_model(version, [("prop", "string")])
+    url = reverse("model-data", args=[dataset.pk, version.pk, "TestModel"])
     resp = app.get(f"{url}?format=csv")
     assert resp.status_code == 302
     assert resp.location == "https://get.data.gov.lt/test/dataset/TestModel/:format/csv"
@@ -5529,8 +4906,9 @@ def test_model_data_download_redirects_to_spinta(app: DjangoTestApp):
 @patch("vitrina.structure.views.SPINTA_SERVER_URL", "https://get.data.gov.lt")
 def test_model_data_download_select_reaches_spinta_verbatim(app: DjangoTestApp):
     version = VersionFactory()
-    dataset, model = _setup_download_model(version)
-    url = reverse("model-data", args=[dataset.pk, version.pk, model.name])
+    dataset = version.dataset
+    _data_model(version, [("prop", "string")])
+    url = reverse("model-data", args=[dataset.pk, version.pk, "TestModel"])
     resp = app.get(f"{url}?format=csv&select(_id,kodas,pavadinimas,isregistruotas,veikla,iregistruotas)")
     assert resp.status_code == 302
     assert resp.location == (
@@ -5555,8 +4933,9 @@ def test_model_data_download_select_reaches_spinta_verbatim(app: DjangoTestApp):
 @patch("vitrina.structure.views.SPINTA_SERVER_URL", "https://get.data.gov.lt")
 def test_model_data_download_preserves_rql_query(app: DjangoTestApp, rql):
     version = VersionFactory()
-    dataset, model = _setup_download_model(version)
-    url = reverse("model-data", args=[dataset.pk, version.pk, model.name])
+    dataset = version.dataset
+    _data_model(version, [("prop", "string")])
+    url = reverse("model-data", args=[dataset.pk, version.pk, "TestModel"])
     resp = app.get(f"{url}?format=csv&{rql}")
     assert resp.status_code == 302
     assert unquote(resp.location) == f"https://get.data.gov.lt/test/dataset/TestModel/:format/csv?{rql}"
@@ -5566,8 +4945,9 @@ def test_model_data_download_preserves_rql_query(app: DjangoTestApp, rql):
 @patch("vitrina.structure.views.SPINTA_SERVER_URL", "https://get.data.gov.lt")
 def test_model_data_download_encodes_delimiter_in_filter_value(app: DjangoTestApp):
     version = VersionFactory()
-    dataset, model = _setup_download_model(version)
-    url = reverse("model-data", args=[dataset.pk, version.pk, model.name])
+    dataset = version.dataset
+    _data_model(version, [("prop", "string")])
+    url = reverse("model-data", args=[dataset.pk, version.pk, "TestModel"])
     resp = app.get(f"{url}?format=csv&prop=%22A%26B%22")
     assert resp.status_code == 302
     assert resp.location == "https://get.data.gov.lt/test/dataset/TestModel/:format/csv?prop=%22A%26B%22"
@@ -5577,8 +4957,9 @@ def test_model_data_download_encodes_delimiter_in_filter_value(app: DjangoTestAp
 @pytest.mark.django_db
 def test_model_data_download_invalid_format_no_redirect(app: DjangoTestApp):
     version = VersionFactory()
-    dataset, model = _setup_download_model(version)
-    url = reverse("model-data", args=[dataset.pk, version.pk, model.name])
+    dataset = version.dataset
+    _data_model(version, [("prop", "string")])
+    url = reverse("model-data", args=[dataset.pk, version.pk, "TestModel"])
     resp = app.get(f"{url}?format=exe")
     assert resp.status_code == 200
 
@@ -5586,11 +4967,12 @@ def test_model_data_download_invalid_format_no_redirect(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_api_view_encodes_delimiter_in_filter_value(app: DjangoTestApp):
     version = VersionFactory()
-    dataset, model = _setup_download_model(version)
+    dataset = version.dataset
+    _data_model(version, [("prop", "string")])
     with patch("vitrina.structure.services.requests.get") as mock_get:
         data = {"_data": [{"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "prop": "test"}]}
         mock_get.return_value = Mock(content=json.dumps(data))
-        resp = app.get(f"{reverse('getall-api', args=[dataset.pk, version.pk, model.name])}?prop=%22A%26B%22")
+        resp = app.get(f"{reverse('getall-api', args=[dataset.pk, version.pk, 'TestModel'])}?prop=%22A%26B%22")
     assert resp.context["query_params"] == 'prop="A%26B"'
     assert resp.context["data_url"].endswith('?prop="A%26B"')
 
@@ -6704,3 +6086,267 @@ def test_property_history_lists_the_entries_of_the_property_row(app: DjangoTestA
             kwargs={"pk": dataset.pk, "version_id": released.pk, "model": "Person", "prop": "id"},
         )
     }
+
+
+def _data_model(version, props: list[tuple[str, str]]) -> None:
+    """The model `TestModel` of the test dataset with the (name, type) properties, all public, as element rows (spec 6.2)."""
+    add_model(version, "m-1", "test/dataset/TestModel")
+    for index, (name, type_) in enumerate(props, start=1):
+        add_property(version, f"p-{index}", "m-1", name, type=type_, access="public")
+
+
+def _two_versions_of_person():
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    add_model(draft, "m-1", "x/Person", title="Juodraštis")
+    add_property(draft, "p-1", "m-1", "id", access="public")
+    add_property(draft, "p-2", "m-1", "name", access="public")
+    add_model(released, "m-1", "x/Person", title="Išleista")
+    add_property(released, "p-1", "m-1", "id", access="public")
+    return dataset, draft, released
+
+
+@pytest.mark.django_db
+def test_model_data_resolves_the_model_by_name_in_the_version_given(app: DjangoTestApp):
+    dataset, draft, released = _two_versions_of_person()
+
+    resp = app.get(reverse("model-data", args=[dataset.pk, released.pk, "Person"]))
+
+    assert resp.context["model"].title == "Išleista"
+    assert resp.context["model"].version == released
+
+
+@pytest.mark.django_db
+def test_model_data_table_resolves_the_model_by_name_in_the_version_given(app: DjangoTestApp):
+    dataset, draft, released = _two_versions_of_person()
+    data = {"_data": [{"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "id": 1}]}
+
+    resp = app.post(reverse("model-data-table", args=[dataset.pk, released.pk, "Person"]), {"data": json.dumps(data)})
+
+    assert resp.context["model"].version == released
+    assert list(resp.context["properties"]) == ["id"]
+
+
+@pytest.mark.django_db
+def test_object_data_resolves_the_model_by_name_in_the_version_given(app: DjangoTestApp):
+    dataset, draft, released = _two_versions_of_person()
+
+    resp = app.get(reverse("object-data", args=[dataset.pk, released.pk, "Person", str(uuid.uuid4())]))
+
+    assert resp.context["model"].title == "Išleista"
+    assert resp.context["model"].version == released
+
+
+@pytest.mark.django_db
+def test_object_data_table_resolves_the_model_by_name_in_the_version_given(app: DjangoTestApp):
+    dataset, draft, released = _two_versions_of_person()
+    data = {"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "id": 1}
+
+    resp = app.post(
+        reverse("object-data-table", args=[dataset.pk, released.pk, "Person", str(uuid.uuid4())]),
+        {"data": json.dumps(data)},
+    )
+
+    assert resp.context["model"].version == released
+    assert list(resp.context["properties"]) == ["id"]
+
+
+@pytest.mark.django_db
+def test_api_resolves_the_model_by_name_in_the_version_given(app: DjangoTestApp):
+    dataset, draft, released = _two_versions_of_person()
+
+    with patch("vitrina.structure.services.requests.get") as mock_get:
+        mock_get.return_value = Mock(content=json.dumps({"_data": []}))
+        resp = app.get(reverse("getall-api", args=[dataset.pk, released.pk, "Person"]))
+
+    assert resp.context["model"].title == "Išleista"
+    assert resp.context["model"].version == released
+
+
+@pytest.mark.django_db
+def test_model_data_lists_only_the_public_models_for_anonymous(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    add_model(version, "m-2", "x/Secret")
+    add_property(version, "p-2", "m-2", "id", access="private")
+
+    resp = app.get(reverse("model-data", args=[version.dataset.pk, version.pk, "Open"]))
+
+    assert [model.name for model in resp.context["models"]] == ["Open"]
+
+
+@pytest.mark.django_db
+def test_model_data_table_hides_a_private_property_from_anonymous(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open")
+    add_property(version, "p-1", "m-1", "code", access="public")
+    add_property(version, "p-2", "m-1", "secret", access="private")
+    data = {"_data": [{"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "code": "a"}]}
+
+    resp = app.post(
+        reverse("model-data-table", args=[version.dataset.pk, version.pk, "Open"]), {"data": json.dumps(data)}
+    )
+
+    assert list(resp.context["properties"]) == ["code"]
+
+
+@pytest.mark.django_db
+def test_model_data_table_refuses_a_model_without_public_access(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Secret")
+    add_property(version, "p-1", "m-1", "id", access="private")
+    app.set_user(UserFactory())
+
+    resp = app.post(
+        reverse("model-data-table", args=[version.dataset.pk, version.pk, "Secret"]),
+        {"data": json.dumps({"_data": []})},
+        expect_errors=True,
+    )
+
+    assert resp.status_code == HTTPStatus.FORBIDDEN
+
+
+@pytest.mark.django_db
+def test_object_data_lists_only_the_public_models_for_anonymous(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    add_model(version, "m-2", "x/Secret")
+    add_property(version, "p-2", "m-2", "id", access="private")
+
+    resp = app.get(reverse("object-data", args=[version.dataset.pk, version.pk, "Open", str(uuid.uuid4())]))
+
+    assert [model.name for model in resp.context["models"]] == ["Open"]
+
+
+@pytest.mark.django_db
+def test_object_data_table_hides_a_private_property_from_anonymous(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open")
+    add_property(version, "p-1", "m-1", "code", access="public")
+    add_property(version, "p-2", "m-1", "secret", access="private")
+    data = {"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "code": "a"}
+
+    resp = app.post(
+        reverse("object-data-table", args=[version.dataset.pk, version.pk, "Open", str(uuid.uuid4())]),
+        {"data": json.dumps(data)},
+    )
+
+    assert list(resp.context["properties"]) == ["code"]
+
+
+@pytest.mark.django_db
+def test_object_data_table_refuses_a_model_without_public_access(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Secret")
+    add_property(version, "p-1", "m-1", "id", access="private")
+    app.set_user(UserFactory())
+
+    resp = app.post(
+        reverse("object-data-table", args=[version.dataset.pk, version.pk, "Secret", str(uuid.uuid4())]),
+        {"data": json.dumps({"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886"})},
+        expect_errors=True,
+    )
+
+    assert resp.status_code == HTTPStatus.FORBIDDEN
+
+
+@pytest.mark.django_db
+def test_api_lists_only_the_public_models_for_anonymous(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    add_model(version, "m-2", "x/Secret")
+    add_property(version, "p-2", "m-2", "id", access="private")
+
+    with patch("vitrina.structure.services.requests.get") as mock_get:
+        mock_get.return_value = Mock(content=json.dumps({"_data": []}))
+        resp = app.get(reverse("getall-api", args=[version.dataset.pk, version.pk, "Open"]))
+
+    assert [model.name for model in resp.context["models"]] == ["Open"]
+
+
+@pytest.mark.django_db
+def test_model_data_lists_the_models_by_their_element_visibility(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open", visibility="public")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    add_model(version, "m-2", "x/Hidden", visibility="private")
+    add_property(version, "p-2", "m-2", "id", access="public")
+
+    resp = app.get(reverse("model-data", args=[version.dataset.pk, version.pk, "Open"]))
+
+    assert [model.name for model in resp.context["models"]] == ["Open"]
+
+
+@pytest.mark.django_db
+def test_model_data_table_hides_a_property_by_its_element_visibility(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open")
+    add_property(version, "p-1", "m-1", "code", access="public")
+    add_property(version, "p-2", "m-1", "internal", access="public", visibility="private")
+    data = {"_data": [{"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "code": "a"}]}
+
+    resp = app.post(
+        reverse("model-data-table", args=[version.dataset.pk, version.pk, "Open"]), {"data": json.dumps(data)}
+    )
+
+    assert list(resp.context["properties"]) == ["code"]
+
+
+@pytest.mark.django_db
+def test_model_data_table_shows_the_type_and_the_key_of_the_element_rows(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open")
+    add_property(version, "p-1", "m-1", "id", access="public", type="integer", unique=True)
+    add_property(version, "p-2", "m-1", "name", access="public", type="string")
+    data = {"_data": [{"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "id": 1, "name": "a"}]}
+
+    resp = app.post(
+        reverse("model-data-table", args=[version.dataset.pk, version.pk, "Open"]), {"data": json.dumps(data)}
+    )
+
+    soup = BeautifulSoup(resp.json["rendered_template"], "html.parser")
+    id_head = soup.find("th", id="id_col_id")
+    name_head = soup.find("th", id="name_col_id")
+    assert id_head.find("small").get_text(strip=True) == "integer"
+    assert id_head.find("i", class_="fa-key") is not None
+    assert name_head.find("small").get_text(strip=True) == "string"
+    assert name_head.find("i", class_="fa-key") is None
+
+
+@pytest.mark.django_db
+def test_model_data_table_links_a_reference_to_the_model_of_the_version(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open")
+    add_property(version, "p-1", "m-1", "owner", access="public", ref="x/Owner")
+    add_model(version, "m-2", "x/Owner")
+    add_property(version, "p-2", "m-2", "id", access="public")
+    data = {"_data": [{"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "owner": None}]}
+
+    resp = app.post(
+        reverse("model-data-table", args=[version.dataset.pk, version.pk, "Open"]), {"data": json.dumps(data)}
+    )
+
+    soup = BeautifulSoup(resp.json["rendered_template"], "html.parser")
+    owner_head = soup.find("th", id="owner_col_id")
+    assert owner_head.find("a", href=reverse("model-data", args=[version.dataset.pk, version.pk, "Owner"])) is not None
+
+
+@pytest.mark.django_db
+def test_object_data_table_shows_the_type_of_the_element_rows(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open")
+    add_property(version, "p-1", "m-1", "id", access="public", type="integer")
+    data = {"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886", "id": 1}
+
+    resp = app.post(
+        reverse("object-data-table", args=[version.dataset.pk, version.pk, "Open", str(uuid.uuid4())]),
+        {"data": json.dumps(data)},
+    )
+
+    soup = BeautifulSoup(resp.json["rendered_template"], "html.parser")
+    id_head = soup.find("th", id="id_col_id")
+    assert id_head.find("small").get_text(strip=True) == "integer"

@@ -173,6 +173,9 @@ class ModelRow:
     _shown: dict = dataclasses.field(default_factory=dict, init=False, repr=False)
     _bases: list | None = dataclasses.field(default=None, init=False, repr=False)
 
+    def __str__(self) -> str:
+        return self.element.name
+
     @property
     def uuid(self) -> str:
         return self.row.uuid

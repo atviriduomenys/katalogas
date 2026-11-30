@@ -31,7 +31,7 @@
                                         {% else %}
                                             {{ col }}
                                         {% endif %}
-                                        {% if col == '_id' or prop.metadata.first.unique %}
+                                        {% if col == '_id' or prop.unique %}
                                             <span class="icon has-text-warning"><i class="fas fa-key"></i></span>
                                         {% endif %}
                                     </span>
@@ -41,7 +41,7 @@
                                         {% if prop.ref_model %}
                                             <a href="{{ prop.ref_model.get_data_url }}">{{ prop.ref_model.name }}</a>
                                         {% elif prop %}
-                                            {{ prop.metadata.first.type }}
+                                            {{ prop.type }}
                                         {% endif %}
                                     </small>
                                 </div>
@@ -92,10 +92,10 @@
                                         <td class="has-background-white-ter"></td>
                                     {% endif %}
                                 {% endif %}
-                            {% elif prop.metadata.first.type == 'geometry' and value != None %}
+                            {% elif prop.type == 'geometry' and value != None %}
                                 <td>
                                     <span>{{ value }}</span>
-                                    {% get_geometry_srid prop.metadata.first.type_args as srid %}
+                                    {% get_geometry_srid prop.type_args as srid %}
                                     {% if srid %}
                                         {% convert_coordinates value srid as value %}
                                         <div class="u-h-300" id="map_{{ prop.name }}" data-geometry="{{ value }}"></div>

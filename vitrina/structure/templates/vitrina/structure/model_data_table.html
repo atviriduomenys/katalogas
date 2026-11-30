@@ -123,7 +123,7 @@
                                     {% else %}
                                         {{ col }}
                                     {% endif %}
-                                    {% if col == '_id' or prop.metadata.first.unique %}
+                                    {% if col == '_id' or prop.unique %}
                                         <span class="icon has-text-warning"><i class="fas fa-key"></i></span>
                                     {% endif %}
                                 </span>
@@ -134,7 +134,7 @@
                                     {% if prop.ref_model %}
                                         <a href="{{ prop.ref_model.get_data_url }}">{{ prop.ref_model.name }}</a>
                                     {% elif prop %}
-                                        {{ prop.metadata.first.type }}
+                                        {{ prop.type }}
                                     {% endif %}
                                 </small>
                             </div>
@@ -191,7 +191,7 @@
                                     </div>
                                     {% if prop %}
                                         <div class="buttons is-right">
-                                            <button id="{{ col }}_filter_id" class="button is-primary is-small is-fixed-length" data-action="filter-col" data-col="{{ col }}" data-type="{{ prop.metadata.first.type }}">
+                                            <button id="{{ col }}_filter_id" class="button is-primary is-small is-fixed-length" data-action="filter-col" data-col="{{ col }}" data-type="{{ prop.type }}">
                                                 {% translate "Filtruoti" %}
                                             </button>
                                         </div>
@@ -223,7 +223,7 @@
                                         {% if val != None %}
                                             <td id="{{ col }}_col_id">
                                                 {% if prop.ref_model.name %}
-                                                    <a href="{% url 'object-data' prop.ref_model.dataset.pk version_id prop.ref_model.name val %}">{{ val|slice:":8" }}</a>
+                                                    <a href="{% url 'object-data' dataset.pk version_id prop.ref_model.name val %}">{{ val|slice:":8" }}</a>
                                                 {% else %}
                                                     {{ val|slice:":8" }}
                                                 {% endif %}

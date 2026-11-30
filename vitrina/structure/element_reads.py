@@ -70,6 +70,23 @@ def implied_of(version: Version, uuid: str) -> dict:
     return dict(row.implied or {}) if row else {}
 
 
+def _by_copies(version: Version, model: type[models.Model], name: str, parent_uuid: str | None = None):
+    """The current row of `model` in `version` whose copies (`VersionElement.name`, `parent_uuid`) match (spec 6.2).
+
+    The name constraints (migration 0053) are on the copies, so the lookup reads them, and not the element rows.
+    """
+    rows = VersionElement.objects.filter(
+        version=version,
+        element_type=ContentType.objects.get_for_model(model),
+        current_id__isnull=False,
+        name=name,
+    )
+    if parent_uuid is not None:
+        rows = rows.filter(parent_uuid=parent_uuid)
+    row = rows.first()
+    return model.objects.filter(pk=row.current_id).first() if row else None
+
+
 def _current(version: Version, model: type[models.Model]) -> models.QuerySet:
     """The rows of `model` that are current in `version`. Looked up through `VersionElement.current_id` (spec 6.2)."""
     ids = VersionElement.objects.filter(
@@ -111,8 +128,8 @@ def enum_item_element(version: Version, list_uuid: str, item_uuid: str) -> EnumI
 
 
 def scope_element(version: Version, model_uuid: str, name: str) -> ModelScopeElement | None:
-    """The scope of the model `model_uuid` with that name (its `ref`, spec 6.9)."""
-    return _current(version, ModelScopeElement).filter(model_uuid=model_uuid, name=name).first()
+    """The scope of the model `model_uuid` with that name (its `ref`, spec 6.9). Looked up by the copies (spec 6.2)."""
+    return _by_copies(version, ModelScopeElement, name, parent_uuid=model_uuid)
 
 
 def param_element(version: Version, owner_uuid: str, name: str) -> ParamElement | None:
@@ -122,7 +139,7 @@ def param_element(version: Version, owner_uuid: str, name: str) -> ParamElement 
 
 def distribution_element(version: Version, name: str) -> DistributionElement | None:
     """The resource (distribution) of `version` with that name, unique within a version (spec 6.2)."""
-    return _current(version, DistributionElement).filter(name=name).first()
+    return _by_copies(version, DistributionElement, name)
 
 
 def enum_items(version: Version, list_uuid: str) -> models.QuerySet:

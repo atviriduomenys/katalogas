@@ -16,7 +16,6 @@ import logging
 import markdown
 from jinja2 import Template
 from pdfminer.high_level import extract_text
-from weasyprint import HTML
 
 from vitrina.smart_contracts.exceptions import InvalidAdocError
 from vitrina.smart_contracts.utils import (
@@ -179,6 +178,8 @@ def get_pdf_checksum_from_adoc(adoc_path: str) -> str:
 
 
 def generate_contract(template_path: str, odrl_data: dict, output: str | BytesIO) -> None:
+    from weasyprint import HTML
+
     json_checksum = generate_checksum(json.dumps(odrl_data, sort_keys=True))
     md_template = Path(template_path).read_text(encoding="utf-8")
     template_checksum = generate_checksum(md_template)

@@ -6397,3 +6397,50 @@ def test_dataset_structure_shows_the_base_status_level_and_uri_of_the_model_row(
     assert resp.html.find("a", href=person) is not None
     assert resp.html.find(class_="u-status-develop") is not None
     assert resp.html.find(attrs={"data-tooltip": "Apskaičiuotas brandos lygis"}) is not None
+
+
+@pytest.mark.django_db
+def test_dataset_history_tabs_point_at_the_model_of_the_element_rows(app: DjangoTestApp):
+    version = VersionFactory()
+    dataset = version.dataset
+    add_model(version, "m-1", "test/dataset/TestModel")
+    add_property(version, "p-1", "m-1", "prop", access="public")
+
+    resp = app.get(reverse("dataset-structure-history", args=[dataset.pk, version.pk]))
+
+    assert resp.html.find(id="data_tab")["href"] == reverse(
+        "model-data", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "TestModel"}
+    )
+
+
+@pytest.mark.django_db
+def test_dataset_history_uses_the_version_it_is_given_for_a_shared_model_name(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    add_model(draft, "m-1", "x/Person", title="Juodraštis")
+    add_property(draft, "p-1", "m-1", "id", access="public")
+    add_model(released, "m-1", "x/Person", title="Išleista")
+    add_property(released, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(reverse("dataset-structure-history", args=[dataset.pk, released.pk]))
+
+    assert resp.html.find(id="data_tab")["href"] == reverse(
+        "model-data", kwargs={"pk": dataset.pk, "version_id": released.pk, "model": "Person"}
+    )
+
+
+@pytest.mark.django_db
+def test_dataset_history_lists_only_the_public_models_for_a_public_user(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Aaa")
+    add_property(version, "p-1", "m-1", "id", access="private")
+    add_model(version, "m-2", "x/Open")
+    add_property(version, "p-2", "m-2", "id", access="public")
+
+    resp = app.get(reverse("dataset-structure-history", args=[dataset.pk, version.pk]))
+
+    assert resp.html.find(id="data_tab")["href"] == reverse(
+        "model-data", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "Open"}
+    )

@@ -21,6 +21,7 @@ from pygments.styles import get_style_by_name
 from reversion.models import Version
 
 from tests.structure.helpers import import_structure
+from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed
 from vitrina.cms.factories import FilerFileFactory
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetStructureFactory, DatasetFactory
@@ -1752,48 +1753,10 @@ def test_property_enum_item_update(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
     app.set_user(user)
 
-    version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    version = _enum_import("enum-view-update", prop_cells={"type": "integer"}, items=(UPDATE_ITEM,), keep_metadata=True)
+    model, prop = _routed(version)
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="integer",
-        metadata_version=version,
-    )
-
-    enum = EnumFactory(
-        content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk, metadata_version=version
-    )
-    enum_item = EnumItemFactory(enum=enum, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(enum_item),
-        object_id=enum_item.pk,
-        dataset=dataset,
-        title="Test value",
-        description="For testing",
-        prepare="1",
-        access=Metadata.OPEN,
-        source="TEST",
-        metadata_version=version,
-    )
+    enum_item = EnumItem.objects.get(enum__object_id=prop.pk, metadata__prepare="1")
 
     form = app.get(reverse("enum-update", args=[dataset.pk, version.pk, model.name, prop.name, enum_item.pk])).forms[
         "enum-form"
@@ -3672,33 +3635,15 @@ def test_property_enum_item_create__higher_visibility_with_error(app: DjangoTest
     user = UserFactory(is_staff=True)
     app.set_user(user)
 
-    version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    version = _enum_import(
+        "enum-vis-prop-view",
+        prop_cells={"type": "integer", "visibility": "private"},
+        items=(PLAIN_ITEM,),
+        keep_metadata=True,
+    )
+    model, prop = _routed(version)
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="integer",
-        visibility=Metadata.PRIVATE,
-        metadata_version=version,
-    )
+
     form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, model.name, prop.name])).forms["enum-form"]
     form["value"] = 2
     form["source"] = 2
@@ -3892,33 +3837,16 @@ def test_property_enum_item_create__higher_visibility_then_model_with_error(app:
     user = UserFactory(is_staff=True)
     app.set_user(user)
 
-    version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    version = _enum_import(
+        "enum-vis-model-view",
+        prop_cells={"type": "integer"},
+        model_cells={"visibility": "private"},
+        items=(PLAIN_ITEM,),
+        keep_metadata=True,
+    )
+    model, prop = _routed(version)
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        visibility=Metadata.PRIVATE,
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="integer",
-        metadata_version=version,
-    )
+
     form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, model.name, prop.name])).forms["enum-form"]
     form["value"] = 2
     form["source"] = 2

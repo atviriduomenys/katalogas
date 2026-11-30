@@ -1881,6 +1881,12 @@ class DatasetStructureExportOpenAPIView(DatasetStructureMixin, PermissionRequire
         return meta.name
 
 
+def _element_uuid(obj) -> str | None:
+    """The uuid of a legacy structure object, from its `Metadata`. Until the views read the element keys (35-1-02e)."""
+    metadata = obj.metadata.first()
+    return metadata.uuid if metadata else None
+
+
 class EnumCreateView(PermissionRequiredMixin, CreateView):
     model = EnumItem
     form_class = EnumForm
@@ -1933,9 +1939,9 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
-        kwargs["prop"] = self.property
+        kwargs["version"] = self.metadata_version
+        kwargs["prop_uuid"] = _element_uuid(self.property)
         kwargs["user"] = self.request.user
-        kwargs["enum"] = self.enum
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -2080,9 +2086,10 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
-        kwargs["prop"] = self.property
+        kwargs["version"] = self.metadata_version
+        kwargs["prop_uuid"] = _element_uuid(self.property)
+        kwargs["item_uuid"] = _element_uuid(self.get_object())
         kwargs["user"] = self.request.user
-        kwargs["enum"] = self.get_object().enum
         return kwargs
 
     def get_context_data(self, **kwargs):

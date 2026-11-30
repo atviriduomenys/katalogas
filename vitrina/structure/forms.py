@@ -22,11 +22,19 @@ from vitrina.datasets.structure import Dataset
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import AccessType
 from vitrina.structure import spinta as spinta_adapter
+from vitrina.structure.element_reads import (
+    access_level,
+    element_child,
+    enum_items,
+    implied_of,
+    visibility_level,
+)
 from vitrina.structure.helpers import is_time_unit, is_si_unit
 from vitrina.structure.release_checks import minimum_number, release_problems
 from vitrina.structure.services import (
     ServiceMemberConflict,
     check_member_conflict,
+    enum_uuid,
     open_draft_on,
     join_service,
     latest_released_version,
@@ -42,7 +50,9 @@ from vitrina.structure.models import (
     ServiceMember,
     Version,
     VersionStatus,
-    Enum,
+    EnumItemElement,
+    ModelElement,
+    PropertyElement,
 )
 from vitrina.users.models import User
 
@@ -111,6 +121,16 @@ VISIBILITY_LEVEL_CHOICES = (
 )
 
 
+def _set_placeholder(field: forms.Field, implied) -> None:
+    """Shows an implied value as the placeholder of a field, never as its value (spec 5.9)."""
+    if isinstance(field, forms.ModelChoiceField):
+        field.empty_label = str(implied)
+    elif isinstance(field, forms.ChoiceField):
+        field.choices = [("", str(implied)), *(c for c in field.choices if c[0] not in ("", None, "None"))]
+    else:
+        field.widget.attrs["placeholder"] = str(implied)
+
+
 class EnumForm(forms.ModelForm):
     value = forms.CharField(label=_("Reikšmė"), help_text=_("Fiksuotos reikšmės vertė."), required=False)
     source = forms.CharField(
@@ -177,12 +197,22 @@ class EnumForm(forms.ModelForm):
             "description",
         )
 
-    def __init__(self, user: User | AnonymousUser, prop: Property, enum: Enum, *args, **kwargs):
+    def __init__(
+        self,
+        user: User | AnonymousUser,
+        version: Version,
+        prop_uuid: str,
+        *args,
+        item_uuid: str | None = None,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
-        self.prop = prop
-        self.enum = enum
+        self.version = version
+        self.prop_uuid = prop_uuid
+        self.item_uuid = item_uuid
+        self.list_uuid = enum_uuid(prop_uuid, "")
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "enum-form"
@@ -202,23 +232,26 @@ class EnumForm(forms.ModelForm):
             ),
         )
 
-        if instance and instance.metadata.first():
-            metadata = instance.metadata.first()
-            self.initial["value"] = metadata.prepare
-            self.initial["source"] = metadata.source
-            self.initial["access"] = metadata.access
-            self.initial["title"] = metadata.title
-            self.initial["description"] = metadata.description
-            self.initial["visibility"] = metadata.visibility if metadata.visibility is not None else "None"
-            self.initial["eli"] = metadata.eli
-            self.initial["status"] = metadata.status
-        else:
+        self.fields["access"].choices = [("", ""), *AccessType.choices]
+        item = element_child(version, EnumItemElement, item_uuid) if item_uuid else None
+        implied = implied_of(version, item_uuid) if item is not None else {}
+        given = {}
+        if item is not None:
+            given = {
+                "value": item.prepare,
+                "source": item.source,
+                "access": access_level(item.access),
+                "title": item.safe_translation_getter("title", any_language=False) or "",
+                "description": item.safe_translation_getter("description", any_language=False) or "",
+                "visibility": visibility_level(item.visibility),
+                "eli": item.eli,
+                "status": Status.objects.filter(codename=item.status).first() if item.status else None,
+            }
+        self.initial.update(given)
+        if self.initial.get("visibility") is None:
             self.initial["visibility"] = "None"
 
-        property_metadata = prop.metadata.first() if prop else None
-        organization = property_metadata.dataset.organization if property_metadata else None
-        dataset = property_metadata.dataset if property_metadata else None
-        is_open_data_representative = self.user and (self.user.is_open_data_representative_for(dataset or organization))
+        is_open_data_representative = self.user and (self.user.is_open_data_representative_for(version.dataset))
 
         if is_open_data_representative:
             self.fields["visibility"].choices = [
@@ -233,16 +266,14 @@ class EnumForm(forms.ModelForm):
             if current_visibility not in allowed_visibility_values:
                 self.initial["visibility"] = "None"
 
-    def _is_value_not_unique(self, value: tuple[str, str], exclude_enum_item_id: int | None = None) -> bool:
-        enum_items = self.enum.enumitem_set.all().prefetch_related("metadata")
-        if exclude_enum_item_id:
-            enum_items = enum_items.exclude(id=exclude_enum_item_id)
-        for enum_item in enum_items:
-            if not (metadata := enum_item.metadata.first()):
-                continue
-            if (metadata.source, metadata.prepare) == value:
-                return True
+        for name, value in given.items():
+            if value in (None, "") and implied.get(name) not in (None, ""):
+                _set_placeholder(self.fields[name], implied[name])
 
+    def _is_value_not_unique(self, value: tuple[str, str], exclude_item_uuid: str | None = None) -> bool:
+        for item in enum_items(self.version, self.list_uuid):
+            if item.uuid != exclude_item_uuid and (item.source, item.prepare) == value:
+                return True
         return False
 
     def clean_value(self):
@@ -268,30 +299,29 @@ class EnumForm(forms.ModelForm):
 
     def clean_visibility(self):
         visibility = self.cleaned_data.get("visibility")
-        if visibility == "None":
+        if visibility in ("None", "", None):
             return None
         visibility = int(visibility)
         visibility_str = _get_visibility(visibility)
 
-        if metadata := self.prop.metadata.first():
-            if metadata.visibility is None:
-                model_metadata = self.prop.model.metadata.first()
-                if model_metadata and model_metadata.visibility is not None:
-                    if visibility > model_metadata.visibility:
-                        model_visibility_str = _get_visibility(model_metadata.visibility)
-                        raise ValidationError(
-                            _(
-                                "Metaduomenų matomumas '{0}' negali būti didesnis nei duomenų modelio matomumas '{1}'."
-                            ).format(visibility_str, model_visibility_str)
-                        )
-            else:
-                if visibility > metadata.visibility:
-                    property_visibility_str = _get_visibility(metadata.visibility)
+        if prop := element_child(self.version, PropertyElement, self.prop_uuid):
+            if (property_visibility := visibility_level(prop.visibility)) is None:
+                model = element_child(self.version, ModelElement, prop.model_uuid)
+                model_visibility = visibility_level(model.visibility) if model else None
+                if model_visibility is not None and visibility > model_visibility:
+                    model_visibility_str = _get_visibility(model_visibility)
                     raise ValidationError(
-                        _("Metaduomenų matomumas '{0}' negali būti didesnis nei duomenų lauko matomumas '{1}'.").format(
-                            visibility_str, property_visibility_str
-                        )
+                        _(
+                            "Metaduomenų matomumas '{0}' negali būti didesnis nei duomenų modelio matomumas '{1}'."
+                        ).format(visibility_str, model_visibility_str)
                     )
+            elif visibility > property_visibility:
+                property_visibility_str = _get_visibility(property_visibility)
+                raise ValidationError(
+                    _("Metaduomenų matomumas '{0}' negali būti didesnis nei duomenų lauko matomumas '{1}'.").format(
+                        visibility_str, property_visibility_str
+                    )
+                )
 
         return visibility
 
@@ -304,9 +334,7 @@ class EnumForm(forms.ModelForm):
         source = cleaned_data.get("source")
         prepare = cleaned_data.get("value")
 
-        # If enum does not exist yet, there is no point checking for uniqueness of its items
-        exclude_id = self.instance.id if self.instance and self.instance.pk else None
-        if self.enum and self._is_value_not_unique((source, prepare), exclude_enum_item_id=exclude_id):
+        if self._is_value_not_unique((source, prepare), exclude_item_uuid=self.item_uuid):
             error_msg = _(
                 'Galima reikšmė "{prepare}" su reikšme šaltinyje "{source}" jau egzistuoja.'.format(
                     prepare=prepare, source=source

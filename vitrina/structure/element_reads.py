@@ -120,3 +120,8 @@ def param_element(version: Version, owner_uuid: str, name: str) -> ParamElement 
 def distribution_element(version: Version, name: str) -> DistributionElement | None:
     """The resource (distribution) of `version` with that name, unique within a version (spec 6.2)."""
     return _current(version, DistributionElement).filter(name=name).first()
+
+
+def enum_items(version: Version, list_uuid: str) -> models.QuerySet:
+    """The current items of the list `list_uuid` in `version`."""
+    return _current(version, EnumItemElement).filter(enum_uuid=list_uuid)

@@ -704,6 +704,9 @@ class ModelElement(Element, TranslatableModel):
     access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
     visibility = models.CharField(_("Matomumas"), max_length=255, blank=True, default="")
     eli = models.CharField(_("Europos teisės akto identifikatorius (ELI)"), max_length=500, blank=True, default="")
+    # The model's distribution link, as `Model.distribution` has it: the uuid of the resource's row, "" for none.
+    distribution_uuid = models.CharField(_("Pateikties id"), max_length=255, blank=True, default="")
+    is_parameterized = models.BooleanField(_("Parametrizuotas"), default=False)
 
     class Meta:
         db_table = "model_element"
@@ -729,6 +732,8 @@ class PropertyElement(Element, TranslatableModel):
     required = models.BooleanField(_("Privalomas"), default=False)
     unique = models.BooleanField(_("Unikalus"), default=False)
     ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
+    # The keys of the reference, as a comma list, as `PropertyList` holds them (the names that resolve).
+    ref_props = models.CharField(_("Ryšio savybės"), max_length=255, blank=True, default="")
     source = models.CharField(_("Šaltinis"), max_length=255, blank=True, default="")
     prepare = models.CharField(_("Formulė"), max_length=255, blank=True, default="")
     status = models.CharField(_("Būsena"), max_length=255, blank=True, default="")

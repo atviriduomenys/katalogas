@@ -2764,7 +2764,7 @@ def _link_resource_distributions(
             index=index,
         )
         _link_models_to_distribution(
-            dataset, resource_meta, distribution, metadata_version, metadata_cache=metadata_cache
+            dataset, resource_meta, distribution, metadata.uuid, metadata_version, metadata_cache=metadata_cache
         )
 
         distribution.save()
@@ -2881,6 +2881,7 @@ def _link_models_to_distribution(
     dataset: Dataset,
     meta_with_models: struct.Dataset,
     distribution: DatasetDistribution,
+    distribution_uuid: str,
     metadata_version: Version = None,
     metadata_cache: MetadataCache | None = None,
 ):
@@ -2909,6 +2910,11 @@ def _link_models_to_distribution(
         if model := models_by_uuid.get(_metadata_uuid_key(model_meta.id)):
             model.distribution = distribution
             model.save(update_fields=["distribution"])
+            # A model with no row in the version (its errors) has none to write.
+            if VersionElement.objects.filter(version=metadata_version, uuid=_metadata_uuid_key(model_meta.id)).exists():
+                edit_element(
+                    metadata_version, _metadata_uuid_key(model_meta.id), {"distribution_uuid": distribution_uuid}
+                )
 
 
 def _link_models(
@@ -3159,6 +3165,12 @@ def _remove_base_rows(version: Version, model_uuid: str, keep: str | None = None
             delete_element(version, row.uuid)
 
 
+def _write_ref_props(version: Version, uuid_: str, names: list[str]) -> None:
+    """Writes the keys a reference resolved to, as the `PropertyList` rows have them (spec 6.2)."""
+    if VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        edit_element(version, uuid_, {"ref_props": ", ".join(names)})
+
+
 def _link_properties(
     dataset: Dataset,
     model: Model,
@@ -3229,8 +3241,10 @@ def _link_properties(
                         PropertyList.objects.filter(
                             content_type=ct, object_id=prop.pk, metadata_version=metadata_version
                         ).delete()
+                        resolved_names = []
                         for order, ref_prop_name in enumerate(prop_meta.ref_props, 1):
                             if ref_prop := ref_props_map.get(ref_prop_name):
+                                resolved_names.append(ref_prop_name)
                                 PropertyList.objects.create(
                                     content_type=ct,
                                     object_id=prop.pk,
@@ -3238,11 +3252,13 @@ def _link_properties(
                                     order=order,
                                     metadata_version=metadata_version,
                                 )
+                        _write_ref_props(metadata_version, _metadata_uuid_key(prop_meta.id), resolved_names)
                     else:
                         # If there are no ref-props, still clear stale PropertyList rows.
                         PropertyList.objects.filter(
                             content_type=ct, object_id=prop.pk, metadata_version=metadata_version
                         ).delete()
+                        _write_ref_props(metadata_version, _metadata_uuid_key(prop_meta.id), [])
                 else:
                     message = _(
                         "Nepavyko susieti savybės „%(name)s“ per nurodytą ryšį „%(ref)s“. "

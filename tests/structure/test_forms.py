@@ -368,7 +368,7 @@ class TestEnumFormReadsElementRows:
 
 def _model_import(slug: str, model_cells: dict | None = None, rows=(), prefixes: int = 0):
     """A version with the model `Person` (its row has `model_cells`), read from its element rows, and no `Metadata` row."""
-    rows = [*_model("Person", title="A", **(model_cells or {})), *rows]
+    rows = [*_model("Person", **{"title": "A", **(model_cells or {})}), *rows]
     version = _import(_dataset(_name(slug)), _csv(_name(slug), rows=rows, prefixes=prefixes))
     Metadata.objects.filter(metadata_version=version).delete()
     Prefix.objects.filter(metadata_version=version).delete()
@@ -395,7 +395,7 @@ class TestModelFormsReadElementRows:
         assert form.initial["eli"] == "https://a.example/law"
 
     def test_a_value_that_is_only_implied_leaves_the_field_empty_and_is_the_placeholder(self):
-        version = _model_import("model-implied")
+        version = _model_import("model-implied", {"title": ""})
         model_uuid = _model_uuid(version)
         VersionElement.objects.filter(version=version, uuid=model_uuid).update(implied={"title": "Derived", "level": 2})
 

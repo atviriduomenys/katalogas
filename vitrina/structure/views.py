@@ -2632,6 +2632,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
         kwargs["dataset"] = self.dataset
         kwargs["metadata_version"] = self.metadata_version
         kwargs["user"] = self.request.user
+        kwargs["model_uuid"] = _element_uuid(self.model_obj)
         return kwargs
 
     @staticmethod

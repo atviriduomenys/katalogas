@@ -21,7 +21,9 @@ from pygments.styles import get_style_by_name
 from reversion.models import Version
 
 from tests.structure.helpers import import_structure
+from tests.structure.test_dataset_header import _csv, _model
 from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed
+from tests.structure.test_manifest_dependencies import _dataset, _import
 from vitrina.cms.factories import FilerFileFactory
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetStructureFactory, DatasetFactory
@@ -2164,53 +2166,19 @@ def test_model_update(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
     app.set_user(user)
 
-    dataset = DatasetFactory(metadata="test/dataset")
-    version = dataset.metadata.first().metadata_version
-    model = ModelFactory(dataset=dataset, metadata_version=version)
-    PrefixFactory(name="dcat", metadata_version=version)
-
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        uri="dcat:TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop1 = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop1),
-        object_id=prop1.pk,
-        dataset=dataset,
-        name="prop1",
-        type="integer",
-        metadata_version=version,
-    )
-    prop2 = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop2),
-        object_id=prop2.pk,
-        dataset=dataset,
-        name="prop2",
-        type="integer",
-        metadata_version=version,
-    )
-
-    base_model = ModelFactory(dataset=dataset, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(base_model),
-        object_id=base_model.pk,
-        dataset=dataset,
-        name="test/dataset/BaseModel",
-        metadata_version=version,
-    )
+    rows = [
+        {"type": "prefix", "ref": "dcat", "uri": "http://www.w3.org/ns/dcat#"},
+        *_model("TestModel", uri="dcat:TestModel"),
+        {"property": "prop1", "type": "integer"},
+        {"property": "prop2", "type": "integer"},
+        *_model("BaseModel"),
+    ]
+    dataset = _dataset("test/dataset")
+    version = _import(dataset, _csv("test/dataset", rows=rows, prefixes=0))
+    model = Model.objects.get(metadata_version=version, metadata__name="test/dataset/TestModel")
+    base_model = Model.objects.get(metadata_version=version, metadata__name="test/dataset/BaseModel")
+    prop1 = Property.objects.get(model=model, metadata__name="prop1", metadata_version=version)
+    prop2 = Property.objects.get(model=model, metadata__name="prop2", metadata_version=version)
     kwargs_dict = {"pk": dataset.pk, "version_id": version.pk, "model": model.name}
     url = reverse("model-update", kwargs=kwargs_dict)
     revision_comment = RevisionComment(

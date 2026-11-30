@@ -5,7 +5,6 @@ from django import forms
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Field, Submit, HTML
 from django.contrib.auth.models import AnonymousUser
-from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db.models import Case, When, Q, Count
 from django.forms.models import ModelChoiceIterator
@@ -23,10 +22,19 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import AccessType
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.element_reads import (
+    VISIBILITY_PACKAGE,
+    VISIBILITY_PRIVATE,
+    VISIBILITY_PROTECTED,
+    VISIBILITY_PUBLIC,
     access_level,
+    base_element,
     element_child,
     enum_items,
+    header_element,
     implied_of,
+    model_elements,
+    prefix_is_known,
+    property_elements,
     visibility_level,
 )
 from vitrina.structure.helpers import is_time_unit, is_si_unit
@@ -77,13 +85,13 @@ def _get_level_title(title: str, description: str | None = None) -> str:
 
 
 def _get_visibility(visibility: int) -> str:
-    if visibility == Metadata.PRIVATE:
+    if visibility == VISIBILITY_PRIVATE:
         return "private"
-    elif visibility == Metadata.PROTECTED:
+    elif visibility == VISIBILITY_PROTECTED:
         return "protected"
-    elif visibility == Metadata.PACKAGE:
+    elif visibility == VISIBILITY_PACKAGE:
         return "package"
-    elif visibility == Metadata.VISIBILITY_PUBLIC:
+    elif visibility == VISIBILITY_PUBLIC:
         return "public"
     return ""
 
@@ -126,9 +134,28 @@ def _set_placeholder(field: forms.Field, implied) -> None:
     if isinstance(field, forms.ModelChoiceField):
         field.empty_label = str(implied)
     elif isinstance(field, forms.ChoiceField):
-        field.choices = [("", str(implied)), *(c for c in field.choices if c[0] not in ("", None, "None"))]
+        label = next((text for value, text in field.choices if str(value) == str(implied)), str(implied))
+        field.choices = [("", label), *(c for c in field.choices if c[0] not in ("", None, "None"))]
     else:
         field.widget.attrs["placeholder"] = str(implied)
+
+
+def _is_empty(value) -> bool:
+    return value in (None, "", "None")
+
+
+def _check_uri(uri: str, version: Version) -> None:
+    """A uri with a prefix must name a known prefix: a global one or one of `version` (spec 6.2)."""
+    if "://" not in uri and ":" not in uri:
+        raise ValidationError(_(f'Nevalidus uri "{uri}" formatas.'))
+    if "://" not in uri and ":" in uri:
+        parts = uri.split(":")
+        if len(parts) != 2:
+            raise ValidationError(_(f'Nevalidus uri "{uri}" formatas.'))
+        prefix = parts[0]
+        known = Prefix.objects.filter(content_type=None, object_id=None, name=prefix).exists()
+        if not known and not prefix_is_known(version, prefix):
+            raise ValidationError(_(f'Neatpažintas "{prefix}" prefiksas.'))
 
 
 class EnumForm(forms.ModelForm):
@@ -670,11 +697,21 @@ class ModelCreateForm(forms.ModelForm):
             "is_parameterized",
         )
 
-    def __init__(self, user: User | AnonymousUser, dataset: Dataset, metadata_version: Version, *args, **kwargs):
+    def __init__(
+        self,
+        user: User | AnonymousUser,
+        dataset: Dataset,
+        metadata_version: Version,
+        *args,
+        model_uuid: str | None = None,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         self.user = user
         self.dataset = dataset
         self.metadata_version = metadata_version
+        self.model_uuid = model_uuid
+        self.model_row = element_child(metadata_version, ModelElement, model_uuid) if model_uuid else None
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "model-form"
@@ -707,7 +744,6 @@ class ModelCreateForm(forms.ModelForm):
         self.initial["level"] = "None"
         self.initial["base_level"] = "None"
         self.initial["visibility"] = "None"
-        self.initial["status"] = self.instance.status
 
         is_open_data_representative = self.user and (self.user.is_open_data_representative_for(dataset))
 
@@ -732,11 +768,11 @@ class ModelCreateForm(forms.ModelForm):
 
     def clean_prepare(self):
         prepare = self.cleaned_data.get("prepare")
-        instance = self.instance if self.instance and self.instance.pk else None
-        if instance:
-            props = instance.object.model_properties.values_list("metadata__name", flat=True)
-        else:
-            props = []
+        props = (
+            property_elements(self.metadata_version, self.model_uuid).values_list("name", flat=True)
+            if self.model_uuid
+            else []
+        )
         if prepare:
             try:
                 prepare_ast = spinta_adapter.parse_expression(prepare)
@@ -747,23 +783,12 @@ class ModelCreateForm(forms.ModelForm):
 
     def clean_name(self):
         name = self.cleaned_data.get("name")
-        if self.dataset.name:
-            metadata_name = self.dataset.name + "/" + name
-        else:
-            metadata_name = name
+        header = header_element(self.metadata_version)
+        metadata_name = f"{header.name}/{name}" if header and header.name else name
 
-        if self.instance and self.instance.pk:
-            metadata = Metadata.objects.filter(
-                content_type=ContentType.objects.get_for_model(Model),
-                name=metadata_name,
-                metadata_version=self.metadata_version,
-            ).exclude(pk=self.instance.pk)
-        else:
-            metadata = Metadata.objects.filter(
-                content_type=ContentType.objects.get_for_model(Model),
-                name=metadata_name,
-                metadata_version=self.metadata_version,
-            )
+        taken = model_elements(self.metadata_version).filter(name=metadata_name)
+        if self.model_uuid:
+            taken = taken.exclude(uuid=self.model_uuid)
 
         if name:
             if not name[0].isupper():
@@ -774,26 +799,14 @@ class ModelCreateForm(forms.ModelForm):
                 )
             elif not name.isascii():
                 raise ValidationError(_("Kodiniame pavadinime gali būti naudojamos tik lotyniškos raidės."))
-            elif metadata:
+            elif taken.exists():
                 raise ValidationError(_("Modelis su tokiu kodiniu pavadinimu jau egzistuoja."))
         return name
 
     def clean_uri(self):
         uri = self.cleaned_data.get("uri")
         if uri:
-            if "://" not in uri and ":" not in uri:
-                raise ValidationError(_(f'Nevalidus uri "{uri}" formatas.'))
-            if "://" not in uri and ":" in uri:
-                parts = uri.split(":")
-                if len(parts) != 2:
-                    raise ValidationError(_(f'Nevalidus uri "{uri}" formatas.'))
-                else:
-                    prefix = parts[0]
-                    if not Prefix.objects.filter(
-                        Q(content_type=None, object_id=None, name=prefix)
-                        | Q(metadata__dataset=self.dataset, name=prefix)
-                    ).exists():
-                        raise ValidationError(_(f'Neatpažintas "{prefix}" prefiksas.'))
+            _check_uri(uri, self.metadata_version)
         return uri
 
     def clean_description(self):
@@ -815,14 +828,13 @@ class ModelCreateForm(forms.ModelForm):
 
         visibility = int(visibility)
 
-        if visibility == Metadata.VISIBILITY_PUBLIC and not uri:
+        if visibility == VISIBILITY_PUBLIC and not uri:
             raise ValidationError(_("Stulpelis 'Klasė' turi būti užpildytas pasirenkant šį metaduomenų matomumo lygį."))
 
         return visibility
 
 
 class ModelUpdateForm(ModelCreateForm):
-    model_id = forms.IntegerField(widget=forms.HiddenInput, required=False)
     ref = OrderedModelMultipleChoiceField(
         label=_("Pirminis raktas"),
         required=False,
@@ -833,7 +845,6 @@ class ModelUpdateForm(ModelCreateForm):
     class Meta:
         model = Metadata
         fields = (
-            "model_id",
             "name",
             "ref",
             "source",
@@ -858,7 +869,6 @@ class ModelUpdateForm(ModelCreateForm):
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
         self.helper.layout = Layout(
-            Field("model_id"),
             Field("name"),
             Field("ref"),
             Field("source"),
@@ -881,24 +891,41 @@ class ModelUpdateForm(ModelCreateForm):
             Submit("submit", _("Redaguoti"), css_class="button is-primary"),
         )
 
-        if instance:
+        row = self.model_row
+        if row is not None:
             default_status = Status.objects.filter(is_default=True).first()
-            model = instance.object
-            self.initial["model_id"] = model.pk
-            self.initial["name"] = instance.name.split("/")[-1]
-            self.initial["level"] = instance.level_given if instance.level_given is not None else "None"
+            level = row.level_given
+            visibility = visibility_level(row.visibility)
+            given = {
+                "name": row.name.split("/")[-1],
+                "source": row.source,
+                "prepare": row.prepare,
+                "uri": row.uri,
+                "level": level if level is not None else "None",
+                "visibility": visibility if visibility is not None else "None",
+                "status": Status.objects.filter(codename=row.status).first() or default_status,
+                "eli": row.eli,
+                "title": row.safe_translation_getter("title", any_language=False) or "",
+                "description": row.safe_translation_getter("description", any_language=False) or "",
+            }
+            self.initial.update(given)
+            implied = implied_of(self.metadata_version, self.model_uuid)
+            for name, value in given.items():
+                if _is_empty(value) and not _is_empty(implied.get(name)):
+                    _set_placeholder(self.fields[name], implied[name])
+            base = base_element(self.metadata_version, self.model_uuid)
+            if base is not None:
+                self.initial["base_level"] = base.level_given if base.level_given is not None else "None"
+
+        # Deferred to 35-1-10: the key lists, the flags and the distribution have no element column (spec 6.9).
+        model = instance.object if instance else None
+        if model is not None:
             self.initial["ref"] = model.property_list.order_by("order").values_list("property", flat=True)
             self.initial["is_parameterized"] = model.is_parameterized
-            self.initial["base_level"] = "None"
-            self.initial["visibility"] = instance.visibility if instance.visibility is not None else "None"
-            self.initial["status"] = instance.status if instance.status is not None else default_status
-            self.initial["eli"] = instance.eli
             self.initial["distribution"] = model.distribution_id
             if model.base:
                 self.initial["base"] = model.base.model
                 self.initial["base_ref"] = model.base.property_list.order_by("order").values_list("property", flat=True)
-                if model.base.metadata.first():
-                    self.initial["base_level"] = model.base.metadata.first().level_given or "None"
 
 
 PROPERTY_LEVEL_CHOICES = (

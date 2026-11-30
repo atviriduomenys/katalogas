@@ -11,30 +11,33 @@ from django.db import models
 from django.db.models import Q
 
 from vitrina.structure.models import (
+    BaseElement,
     DatasetHeader,
     DistributionElement,
     EnumElement,
     EnumItemElement,
-    Metadata,
     ModelElement,
     ModelScopeElement,
     ParamElement,
+    ParamItemElement,
+    PrefixElement,
     PropertyElement,
     Version,
     VersionElement,
 )
 
-ACCESS_LEVELS = {
-    "private": Metadata.PRIVATE,
-    "protected": Metadata.PROTECTED,
-    "public": Metadata.PUBLIC,
-    "open": Metadata.OPEN,
-}
+# The scales of the `Metadata` values the forms compare (spec 4.0). Plain values, so the reads need no `Metadata` row.
+ACCESS_PUBLIC = 2
+VISIBILITY_PRIVATE = 0
+VISIBILITY_PROTECTED = 1
+VISIBILITY_PACKAGE = 2
+VISIBILITY_PUBLIC = 3
+ACCESS_LEVELS = {"private": 0, "protected": 1, "public": ACCESS_PUBLIC, "open": 3}
 VISIBILITY_LEVELS = {
-    "private": Metadata.PRIVATE,
-    "protected": Metadata.PROTECTED,
-    "package": Metadata.PACKAGE,
-    "public": Metadata.VISIBILITY_PUBLIC,
+    "private": VISIBILITY_PRIVATE,
+    "protected": VISIBILITY_PROTECTED,
+    "package": VISIBILITY_PACKAGE,
+    "public": VISIBILITY_PUBLIC,
 }
 
 
@@ -125,3 +128,43 @@ def distribution_element(version: Version, name: str) -> DistributionElement | N
 def enum_items(version: Version, list_uuid: str) -> models.QuerySet:
     """The current items of the list `list_uuid` in `version`."""
     return _current(version, EnumItemElement).filter(enum_uuid=list_uuid)
+
+
+def header_element(version: Version) -> DatasetHeader | None:
+    """The dataset row of `version`, whose `name` is the dataset's name (spec 6.2)."""
+    return _current(version, DatasetHeader).first()
+
+
+def model_elements(version: Version) -> models.QuerySet:
+    """The current models of `version`."""
+    return _current(version, ModelElement)
+
+
+def property_elements(version: Version, model_uuid: str) -> models.QuerySet:
+    """The current properties of the model `model_uuid` in `version`."""
+    return _current(version, PropertyElement).filter(model_uuid=model_uuid)
+
+
+def base_element(version: Version, model_uuid: str) -> BaseElement | None:
+    """The base row of the model `model_uuid` in `version`, None when the model has no base."""
+    return _current(version, BaseElement).filter(model_uuid=model_uuid).first()
+
+
+def prefix_is_known(version: Version, name: str) -> bool:
+    """True when `version` has a prefix called `name`."""
+    return _current(version, PrefixElement).filter(name=name).exists()
+
+
+def param_lines(version: Version, param_uuid: str) -> list[ParamItemElement]:
+    """The lines of a param in `version` (spec 6.9), in their order (`VersionElement.index`)."""
+    rows = list(
+        VersionElement.objects.filter(
+            version=version, element_type=ContentType.objects.get_for_model(ParamItemElement), current_id__isnull=False
+        ).order_by("index", "pk")
+    )
+    items = ParamItemElement.objects.in_bulk([row.current_id for row in rows])
+    return [
+        items[row.current_id]
+        for row in rows
+        if row.current_id in items and items[row.current_id].param_uuid == param_uuid
+    ]

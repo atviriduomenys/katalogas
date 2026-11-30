@@ -8,6 +8,7 @@ import importlib
 import pytest
 from django.apps import apps as django_apps
 from django.contrib.contenttypes.models import ContentType
+from django.db import connection
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import GROUP, _dataset, _import
@@ -66,6 +67,14 @@ def _forget() -> None:
     """Makes the resource rows look like old ones: none, as before the import wrote them."""
     VersionElement.objects.filter(element_type=_distribution_type()).delete()
     DistributionElement.objects.all().delete()
+
+
+@pytest.fixture
+def no_name_indexes():
+    """0049 writes its rows before the name copies exist (migration 0053), so the partial indexes are dropped here."""
+    with connection.cursor() as cursor:
+        cursor.execute("DROP INDEX IF EXISTS version_element_dist_name_uniq")
+        cursor.execute("DROP INDEX IF EXISTS version_element_scope_name_uniq")
 
 
 def _released(version: Version) -> Version:
@@ -303,7 +312,7 @@ def test_a_dataset_under_a_uapi_service_renders_no_implicit_resource_line():
 
 
 @pytest.mark.django_db
-def test_backfill_gives_the_row_its_content_and_a_unique_index():
+def test_backfill_gives_the_row_its_content_and_a_unique_index(no_name_indexes):
     dataset = _dataset(_name("res-backfill"))
     version = _import(
         dataset,

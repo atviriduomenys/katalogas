@@ -144,7 +144,7 @@ OTHER_MODEL_UUID = "m-2"
 
 
 def _add(version, element, uuid, *, deleted=False):
-    """The `VersionElement` of `version` for a saved child row; a deleted one keeps only `previous`."""
+    """The `VersionElement` of `version` for a saved child row, with its name copies; a deleted one keeps only `previous`."""
     element_type = ContentType.objects.get_for_model(type(element))
     return VersionElement.objects.create(
         version=version,
@@ -153,6 +153,8 @@ def _add(version, element, uuid, *, deleted=False):
         current_id=None if deleted else element.pk,
         previous_id=element.pk if deleted else None,
         origin=version,
+        name=element.name,
+        parent_uuid=element.model_uuid if isinstance(element, ModelScopeElement) else "",
     )
 
 

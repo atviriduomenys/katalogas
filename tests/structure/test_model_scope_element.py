@@ -8,6 +8,7 @@ import importlib
 import pytest
 from django.apps import apps as django_apps
 from django.contrib.contenttypes.models import ContentType
+from django.db import connection
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
@@ -77,6 +78,14 @@ def _forget_scopes() -> None:
     """Makes the scope rows look like old ones: none, as before the import wrote them."""
     VersionElement.objects.filter(element_type=_scope_type()).delete()
     ModelScopeElement.objects.all().delete()
+
+
+@pytest.fixture
+def no_name_indexes():
+    """0047 writes its rows before the name copies exist (migration 0053), so the partial indexes are dropped here."""
+    with connection.cursor() as cursor:
+        cursor.execute("DROP INDEX IF EXISTS version_element_dist_name_uniq")
+        cursor.execute("DROP INDEX IF EXISTS version_element_scope_name_uniq")
 
 
 def _released(version: Version) -> Version:
@@ -201,7 +210,7 @@ def test_the_index_of_a_scope_is_the_index_the_document_gives_it():
 
 
 @pytest.mark.django_db
-def test_backfill_gives_the_scope_row_its_content_and_a_unique_index():
+def test_backfill_gives_the_scope_row_its_content_and_a_unique_index(no_name_indexes):
     dataset = _dataset(_name("scope-backfill"))
     version = _import(
         dataset,

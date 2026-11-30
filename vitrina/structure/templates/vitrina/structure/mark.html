@@ -1,0 +1,1 @@
+{% load i18n %}{% if shown.mark == "base" %}<span class="ml-2 is-size-7 has-text-grey">{% translate "Paveldėta iš bazinio modelio" %}{% if shown.base_url %}: <a href="{{ shown.base_url }}">{{ shown.base_name }}</a>{% endif %}</span>{% elif shown.mark == "derived" %}<span class="ml-2 is-size-7 has-text-grey">{% translate "Apskaičiuota" %}</span>{% endif %}

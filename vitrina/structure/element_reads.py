@@ -121,6 +121,13 @@ def enum_element(version: Version, name: str) -> EnumElement | None:
     return element_child(version, EnumElement, enum_uuid(header.uuid, name))
 
 
+def property_enum(version: Version, property_uuid: str) -> EnumElement | None:
+    """The list of the values of the property `property_uuid` (its enum, with no name), None when it has none."""
+    from vitrina.structure.services import enum_uuid  # services imports this module
+
+    return element_child(version, EnumElement, enum_uuid(property_uuid, ""))
+
+
 def enum_item_element(version: Version, list_uuid: str, item_uuid: str) -> EnumItemElement | None:
     """The item `item_uuid` of the list `list_uuid`. An inline item has no name, so its uuid is its key (spec 6.9)."""
     item = element_child(version, EnumItemElement, item_uuid)

@@ -20,119 +20,119 @@
         {% include 'vitrina/structure/side_menu.html' %}
     </div>
 
-    {% define model.metadata.first as metadata %}
-
     <div class="column">
         <div class="mb-2">
             <span class="is-family-monospace is-size-6-mobile is-size-5 pr-3">
                 {{ model.name }}
             </span>
 
-            {% if model.property_list.all %}
+            {% if model.key_names %}
                 <span class="icon has-text-warning"><i class="fas fa-key"></i></span>
-                <span class="is-italic pr-3">
-                    {% for prop in model.property_list.all %}
-                        {{ prop }}
-                    {% endfor %}
-                </span>
+                <span class="is-italic pr-3">{{ model.key_names|join:", " }}</span>
             {% endif %}
 
-            {% if model.access_display_value %}
-                <span class="mr-3 tag is-info is-light">{{ model.access_display_value }}</span>
+            {% if model.access_display %}
+                <span class="mr-3 tag is-info is-light">{{ model.access_display }}</span>
             {% endif %}
-            <span>{{ metadata.level_given|default:metadata.average_level|floatformat:"0" }}</span>
-            <span class="icon has-text-warning pr-3"><i class="fas fa-star"></i></span>
-            {% if metadata.metadata_version %}
+            {% with level=model.shown_level %}
+                {% if level.value is not None %}
+                    <span>{{ level.value|floatformat:"0" }}</span>
+                    <span class="icon has-text-warning pr-3"><i class="fas fa-star"></i></span>
+                    {% include "vitrina/structure/mark.html" with shown=level %}
+                {% endif %}
+            {% endwith %}
+            {% if model.version %}
 
-                {% if metadata.metadata_version.status == "DRAFT" %}
+                {% if model.version.status == "DRAFT" %}
                     <span class="tag is-danger is-light">({% translate "rengiama" %})</span>
-                {% elif metadata.draft and metadata.metadata_version.status != "DRAFT"%}
-                    <span class="tag is-danger is-light">{{ metadata.metadata_version.external_version}} ({% translate "rengiama" %})</span>
-                {% elif metadata.metadata_version.external_version and not metadata.draft %}
-                    <span class="tag is-success is-light">{{ metadata.metadata_version.external_version }}</span>
+                {% elif model.changed and model.version.status != "DRAFT" %}
+                    <span class="tag is-danger is-light">{{ model.version.external_version }} ({% translate "rengiama" %})</span>
+                {% elif model.version.external_version and not model.changed %}
+                    <span class="tag is-success is-light">{{ model.version.external_version }}</span>
                 {% endif %}
 
             {% endif %}
 
-            {% if metadata.status.codename %}
-                {% if metadata.status.codename == "develop" %}
-                    <span class="ml-3 tag u-status-develop">
-                        {{ metadata.status.name }}
-                    </span>
-                {% elif metadata.status.codename == "completed" %}
-                    <span class="ml-3 tag is-success is-light">
-                        {{ metadata.status.name }}
-                    </span>
-                {% elif metadata.status.codename == "discont" %}
-                   <span class="ml-3 tag u-status-discont">
-                        {{ metadata.status.name }}
-                   </span>
-                {% elif metadata.status.codename == "deprecated" %}
-                    <span class="ml-3 tag is-warning is-light">{{ metadata.status.name }}</span>
-                {% elif metadata.status.codename == "withdrawn" %}
-                    <span class="ml-3 tag is-danger is-light">{{ metadata.status.name }}</span>
+            {% with status=model.shown_status %}
+                {% if status.value.codename %}
+                    {% if status.value.codename == "develop" %}
+                        <span class="ml-3 tag u-status-develop">
+                            {{ status.value.name }}
+                        </span>
+                    {% elif status.value.codename == "completed" %}
+                        <span class="ml-3 tag is-success is-light">
+                            {{ status.value.name }}
+                        </span>
+                    {% elif status.value.codename == "discont" %}
+                       <span class="ml-3 tag u-status-discont">
+                            {{ status.value.name }}
+                       </span>
+                    {% elif status.value.codename == "deprecated" %}
+                        <span class="ml-3 tag is-warning is-light">{{ status.value.name }}</span>
+                    {% elif status.value.codename == "withdrawn" %}
+                        <span class="ml-3 tag is-danger is-light">{{ status.value.name }}</span>
+                    {% endif %}
+                    {% include "vitrina/structure/mark.html" with shown=status %}
                 {% endif %}
-            {% endif %}
+            {% endwith %}
 
-            {% if metadata.visibility is not None %}
-                {% if metadata.visibility == 0 %}
-                    <span class="ml-3 tag icon has-text-grey is-rounded">
-                        <i class="fas fa-eye-slash"></i>
-                    </span>
-                {% elif metadata.visibility == 1 %}
-                    <span class="ml-3 tag icon has-tooltip-right has-tooltip-multiline is-warning is-light is-rounded">
-                        <strong class="has-text-warning-dark">IS</strong>
-                    </span>
-                {% elif metadata.visibility == 2 %}
-                    <span class="ml-3 tag icon has-tooltip-right has-tooltip-multiline is-success is-light is-rounded">
-                        <strong class="has-text-success-dark">LT</strong>
-                    </span>
-                {% elif metadata.visibility == 3 %}
-                    <span class="ml-3 tag icon has-tooltip-right has-tooltip-multiline is-info is-light is-rounded">
-                        <strong class="has-text-info-dark">EU</strong>
-                    </span>
+            {% with visibility=model.shown_visibility %}
+                {% if visibility.value is not None %}
+                    {% if visibility.value == 0 %}
+                        <span class="ml-3 tag icon has-text-grey is-rounded">
+                            <i class="fas fa-eye-slash"></i>
+                        </span>
+                    {% elif visibility.value == 1 %}
+                        <span class="ml-3 tag icon has-tooltip-right has-tooltip-multiline is-warning is-light is-rounded">
+                            <strong class="has-text-warning-dark">IS</strong>
+                        </span>
+                    {% elif visibility.value == 2 %}
+                        <span class="ml-3 tag icon has-tooltip-right has-tooltip-multiline is-success is-light is-rounded">
+                            <strong class="has-text-success-dark">LT</strong>
+                        </span>
+                    {% elif visibility.value == 3 %}
+                        <span class="ml-3 tag icon has-tooltip-right has-tooltip-multiline is-info is-light is-rounded">
+                            <strong class="has-text-info-dark">EU</strong>
+                        </span>
+                    {% endif %}
+                    {% include "vitrina/structure/mark.html" with shown=visibility %}
                 {% endif %}
-            {% endif %}
+            {% endwith %}
 
-            {% if metadata.eli %}
-                <a href="{{ metadata.eli }}"
-                   class="tag is-white has-tooltip"
-                   target="_blank" rel="noopener noreferrer">
-                  <span class="ml-3 icon is-small has-text-grey">
-                    <i class="fas fa-link mr-1"></i>
-                    <span>ELI</span>
-                  </span>
-                </a>
-            {% endif %}
-
-            {% if metadata.count %}
-                <span 
-                    class="tag ml-5 icon is-small has-text-grey"
-                    data-tooltip="{% translate 'Objektų kiekis' %}"
-                >
-                    <i class="fas fa-list mr-1"></i>
-                    <span>{{ metadata.count }}</span>
-                </span>
-            {% endif %}
+            {% with eli=model.shown_eli %}
+                {% if eli.value %}
+                    <a href="{{ eli.value }}"
+                       class="tag is-white has-tooltip"
+                       target="_blank" rel="noopener noreferrer">
+                      <span class="ml-3 icon is-small has-text-grey">
+                        <i class="fas fa-link mr-1"></i>
+                        <span>ELI</span>
+                      </span>
+                    </a>
+                {% endif %}
+            {% endwith %}
 
         </div>
         <div class="mb-2">
-            {% if model.base %}
+            {% if model.base_name %}
                 <span class="pr-5">
                     base:
-                    <a href="{{ model.base.model.get_absolute_url }}">{{ model.base.model.name }}</a>
+                    <a href="{{ model.base_url }}">{{ model.base_name }}</a>
                 </span>
             {% endif %}
-            {% if metadata.uri %}
-                <span>
-                    uri:
-                    {% if metadata.uri_link %}
-                        <a href="{{ metadata.uri_link }}">{{ metadata.uri }}</a>
-                    {% else %}
-                        {{ metadata.uri }}
-                    {% endif %}
-                </span>
-            {% endif %}
+            {% with uri=model.shown_uri %}
+                {% if uri.value %}
+                    <span>
+                        uri:
+                        {% if uri.link %}
+                            <a href="{{ uri.link }}">{{ uri.value }}</a>
+                        {% else %}
+                            {{ uri.value }}
+                        {% endif %}
+                    </span>
+                    {% include "vitrina/structure/mark.html" with shown=uri %}
+                {% endif %}
+            {% endwith %}
         </div>
         {% if can_manage_structure and model.name %}
         <div class="buttons is-right">
@@ -152,26 +152,27 @@
             <h4 class="custom-title is-size-4-mobile">{% translate "Duomenų laukai" %}</h4>
             {% if props_without_base %}
                 {% for prop in props_without_base %}
-                {% define prop.metadata.first as prop_metadata %}
+                {% with prop_visibility=prop.shown_visibility prop_access=prop.shown_access prop_uri=prop.shown_uri %}
+                {% with ref_model=prop.ref_model %}
                 <div class="mb-2">
                     <div class="columns no-margin-bottom">
                      <div class="column is-7">
-                         {% if prop_metadata.visibility is not None %}
-                            {% if prop_metadata.visibility == 0 %}
+                         {% if prop_visibility.value is not None %}
+                            {% if prop_visibility.value == 0 %}
                                 <span class="mr-1 tag is-light is-light is-rounded">
                                     <span class="icon is-small has-tooltip-right has-text-grey"
                                           data-tooltip="{% translate 'Metaduomenys nepublikuojami' %}">
                                         <i class="fas fa-eye-slash"></i>
                                     </span>
                                 </span>
-                            {% elif prop_metadata.visibility == 1 %}
+                            {% elif prop_visibility.value == 1 %}
                                 <span class="mr-1 tag is-warning is-light is-rounded">
                                     <span class="icon is-small has-tooltip-right"
                                           data-tooltip="{% translate 'Naudojamas informacinės sistemos (IS) lygmeniu' %}">
                                         <strong class="has-text-warning-dark">IS</strong>
                                     </span>
                                 </span>
-                            {% elif prop_metadata.visibility == 2 %}
+                            {% elif prop_visibility.value == 2 %}
                                 <span class="mr-1 tag is-success has-tooltip-right is-light is-rounded"
                                       data-tooltip="{% translate 'Naudojamas LT lygmeniu' %}">
                                     <span class="icon is-small has-tooltip-right"
@@ -179,7 +180,7 @@
                                         <strong class="has-text-success-dark">LT</strong>
                                     </span>
                                 </span>
-                            {% elif prop_metadata.visibility == 3 %}
+                            {% elif prop_visibility.value == 3 %}
                                 <span class="mr-1 tag is-info is-light is-rounded">
                                     <span class="icon is-small has-tooltip-right is-info"
                                           data-tooltip="{% translate 'Naudojamas EU lygmeniu' %}">
@@ -192,100 +193,104 @@
                                 <a href="{{ prop.get_absolute_url }}">{{ prop }}</a>
                             </span>
 
-                            {% if prop_metadata.type %}
-                            <span class="is-bold pr-3">{{ prop_metadata.type }}</span>
+                            {% if prop.type %}
+                            <span class="is-bold pr-3">{{ prop.type }}</span>
                             {% endif %}
 
-                            {% if prop_metadata.required %}
+                            {% if prop.required %}
                             <span class="is-italic pr-3">required</span>
                             {% endif %}
 
-                            {% if prop_metadata.unique %}
+                            {% if prop.unique %}
                             <span class="is-italic pr-3">unique</span>
                             {% endif %}
-                            {% if prop.ref_model %}
+                            {% if ref_model %}
                             <span class="pr-3">
                                 model:
-                                <a href="{{ prop.ref_model.get_absolute_url }}">
-                                    {{ prop.ref_model.name }}
+                                <a href="{{ ref_model.get_absolute_url }}">
+                                    {{ ref_model.name }}
                                 </a>
-                                {% if prop.property_list.all %}
+                                {% if prop.ref_props %}
                                     <span class="is-italic">
-                                        [
-                                            {% for p in prop.property_list.all %}
-                                                {{ p }}{% if not forloop.last %}, {% endif %}
-                                            {% endfor %}
-                                        ]
+                                        [{{ prop.ref_props|join:", " }}]
                                     </span>
                                 {% endif %}
                             </span>
-                            {% elif prop_metadata.ref %}
+                            {% elif prop.ref %}
                             <span class="pr-3">
                                 ref:
                                 <span class="is-italic">
-                                    {{ prop_metadata.ref }}
+                                    {{ prop.ref }}
                                 </span>
                             </span>
                             {% endif %}
 
-                            {% if prop_metadata.uri %}
+                            {% if prop_uri.value %}
                                 <span class="pr-3">
                                     uri:
-                                    {% if prop_metadata.uri_link %}
-                                        <a href="{{ prop_metadata.uri_link }}">{{ prop_metadata.uri }}</a>
+                                    {% if prop_uri.link %}
+                                        <a href="{{ prop_uri.link }}">{{ prop_uri.value }}</a>
                                     {% else %}
-                                        {{ prop_metadata.uri }}
+                                        {{ prop_uri.value }}
                                     {% endif %}
+                                    {% include "vitrina/structure/mark.html" with shown=prop_uri %}
                                 </span>
                             {% endif %}
 
-                            {% if prop_metadata.access is not None %}
-                            <span class="mr-3 tag is-info is-light">{{ prop_metadata.get_access_display }}</span>
+                            {% if prop_access.value is not None %}
+                            <span class="mr-3 tag is-info is-light">{{ prop.access_display }}</span>
+                            {% include "vitrina/structure/mark.html" with shown=prop_access %}
                             {% endif %}
                             <br/>
-                            <p class="ml-4">{{ prop_metadata.title }}</p>
+                            <p class="ml-4">{{ prop.shown_title.value|default:"" }}</p>
                         </div>
                         <div class="column is-1">
-                            {% if prop_metadata.status.codename %}
-                                {% if prop_metadata.status.codename == "develop" %}
+                            {% with prop_status=prop.shown_status %}
+                            {% if prop_status.value.codename %}
+                                {% if prop_status.value.codename == "develop" %}
                                     <span class="tag has-tooltip u-status-develop"
                                           data-tooltip="{% translate 'Būsena' %}">
-                                        {{ prop_metadata.status.name }}
+                                        {{ prop_status.value.name }}
                                     </span>
-                                {% elif prop_metadata.status.codename == "completed" %}
+                                {% elif prop_status.value.codename == "completed" %}
                                     <span class="tag has-tooltip is-success is-light"
                                           data-tooltip="{% translate 'Būsena' %}">
-                                        {{ prop_metadata.status.name }}
+                                        {{ prop_status.value.name }}
                                     </span>
-                                {% elif prop_metadata.status.codename == "discont" %}
+                                {% elif prop_status.value.codename == "discont" %}
                                    <span class="tag has-tooltip u-status-discont"
                                          data-tooltip="{% translate 'Būsena' %}">
-                                        {{ prop_metadata.status.name }}
+                                        {{ prop_status.value.name }}
                                    </span>
-                                {% elif prop_metadata.status.codename == "deprecated" %}
+                                {% elif prop_status.value.codename == "deprecated" %}
                                     <span class="tag has-tooltip is-warning is-light"
                                           data-tooltip="{% translate 'Būsena' %}">
-                                        {{ prop_metadata.status.name }}
+                                        {{ prop_status.value.name }}
                                     </span>
-                                {% elif prop_metadata.status.codename == "withdrawn" %}
+                                {% elif prop_status.value.codename == "withdrawn" %}
                                     <span class="tag has-tooltip is-danger is-light"
                                           data-tooltip="{% translate 'Būsena' %}">
-                                        {{ prop_metadata.status.name }}
+                                        {{ prop_status.value.name }}
                                     </span>
                                 {% endif %}
                             {% endif %}
+                            {% endwith %}
                         </div>
                         <div class="column is-2">
-                            {% if prop_metadata.level %}
+                            {% with prop_level=prop.shown_level %}
+                            {% if prop_level.value is not None %}
                             <span class="is-pulled-right">
-                                <span>{{ prop_metadata.level }}</span>
+                                <span>{{ prop_level.value }}</span>
                                 <span class="icon has-text-warning"><i class="fas fa-star"></i></span>
+                                {% include "vitrina/structure/mark.html" with shown=prop_level %}
                             </span>
                             {% endif %}
+                            {% endwith %}
                         </div>
                         <div class="column is-1">
-                            {% if prop_metadata.eli %}
-                            <a href="{{ prop_metadata.eli }}"
+                            {% with prop_eli=prop.shown_eli %}
+                            {% if prop_eli.value %}
+                            <a href="{{ prop_eli.value }}"
                                class="tag is-white has-tooltip"
                                data-tooltip="{% translate 'ELI nuoroda' %}"
                                target="_blank" rel="noopener noreferrer">
@@ -295,33 +300,25 @@
                               </span>
                             </a>
                             {% endif %}
+                            {% endwith %}
                         </div>
                         <div class="column is-1">
-                            {% if prop_metadata.count %}
-                                <span 
-                                    class="tag ml-3 icon is-small has-text-grey"
-                                    data-tooltip="{% translate 'Reikšmių kiekis' %}"
-                                >
-                                <i class="fas fa-list mr-1"></i>
-                                <span>{{ prop_metadata.count }}</span>
-                              </span>
-                        {% endif %}
-                    </div>
-                        <div class="column is-1">
-                        {% if prop_metadata.metadata_version %}
+                        {% if prop.version %}
 
-                            {% if prop_metadata.metadata_version.status == "DRAFT" %}
+                            {% if prop.version.status == "DRAFT" %}
                                 <span class="tag is-danger is-light">({% translate "rengiama" %})</span>
-                            {% elif prop_metadata.draft and prop_metadata.metadata_version.status != "DRAFT"%}
-                                <span class="tag is-danger is-light">{{ prop_metadata.metadata_version.external_version}} ({% translate "rengiama" %})</span>
-                            {% elif prop_metadata.metadata_version.external_version and not prop_metadata.draft %}
-                                <span class="tag is-success is-light">{{ prop_metadata.metadata_version.external_version }}</span>
+                            {% elif prop.changed and prop.version.status != "DRAFT" %}
+                                <span class="tag is-danger is-light">{{ prop.version.external_version }} ({% translate "rengiama" %})</span>
+                            {% elif prop.version.external_version and not prop.changed %}
+                                <span class="tag is-success is-light">{{ prop.version.external_version }}</span>
 
                             {% endif %}
                         {% endif %}
                         </div>
                     </div>
                 </div>
+                {% endwith %}
+                {% endwith %}
                 {% endfor %}
             {% else %}
                 <p>{% translate "Duomenų laukų nėra." %}</p>
@@ -342,10 +339,10 @@
             {% endif %}
         </div>
         {% endif %}
-        {% if model.base and base_props %}
+        {% if model.base_name and base_sections %}
         <div>
             <h4 class="custom-title is-size-4-mobile">{% translate "Baziniai modeliai" %}</h4>
-            {% for base_model, base_props in base_props.items %}
+            {% for base_model, base_props in base_sections %}
                 <div class="mb-5">
                     <h4 class="has-text-weight-semibold no-margin-bottom is-size-5">
                         {% if base_model.title %}
@@ -354,14 +351,16 @@
                             {{ base_model.name }}
                         {% endif %}
                     </h4>
-                    {% for prop in base_props %}
-                        {% define prop.metadata.first as prop_metadata %}
+                    {% for base_prop in base_props %}
+                        {% define base_prop as prop %}
                         {% if prop.name in prop_dict.keys %}
                             {% get_value_by_key prop_dict prop.name as prop %}
-                        {% endif%}
+                        {% endif %}
+                        {% with prop_visibility=prop.shown_visibility prop_access=prop.shown_access prop_uri=prop.shown_uri %}
+                        {% with ref_model=prop.ref_model %}
                         <div class="mb-2">
                             <div class="columns">
-                                {% if prop.model == model %}
+                                {% if prop.model_uuid == model.uuid %}
                                     <div class="column is-8">
                                 {% else %}
                                     <div class="column is-10">
@@ -370,123 +369,102 @@
                                         <a href="{{ prop.get_absolute_url }}">{{ prop }}</a>
                                     </span>
 
-                                    {% if prop_metadata.type %}
+                                    {% if prop.type %}
                                     <span class="is-bold pr-3">
-                                        {{ prop_metadata.type }}
-                                        {% if prop_metadata.type_args %}
-                                            <span class="is-italic has-text-weight-normal">({{ prop_metadata.type_args }})</span>
+                                        {{ prop.type }}
+                                        {% if prop.type_args %}
+                                            <span class="is-italic has-text-weight-normal">({{ prop.type_args }})</span>
                                         {% endif %}
                                     </span>
                                     {% endif %}
 
-                                    {% if prop_metadata.required %}
+                                    {% if prop.required %}
                                     <span class="is-italic pr-3">required</span>
                                     {% endif %}
 
-                                    {% if prop_metadata.unique %}
+                                    {% if prop.unique %}
                                     <span class="is-italic pr-3">unique</span>
                                     {% endif %}
 
-                                    {% if prop.ref_model %}
+                                    {% if ref_model %}
                                         <span class="pr-3">
                                             model:
-                                                <a href="{{ prop.ref_model.get_absolute_url }}">{{ prop.ref_model.name }}</a>
-                                                {% if prop.property_list.all %}
+                                                <a href="{{ ref_model.get_absolute_url }}">{{ ref_model.name }}</a>
+                                                {% if prop.ref_props %}
                                                     <span class="is-italic">
-                                                        [
-                                                            {% for p in prop.property_list.all %}
-                                                                {{ p }}{% if not forloop.last %},{% endif %}
-                                                            {% endfor %}
-                                                        ]
+                                                        [{{ prop.ref_props|join:", " }}]
                                                     </span>
                                                 {% endif %}
                                         </span>
                                     {% endif %}
 
-                                    {% if prop_metadata.uri %}
+                                    {% if prop_uri.value %}
                                         <span class="pr-3">
                                             uri:
-                                            {% if prop_metadata.uri_link %}
-                                                <a href="{{ prop_metadata.uri_link }}">{{ prop_metadata.uri }}</a>
+                                            {% if prop_uri.link %}
+                                                <a href="{{ prop_uri.link }}">{{ prop_uri.value }}</a>
                                             {% else %}
-                                                {{ prop_metadata.uri }}
+                                                {{ prop_uri.value }}
                                             {% endif %}
+                                            {% include "vitrina/structure/mark.html" with shown=prop_uri %}
                                         </span>
                                     {% endif %}
 
-                                    {% if prop_metadata.access is not None %}
-                                    <span class="mr-3 tag is-info is-light">{{ prop_metadata.get_access_display }}</span>
+                                    {% if prop_access.value is not None %}
+                                    <span class="mr-3 tag is-info is-light">{{ prop.access_display }}</span>
+                                    {% include "vitrina/structure/mark.html" with shown=prop_access %}
                                     {% endif %}
 
                                     <br/>
-                                    <p class="ml-4">{{ prop_metadata.title }}</p>
+                                    <p class="ml-4">{{ prop.shown_title.value|default:"" }}</p>
                                 </div>
 
                                 <div class="column is-1">
-                                    {% if prop_metadata.level %}
+                                    {% with prop_level=prop.shown_level %}
+                                    {% if prop_level.value is not None %}
                                     <span>
-                                        <span>{{ prop_metadata.level }}</span>
+                                        <span>{{ prop_level.value }}</span>
                                         <span class="icon has-text-warning"><i class="fas fa-star"></i></span>
+                                        {% include "vitrina/structure/mark.html" with shown=prop_level %}
                                     </span>
                                     {% endif %}
+                                    {% endwith %}
                                 </div>
-                                {% if prop.model == model %}
+                                {% if prop.model_uuid == model.uuid %}
                                 <div class="column is-1">
-                                    {% if prop_metadata.metadata_version %}
+                                    {% if prop.version %}
 
-                                        {% if prop_metadata.metadata_version.status == "DRAFT" %}
+                                        {% if prop.version.status == "DRAFT" %}
                                             <span class="tag is-danger is-light">({% translate "rengiama" %})</span>
-                                        {% elif prop_metadata.draft and prop_metadata.metadata_version.status != "DRAFT"%}
-                                            <span class="tag is-danger is-light">{{ prop_metadata.metadata_version.external_version}} ({% translate "rengiama" %})</span>
-                                        {% elif prop_metadata.metadata_version.external_version and not prop_metadata.draft %}
-                                            <span class="tag is-success is-light">{{ prop_metadata.metadata_version.external_version }}</span>
+                                        {% elif prop.changed and prop.version.status != "DRAFT" %}
+                                            <span class="tag is-danger is-light">{{ prop.version.external_version }} ({% translate "rengiama" %})</span>
+                                        {% elif prop.version.external_version and not prop.changed %}
+                                            <span class="tag is-success is-light">{{ prop.version.external_version }}</span>
                                         {% endif %}
 
                                     {% endif %}
                                 </div>
                                 {% endif %}
-                                {% if prop.model == model %}
+                                {% if prop.model_uuid == model.uuid %}
                                     <div class="column is-2">
                                 {% else %}
                                     <div class="column is-1">
                                 {% endif %}
-                                    {% if can_manage_structure %}
+                                    {% if can_manage_structure and prop.model_uuid == model.uuid %}
                                         <span class="mr-1 ml-3 no-margin-bottom is-pulled-right">
-                                        {% if prop.model != model %}
-                                            <a href="{% url 'base-property-create' dataset.pk version_id model.pk prop.pk %}" class="button is-primary is-small">
-                                                {% translate "Pridėti" %}
-                                            </a>
-                                        {% else %}
                                             <a href="{% url 'property-update' dataset.pk version_id model.name prop.name %}" class="button is-primary is-small">
                                                 {% translate "Keisti" %}
                                             </a>
-                                            <a
-                                                href="{% url 'base-property-delete' dataset.pk version_id model.pk prop.pk %}"
-                                                class="button is-link is-small"
-                                                data-action="confirm" data-confirm-message="{% translate 'Ar tikrai norite ištrinti?' %}"
-                                            >
-                                                {% translate "Ištrinti" %}
-                                            </a>
-                                        {% endif %}
                                         </span>
                                     {% endif %}
                                 </div>
                         </div>
+                        {% endwith %}
+                        {% endwith %}
                     {% endfor %}
                 </div>
             {% endfor %}
         </div>
-        {% endif %}
-        {% if metadata.description %}
-        <div>{{ metadata.description | markdown | safe }}</div>
-        {% endif %}
-
-        {% if model.is_parameterized %}
-            {% include 'vitrina/structure/params.html' %}
-        {% endif %}
-
-        {% if scopes %}
-            {% include 'vitrina/structure/scopes.html' %}
         {% endif %}
 
         {% if can_manage_structure and model.name %}
@@ -503,9 +481,12 @@
             </div>
         {% endif %}
 
-        <div class="mt-6">
-            {% comments obj=model user=request.user is_structure=True %}
-        </div>
+        {% with description=model.shown_description %}
+            {% if description.value %}
+            <div>{{ description.value | markdown | safe }}</div>
+            {% include "vitrina/structure/mark.html" with shown=description %}
+            {% endif %}
+        {% endwith %}
     </span>
 </div>
 {% endblock %}

@@ -38,104 +38,119 @@
     </div>
 
     <div class="column">
-        {% define prop.metadata.first as metadata %}
         <div class="mb-2">
             <span class="is-family-monospace pr-3 is-size-6-mobile is-size-5">
                 {{ prop }}
             </span>
 
-            {% if metadata.type %}
+            {% if prop.type %}
             <span class="is-bold pr-3">
-                {{ metadata.type }}
-                {% if metadata.type_args %}
-                    <span class="is-italic has-text-weight-normal">({{ metadata.type_args }})</span>
+                {{ prop.type }}
+                {% if prop.type_args %}
+                    <span class="is-italic has-text-weight-normal">({{ prop.type_args }})</span>
                 {% endif %}
             </span>
             {% endif %}
 
-            {% if metadata.required %}
+            {% if prop.required %}
             <span class="is-italic pr-3">required</span>
             {% endif %}
 
-            {% if metadata.unique %}
+            {% if prop.unique %}
             <span class="is-italic pr-3">unique</span>
             {% endif %}
 
-            {% if prop.ref_model %}
+            {% with ref_model=prop.ref_model %}
+            {% if ref_model %}
             <span class="pr-3">
                 model:
-                <a href="{{ prop.ref_model.get_absolute_url }}">{{ prop.ref_model.name }}</a>
-                {% if prop.property_list.all %}
-                    <span class="is-italic">
-                        {% for p in prop.property_list.all %}
-                            {{ p }}
-                        {% endfor %}
-                    </span>
+                <a href="{{ ref_model.get_absolute_url }}">{{ ref_model.name }}</a>
+                {% if prop.ref_props %}
+                    <span class="is-italic">[{{ prop.ref_props|join:", " }}]</span>
                 {% endif %}
             </span>
+            {% elif prop.ref %}
+            <span class="pr-3">
+                ref:
+                <span class="is-italic">{{ prop.ref }}</span>
+            </span>
             {% endif %}
+            {% endwith %}
 
-            {% if metadata.access is not None %}
-                <span class="mr-3 tag is-info is-light">{{ metadata.get_access_display }}</span>
+            {% with access=prop.shown_access %}
+            {% if access.value is not None %}
+                <span class="mr-3 tag is-info is-light">{{ prop.access_display }}</span>
+                {% include "vitrina/structure/mark.html" with shown=access %}
             {% endif %}
+            {% endwith %}
 
-            {% if metadata.level %}
-            <span class>{{ metadata.level }}</span>
+            {% with level=prop.shown_level %}
+            {% if level.value is not None %}
+            <span class>{{ level.value }}</span>
             <span class="icon has-text-warning"><i class="fas fa-star"></i></span>
+            {% include "vitrina/structure/mark.html" with shown=level %}
             {% endif %}
+            {% endwith %}
 
-            {% if metadata.metadata_version %}
-                {% if metadata.metadata_version.status == "DRAFT" %}
+            {% if prop.version %}
+                {% if prop.version.status == "DRAFT" %}
                     <span class="tag is-danger is-light">({% translate "rengiama" %})</span>
-                {% elif metadata.draft and metadata.metadata_version.status != "DRAFT"%}
-                    <span class="tag is-danger is-light">{{ metadata.metadata_version.external_version}} ({% translate "rengiama" %})</span>
-                {% elif metadata.metadata_version.external_version and not metadata.draft %}
-                    <span class="tag is-success is-light">{{ metadata.metadata_version.external_version }}</span>
+                {% elif prop.changed and prop.version.status != "DRAFT" %}
+                    <span class="tag is-danger is-light">{{ prop.version.external_version }} ({% translate "rengiama" %})</span>
+                {% elif prop.version.external_version and not prop.changed %}
+                    <span class="tag is-success is-light">{{ prop.version.external_version }}</span>
                 {% endif %}
             {% endif %}
 
-            {% if metadata.status.codename %}
-                {% if metadata.status.codename == "develop" %}
+            {% with status=prop.shown_status %}
+            {% if status.value.codename %}
+                {% if status.value.codename == "develop" %}
                     <span class="ml-3 tag u-status-develop">
-                        {{ metadata.status.name }}
+                        {{ status.value.name }}
                     </span>
-                {% elif metadata.status.codename == "completed" %}
+                {% elif status.value.codename == "completed" %}
                     <span class="ml-3 tag is-success is-light">
-                        {{ metadata.status.name }}
+                        {{ status.value.name }}
                     </span>
-                {% elif metadata.status.codename == "discont" %}
+                {% elif status.value.codename == "discont" %}
                    <span class="ml-3 tag u-status-discont">
-                        {{ metadata.status.name }}
+                        {{ status.value.name }}
                    </span>
-                {% elif metadata.status.codename == "deprecated" %}
-                    <span class="ml-3 tag is-warning is-light">{{ metadata.status.name }}</span>
-                {% elif metadata.status.codename == "withdrawn" %}
-                    <span class="ml-3 tag is-danger is-light">{{ metadata.status.name }}</span>
+                {% elif status.value.codename == "deprecated" %}
+                    <span class="ml-3 tag is-warning is-light">{{ status.value.name }}</span>
+                {% elif status.value.codename == "withdrawn" %}
+                    <span class="ml-3 tag is-danger is-light">{{ status.value.name }}</span>
                 {% endif %}
+                {% include "vitrina/structure/mark.html" with shown=status %}
             {% endif %}
+            {% endwith %}
 
-            {% if metadata.visibility is not None %}
-                {% if metadata.visibility == 0 %}
+            {% with visibility=prop.shown_visibility %}
+            {% if visibility.value is not None %}
+                {% if visibility.value == 0 %}
                     <span class="ml-3 tag icon has-text-grey is-rounded">
                         <i class="fas fa-eye-slash"></i>
                     </span>
-                {% elif metadata.visibility == 1 %}
+                {% elif visibility.value == 1 %}
                     <span class="ml-3 tag icon has-tooltip-right has-tooltip-multiline is-warning is-light is-rounded">
                         <strong class="has-text-warning-dark">IS</strong>
                     </span>
-                {% elif metadata.visibility == 2 %}
+                {% elif visibility.value == 2 %}
                     <span class="ml-3 tag icon has-tooltip-right has-tooltip-multiline is-success is-light is-rounded">
                         <strong class="has-text-success-dark">LT</strong>
                     </span>
-                {% elif metadata.visibility == 3 %}
+                {% elif visibility.value == 3 %}
                     <span class="ml-3 tag icon has-tooltip-right has-tooltip-multiline is-info is-light is-rounded">
                         <strong class="has-text-info-dark">EU</strong>
                     </span>
                 {% endif %}
+                {% include "vitrina/structure/mark.html" with shown=visibility %}
             {% endif %}
+            {% endwith %}
 
-            {% if metadata.eli %}
-                <a href="{{ metadata.eli }}"
+            {% with eli=prop.shown_eli %}
+            {% if eli.value %}
+                <a href="{{ eli.value }}"
                    class="tag is-white has-tooltip"
                    target="_blank" rel="noopener noreferrer">
                   <span class="ml-3 icon is-small has-text-grey">
@@ -144,31 +159,26 @@
                   </span>
                 </a>
             {% endif %}
-            {% if metadata.count %}
-                <span 
-                    class="tag ml-5 icon is-small has-text-grey"
-                    data-tooltip="{% translate 'Reikšmių kiekis' %}"
-                >
-                    <i class="fas fa-list mr-1"></i>
-                    <span>{{ metadata.count }}</span>
-                </span>
-            {% endif %}
+            {% endwith %}
 
         </div>
         <div class="mb-2">
-            {% if metadata.uri %}
+            {% with uri=prop.shown_uri %}
+            {% if uri.value %}
                 <span>uri: </span>
-                {% if metadata.uri_link %}
+                {% if uri.link %}
                     <span class="pr-3">
-                        <a href="{{ metadata.uri_link }}">{{ metadata.uri }}</a>
+                        <a href="{{ uri.link }}">{{ uri.value }}</a>
                     </span>
                 {% else %}
-                    <span class="has-text-weight-semibold">{{ metadata.uri }}</span>
+                    <span class="has-text-weight-semibold">{{ uri.value }}</span>
                 {% endif %}
+                {% include "vitrina/structure/mark.html" with shown=uri %}
             {% endif %}
-            {% if metadata.source %}
+            {% endwith %}
+            {% if prop.source %}
                 <span>source: </span>
-                <span class="has-text-weight-semibold">{{ metadata.source }}</span>
+                <span class="has-text-weight-semibold">{{ prop.source }}</span>
             {% endif %}
         </div>
 
@@ -198,37 +208,36 @@
             </div>
         {% endif %}
 
-        {% if metadata.type in allowed_enum_types %}
+        {% if prop.type in allowed_enum_types %}
             <div>
                 <h4 class="custom-title is-size-4-mobile no-margin-bottom">{% translate "Reikšmių sąrašas" %}</h4>
-                {% for enum in prop.filtered_enums %}
-                    {% for enum_item in enum.filtered_items %}
-                        {% define enum_item.metadata.first as enum_meta %}
-                        <div class="columns no-margin-bottom">
-                            <div class="column is-6">
-                                {% if enum_meta.visibility is not None %}
-                                    {% if enum_meta.visibility == 0 %}
+                {% for enum_item in enum_items %}
+                    <div class="columns no-margin-bottom">
+                        <div class="column is-6">
+                            {% with visibility=enum_item.visibility %}
+                                {% if visibility is not None %}
+                                    {% if visibility == 0 %}
                                         <span class="mr-1 tag is-light is-rounded">
                                             <span class="icon is-small has-tooltip-right has-text-grey"
                                                   data-tooltip="{% translate 'Metaduomenys nepublikuojami' %}">
                                                 <i class="fas fa-eye-slash"></i>
                                             </span>
                                         </span>
-                                    {% elif enum_meta.visibility == 1 %}
+                                    {% elif visibility == 1 %}
                                         <span class="mr-1 tag is-warning is-light is-rounded">
                                             <span class="icon is-small has-tooltip-right"
                                                   data-tooltip="{% translate 'Naudojamas informacinės sistemos (IS) lygmeniu' %}">
                                                 <strong class="has-text-warning-dark">IS</strong>
                                             </span>
                                         </span>
-                                    {% elif enum_meta.visibility == 2 %}
+                                    {% elif visibility == 2 %}
                                         <span class="mr-1 tag is-success is-light is-rounded">
                                             <span class="icon is-small has-tooltip-right"
                                                   data-tooltip="{% translate 'Naudojamas LT lygmeniu' %}">
                                                 <strong class="has-text-success-dark">LT</strong>
                                             </span>
                                         </span>
-                                    {% elif enum_meta.visibility == 3 %}
+                                    {% elif visibility == 3 %}
                                         <span class="mr-1 tag is-info is-light is-rounded">
                                             <span class="icon is-small has-tooltip-right is-info"
                                                   data-tooltip="{% translate 'Naudojamas EU lygmeniu' %}">
@@ -237,103 +246,80 @@
                                         </span>
                                     {% endif %}
                                 {% endif %}
-                                {% if enum_meta.prepare %}
-                                    <span class="pr-5 has-text-weight-semibold">{{ enum_meta.prepare }}</span>
-                                {% endif %}
-                                {% if enum_meta.title %}
-                                    <span class="has-text-weight-semibold">{{ enum_meta.title }}</span>
-                                {% endif %}
-                                <div class="ml-4">
-                                    {% if enum_meta.source %}
-                                        <span>source: </span>
-                                        <span class="has-text-weight-semibold">{{ enum_meta.source }}</span>
-                                    {% endif %}
-                                </div>
-                                {% if enum_meta.description %}
-                                    <div class="ml-4">{{ enum_meta.description | markdown | safe }}</div>
+                            {% endwith %}
+                            {% if enum_item.prepare %}
+                                <span class="pr-5 has-text-weight-semibold">{{ enum_item.prepare }}</span>
+                            {% endif %}
+                            {% if enum_item.title %}
+                                <span class="has-text-weight-semibold">{{ enum_item.title }}</span>
+                            {% endif %}
+                            <div class="ml-4">
+                                {% if enum_item.source %}
+                                    <span>source: </span>
+                                    <span class="has-text-weight-semibold">{{ enum_item.source }}</span>
                                 {% endif %}
                             </div>
-                            <div class="column is-2">
-                                {% if enum_meta.status.codename %}
-                                    {% if enum_meta.status.codename == "develop" %}
+                            {% if enum_item.description %}
+                                <div class="ml-4">{{ enum_item.description | markdown | safe }}</div>
+                            {% endif %}
+                        </div>
+                        <div class="column is-2">
+                            {% with status=enum_item.status %}
+                                {% if status.codename %}
+                                    {% if status.codename == "develop" %}
                                         <span class="tag has-tooltip u-status-develop"
                                               data-tooltip="{% translate 'Būsena' %}">
-                                            {{ enum_meta.status.name }}
+                                            {{ status.name }}
                                         </span>
-                                    {% elif enum_meta.status.codename == "completed" %}
+                                    {% elif status.codename == "completed" %}
                                         <span class="tag has-tooltip is-success is-light"
                                               data-tooltip="{% translate 'Būsena' %}">
-                                            {{ enum_meta.status.name }}
+                                            {{ status.name }}
                                         </span>
-                                    {% elif enum_meta.status.codename == "discont" %}
+                                    {% elif status.codename == "discont" %}
                                         <span class="tag has-tooltip u-status-discont"
                                               data-tooltip="{% translate 'Būsena' %}">
-                                            {{ enum_meta.status.name }}
+                                            {{ status.name }}
                                         </span>
-                                    {% elif enum_meta.status.codename == "deprecated" %}
+                                    {% elif status.codename == "deprecated" %}
                                         <span class="tag has-tooltip is-warning is-light"
                                               data-tooltip="{% translate 'Būsena' %}">
-                                            {{ enum_meta.status.name }}
+                                            {{ status.name }}
                                         </span>
-                                    {% elif enum_meta.status.codename == "withdrawn" %}
+                                    {% elif status.codename == "withdrawn" %}
                                         <span class="tag has-tooltip is-danger is-light"
                                               data-tooltip="{% translate 'Būsena' %}">
-                                            {{ enum_meta.status.name }}
+                                            {{ status.name }}
                                         </span>
                                     {% endif %}
                                 {% endif %}
-                            </div>
-                            <div class="column is-1">
-                                {% if enum_meta.eli %}
-                                    <a href="{{ enum_meta.eli }}"
-                                       class="tag is-white has-tooltip"
-                                       data-tooltip="{% translate 'ELI nuoroda' %}"
-                                       target="_blank" rel="noopener noreferrer">
-                                        <span class="ml-3 icon is-small has-text-grey">
-                                            <i class="fas fa-link mr-1"></i>
-                                            <span>ELI</span>
-                                        </span>
-                                    </a>
-                                {% endif %}
-                            </div>
-                            <div class="column is-1">
-                            {% if enum_meta.metadata_version %}
-                                {% if enum_meta.metadata_version.status == "DRAFT" %}
-                                    <span class="tag is-danger is-light">({% translate "rengiama" %})</span>
-                                {% elif enum_meta.draft and enum_meta.metadata_version.status != "DRAFT"%}
-                                    <span class="tag is-danger is-light">{{ enum_meta.metadata_version.external_version}} ({% translate "rengiama" %})</span>
-                                {% elif enum_meta.metadata_version.external_version and not enum_meta.draft %}
-                                    <span class="tag is-success is-light">{{ enum_meta.metadata_version.external_version }}</span>
-                                {% endif %}
-                            {% endif %}
-                            </div>
-                            <div class="column is-2">
-                                {% if prop.name and model.name and can_manage_structure %}
-                                    {% if not is_disabled %}
-                                        <a href="{% url 'enum-update' dataset.pk version_id.pk model.name prop.name enum_item.pk %}"
-                                           class="button is-primary is-small">
-                                            {% translate "Keisti" %}
-                                        </a>
-                                        <a href="{% url 'enum-delete' dataset.pk version_id.pk model.name prop.name enum_item.pk %}"
-                                           data-action="confirm" data-confirm-message="{% translate 'Ar jūs tikrai norite ištrinti?' %}"
-                                           class="button is-link is-small"
-                                           id="delete_enum">
-                                            {% translate "Ištrinti" %}
-                                        </a>
-                                    {% else %}
-                                        <a class="button is-primary is-small is-disabled"
-                                           aria-disabled="true">
-                                            {% translate "Keisti" %}
-                                        </a>
-                                        <a class="button is-link is-small is-disabled"
-                                           aria-disabled="true">
-                                            {% translate "Ištrinti" %}
-                                        </a>
-                                    {% endif %}
-                                {% endif %}
-                            </div>
+                            {% endwith %}
                         </div>
-                    {% endfor %}
+                        <div class="column is-1">
+                            {% if enum_item.eli %}
+                                <a href="{{ enum_item.eli }}"
+                                   class="tag is-white has-tooltip"
+                                   data-tooltip="{% translate 'ELI nuoroda' %}"
+                                   target="_blank" rel="noopener noreferrer">
+                                    <span class="ml-3 icon is-small has-text-grey">
+                                        <i class="fas fa-link mr-1"></i>
+                                        <span>ELI</span>
+                                    </span>
+                                </a>
+                            {% endif %}
+                        </div>
+                        <div class="column is-1">
+                        {% if enum_item.version %}
+                            {% if enum_item.version.status == "DRAFT" %}
+                                <span class="tag is-danger is-light">({% translate "rengiama" %})</span>
+                            {% elif enum_item.changed and enum_item.version.status != "DRAFT" %}
+                                <span class="tag is-danger is-light">{{ enum_item.version.external_version }} ({% translate "rengiama" %})</span>
+                            {% elif enum_item.version.external_version and not enum_item.changed %}
+                                <span class="tag is-success is-light">{{ enum_item.version.external_version }}</span>
+                            {% endif %}
+                        {% endif %}
+                        </div>
+                    </div>
                 {% empty %}
                     <p>{% translate "Galimos reikšmės neapibrėžtos." %}</p>
                 {% endfor %}
@@ -355,13 +341,12 @@
             </div>
         {% endif %}
 
-        {% if metadata.description %}
-        <div>{{ metadata.description | markdown | safe }}</div>
+        {% with description=prop.shown_description %}
+        {% if description.value %}
+        <div>{{ description.value | markdown | safe }}</div>
+        {% include "vitrina/structure/mark.html" with shown=description %}
         {% endif %}
-
-        <div class="mt-6">
-            {% comments obj=prop user=request.user is_structure=True %}
-        </div>
+        {% endwith %}
     </div>
 </div>
 {% endblock %}
@@ -380,7 +365,7 @@
                 url: `/datasets/${datasetId}/models/${modelFullName}/${prop}/data/`,
             }).then(response => {
                 $.ajax({
-                    url: `/datasets/${datasetId}/models/${model}/${prop}/graph/`,
+                    url: `/datasets/${datasetId}/models/${model}/${prop}/graph/?version_id={{ version_id.pk }}`,
                     type: "POST",
                     data: {
                         'csrfmiddlewaretoken': '{{csrf_token }}',

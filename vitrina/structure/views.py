@@ -76,8 +76,19 @@ from vitrina.structure.models import (
     ManifestState,
 )
 from vitrina.structure.models import Version as _Version
-from vitrina.structure.element_reads import element_child
-from vitrina.structure.element_rows import ModelRow, shown_model_rows, shown_property_row_ids
+from vitrina.structure.element_reads import element_child, property_enum
+from vitrina.structure.element_rows import (
+    ModelRow,
+    PropertyRow,
+    base_sections,
+    enum_item_rows,
+    model_props_excluding_base,
+    model_row_named,
+    property_row,
+    shown_model_rows,
+    shown_property_row_ids,
+    shown_property_rows,
+)
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest_build import ManifestNotExportable, export_csv, ready_manifest, start_manifest_job
 from vitrina.structure.services import (
@@ -145,6 +156,31 @@ def _structure_models(version: _Version | None, user, dataset: Dataset, can_mana
         return []
     allowed = get_allowed_visibilities(user, dataset, Action.VIEW)
     return shown_model_rows(version, allowed, public_only=not can_manage)
+
+
+def _shown_props(version: _Version, user, dataset: Dataset, model: ModelRow, can_manage: bool) -> list[PropertyRow]:
+    """The properties of `model` the user sees on its page (spec 6.9, the element rows)."""
+    allowed = get_allowed_visibilities(user, dataset, Action.VIEW, model_class=Property)
+    return shown_property_rows(version, model.uuid, model.name, allowed, public_only=not can_manage)
+
+
+def _version_or_404(dataset: Dataset, version_id: str | None) -> _Version:
+    """The version of `dataset` with `version_id`. A page that has no version id gets a 404."""
+    if version_id is None:
+        raise Http404("No version given.")
+    return get_object_or_404(_Version, pk=version_id, dataset=dataset)
+
+
+def _graph_version(dataset: Dataset, version_id: str | None) -> _Version:
+    """The version a graph reads (spec 6.9, D-004): the one named by `?version_id=`, else the last of the dataset."""
+    if version_id is None:
+        version = _Version.objects.filter(dataset=dataset).last()
+        if version is None:
+            raise Http404("No version given.")
+        return version
+    if not version_id.isdigit():
+        raise Http404("No version given.")
+    return get_object_or_404(_Version, pk=int(version_id), dataset=dataset)
 
 
 class DatasetStructureMixin(StructureMixin):
@@ -335,41 +371,20 @@ class ModelStructureView(
     plan_url_name = "dataset-plans"
 
     object: Dataset
-    model: Model
-    models: List[Model]
-    props: List[Property]
+    model: ModelRow
+    models: List[ModelRow]
+    props: List[PropertyRow]
     can_manage_structure: bool
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.VIEW, self.object) and self.model in self.models
+        return has_perm(self.request.user, Action.VIEW, self.object) and self.model.uuid in {
+            model.uuid for model in self.models
+        }
 
     def dispatch(self, request, *args, **kwargs):
         self.object = get_object_or_404(Dataset, pk=kwargs.get("pk"))
-
-        version_id = kwargs.get("version_id")
-        if version_id is not None:
-            self.metadata_version = get_object_or_404(
-                _Version,
-                pk=version_id,
-                dataset=self.object,
-            )
-        else:
-            self.metadata_version = None
-
-        model_name = kwargs.get("model")
-        self.model = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.object, metadata_version=self.metadata_version)
-            .first()
-        )
+        self.metadata_version = _version_or_404(self.object, kwargs.get("version_id"))
+        self.model = model_row_named(self.metadata_version, kwargs.get("model")) if self.metadata_version else None
         if not self.model:
             raise Http404("No Model matches the given query.")
         allowed_structure_visibilities = get_allowed_visibilities(
@@ -378,35 +393,12 @@ class ModelStructureView(
         self.can_manage_structure = has_perm(self.request.user, Action.STRUCTURE, Dataset, self.object) and (
             self.model.visibility in allowed_structure_visibilities
         )
-        allowed_model_visibilities = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
-        allowed_prop_visibilities = get_allowed_visibilities(
-            self.request.user, self.object, Action.VIEW, model_class=Property
+        self.models = _structure_models(
+            self.metadata_version, self.request.user, self.object, self.can_manage_structure
         )
-        model_visibility_filter = Q(metadata__visibility__in=allowed_model_visibilities) | Q(
-            metadata__visibility__isnull=True
+        self.props = _shown_props(
+            self.metadata_version, self.request.user, self.object, self.model, self.can_manage_structure
         )
-        prop_visibility_filter = Q(metadata__visibility__in=allowed_prop_visibilities) | Q(
-            metadata__visibility__isnull=True
-        )
-        if self.can_manage_structure:
-            self.models = (
-                Model.objects.filter(dataset=self.object, metadata_version=self.metadata_version)
-                .filter(model_visibility_filter)
-                .order_by("metadata__name")
-            )
-            self.props = self.model.get_given_props().filter(prop_visibility_filter).order_by("metadata__name")
-        else:
-            self.models = (
-                Model.objects.annotate(access=Max("model_properties__metadata__access"))
-                .filter(dataset=self.object, access__gte=Metadata.PUBLIC, metadata_version=self.metadata_version)
-                .filter(model_visibility_filter)
-                .order_by("metadata__name")
-            )
-            self.props = (
-                self.model.get_given_props()
-                .filter(metadata__access__gte=Metadata.PUBLIC)
-                .filter(prop_visibility_filter)
-            )
         return super().dispatch(request, *args, **kwargs)
 
     def get_breadcrumbs(self) -> List[Crumb]:
@@ -432,20 +424,8 @@ class ModelStructureView(
         context["models"] = self.models
         context["props"] = self.props
         context["prop_dict"] = {prop.name: prop for prop in self.props}
-        allowed_visibilities_property = get_allowed_visibilities(
-            self.request.user, self.object, Action.VIEW, model_class=Property
-        )
-        visibility_filter = Q(metadata__visibility__in=allowed_visibilities_property) | Q(
-            metadata__visibility__isnull=True
-        )
-        if self.can_manage_structure:
-            context["props_without_base"] = self.model.get_props_excluding_base().filter(visibility_filter)
-        else:
-            context["props_without_base"] = (
-                self.model.get_props_excluding_base()
-                .filter(metadata__access__gte=Metadata.PUBLIC)
-                .filter(visibility_filter)
-            )
+        context["props_without_base"] = model_props_excluding_base(self.metadata_version, self.model.uuid, self.props)
+        context["base_sections"] = base_sections(self.metadata_version, self.model.uuid)
         context["can_view_members"] = has_perm(
             self.request.user,
             Action.VIEW,
@@ -454,10 +434,6 @@ class ModelStructureView(
         )
         context["can_manage_structure"] = self.can_manage_structure
         context["is_disabled"] = self.metadata_version is not None and not self.metadata_version.is_draft()
-        context["base_props"] = self.model.get_base_props()
-        context["params"] = self.model.params.all().order_by("name")
-        context["scopes"] = self.model.model_scopes.filter(metadata_version=self.metadata_version)
-        context["show_scopes"] = True
         context["show_props"] = True
         context["page_title"] = build_page_title_context(
             dataset=self.object,
@@ -513,45 +489,26 @@ class PropertyGraphView(PermissionRequiredMixin, View):
     template_name = "vitrina/structure/property_graph.html"
 
     object: Dataset
-    model: Model
-    models: List[Model]
-    props: List[Property]
+    model: ModelRow
+    property: PropertyRow
+    models: List[ModelRow]
+    props: List[PropertyRow]
     can_manage_structure: bool
-
-    object: Dataset
-    model: Model
-    property: Property
-    models: List[Model]
-    props: List[Property]
-    can_manage_structure: bool
+    has_enum: bool
 
     def has_permission(self):
-        return self.property in self.props
+        return self.property.uuid in {prop.uuid for prop in self.props}
 
     def dispatch(self, request, *args, **kwargs):
         self.object = get_object_or_404(Dataset, pk=kwargs.get("pk"))
-        model_name = kwargs.get("model")
-        self.model = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.object)
-            .first()
-        )
+        self.metadata_version = _graph_version(self.object, request.GET.get("version_id"))
+        self.model = model_row_named(self.metadata_version, kwargs.get("model")) if self.metadata_version else None
         if not self.model:
             raise Http404("No Model matches the given query.")
-        prop_name = kwargs.get("prop")
-        self.property = get_object_or_404(Property, model=self.model, metadata__name=prop_name)
-        allowed_visibilities_model = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
-        allowed_visibilities_property = get_allowed_visibilities(
-            self.request.user, self.object, Action.VIEW, model_class=Property
-        )
+        self.property = property_row(self.metadata_version, self.model.uuid, self.model.name, kwargs.get("prop"))
+        if not self.property:
+            raise Http404("No Property matches the given query.")
+        self.has_enum = property_enum(self.metadata_version, self.property.uuid) is not None
         allowed_visibilities_structure_model = get_allowed_visibilities(
             self.request.user, self.object, Action.STRUCTURE
         )
@@ -559,30 +516,12 @@ class PropertyGraphView(PermissionRequiredMixin, View):
             has_perm(self.request.user, Action.STRUCTURE, Dataset, self.object)
             and self.model.visibility in allowed_visibilities_structure_model
         )
-        visibility_filter_model = Q(metadata__visibility__in=allowed_visibilities_model) | Q(
-            metadata__visibility__isnull=True
+        self.models = _structure_models(
+            self.metadata_version, self.request.user, self.object, self.can_manage_structure
         )
-        visibility_filter_property = Q(metadata__visibility__in=allowed_visibilities_property) | Q(
-            metadata__visibility__isnull=True
+        self.props = _shown_props(
+            self.metadata_version, self.request.user, self.object, self.model, self.can_manage_structure
         )
-        if self.can_manage_structure:
-            self.models = (
-                Model.objects.filter(dataset=self.object).filter(visibility_filter_model).order_by("metadata__name")
-            )
-            self.props = self.model.get_given_props().filter(visibility_filter_property)
-        else:
-            self.models = (
-                Model.objects.annotate(access=Max("model_properties__metadata__access"))
-                .filter(dataset=self.object, access__gte=Metadata.PUBLIC)
-                .filter(visibility_filter_model)
-                .order_by("metadata__name")
-            )
-            self.props = (
-                self.model.get_given_props()
-                .filter(metadata__access__gte=Metadata.PUBLIC)
-                .filter(visibility_filter_property)
-            )
-
         return super().dispatch(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
@@ -590,47 +529,43 @@ class PropertyGraphView(PermissionRequiredMixin, View):
         data = json.loads(request.POST.get("data", ""))
         context["errors"] = data.get("errors", [])
         data = data.get("_data", [])
-        metadata = self.property.metadata.first()
-        if metadata:
-            prop_type = metadata.type
-            if data:
-                if "count" in data[0]:
-                    data = sorted(data, key=lambda x: x["count"], reverse=True)
-                context["data"] = data
+        prop_type = self.property.type
+        if data:
+            if "count" in data[0]:
+                data = sorted(data, key=lambda x: x["count"], reverse=True)
+            context["data"] = data
 
-                if prop_type == "geometry":
-                    transformed_data = []
-                    context["graph_type"] = "map"
-                    srid = get_srid(metadata.type_args)
-                    if len(data) > 0:
-                        for item in data:
-                            centroid = loads(item.get("centroid"))
-                            x = centroid.x
-                            y = centroid.y
-                            if srid != WGS84:
-                                x, y = transform_coordinates(centroid.x, centroid.y, srid, WGS84)
-                            item["centroid"] = [x, y]
-                            transformed_data.append(item)
-                    context["data"] = transformed_data
-                    context["source_srid"] = srid
-                    context["target_srid"] = WGS84
-                elif prop_type in ["boolean", "ref"] or (
-                    prop_type in ["string", "integer"] and self.property.enums.exists()
-                ):
-                    if len(data) > 0:
-                        max_count = max([item["count"] for item in data])
-                    else:
-                        max_count = 0
-                    context["max_count"] = max_count
-                    context["graph_type"] = "horizontal"
+            if prop_type == "geometry":
+                transformed_data = []
+                context["graph_type"] = "map"
+                srid = get_srid(self.property.type_args)
+                if len(data) > 0:
+                    for item in data:
+                        centroid = loads(item.get("centroid"))
+                        x = centroid.x
+                        y = centroid.y
+                        if srid != WGS84:
+                            x, y = transform_coordinates(centroid.x, centroid.y, srid, WGS84)
+                        item["centroid"] = [x, y]
+                        transformed_data.append(item)
+                context["data"] = transformed_data
+                context["source_srid"] = srid
+                context["target_srid"] = WGS84
+            elif prop_type in ["boolean", "ref"] or (prop_type in ["string", "integer"] and self.has_enum):
+                if len(data) > 0:
+                    max_count = max([item["count"] for item in data])
                 else:
-                    x_values = [item["bin"] for item in data]
-                    y_values = [item["count"] for item in data]
-                    context["x_values"] = x_values
-                    context["y_values"] = y_values
-                    context["x_title"] = self.property.title or self.property.name
-                    context["y_title"] = _("Kiekis")
-                    context["graph_type"] = "vertical"
+                    max_count = 0
+                context["max_count"] = max_count
+                context["graph_type"] = "horizontal"
+            else:
+                x_values = [item["bin"] for item in data]
+                y_values = [item["count"] for item in data]
+                context["x_values"] = x_values
+                context["y_values"] = y_values
+                context["x_title"] = self.property.title or self.property.name
+                context["y_title"] = _("Kiekis")
+                context["graph_type"] = "vertical"
 
         rendered_template = render_to_string(self.template_name, context)
 
@@ -646,75 +581,37 @@ class PropertyStructureView(
     plan_url_name = "dataset-plans"
 
     object: Dataset
-    model: Model
-    property: Property
-    models: List[Model]
-    props: List[Property]
+    model: ModelRow
+    property: PropertyRow
+    models: List[ModelRow]
+    props: List[PropertyRow]
     can_manage_structure: bool
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.VIEW, self.object) and self.property in self.props
+        return has_perm(self.request.user, Action.VIEW, self.object) and self.property.uuid in {
+            prop.uuid for prop in self.props
+        }
 
     def dispatch(self, request, *args, **kwargs):
         self.object = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.object)
-        model_name = kwargs.get("model")
-        self.model = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.object, metadata_version=self.metadata_version)
-            .first()
-        )
+        self.model = model_row_named(self.metadata_version, kwargs.get("model"))
         if not self.model:
             raise Http404("No Model matches the given query.")
-        prop_name = kwargs.get("prop")
-        self.property = get_object_or_404(
-            Property, model=self.model, metadata__name=prop_name, metadata_version=self.metadata_version
-        )
+        self.property = property_row(self.metadata_version, self.model.uuid, self.model.name, kwargs.get("prop"))
+        if not self.property:
+            raise Http404("No Property matches the given query.")
         allowed_structure_visibilities = get_allowed_visibilities(self.request.user, self.object, Action.STRUCTURE)
         self.can_manage_structure = (
             has_perm(self.request.user, Action.STRUCTURE, Dataset, self.object)
             and self.model.visibility in allowed_structure_visibilities
         )
-        allowed_visibilities_model = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
-        allowed_visibilities_property = get_allowed_visibilities(
-            self.request.user, self.object, Action.VIEW, model_class=Property
+        self.models = _structure_models(
+            self.metadata_version, self.request.user, self.object, self.can_manage_structure
         )
-        if self.can_manage_structure:
-            self.models = (
-                Model.objects.filter(dataset=self.object, metadata_version=self.metadata_version)
-                .filter(Q(metadata__visibility__in=allowed_visibilities_model) | Q(metadata__visibility__isnull=True))
-                .order_by("metadata__name")
-            )
-            self.props = (
-                self.model.get_given_props()
-                .filter(
-                    Q(metadata__visibility__in=allowed_visibilities_property) | Q(metadata__visibility__isnull=True)
-                )
-                .order_by("metadata__name")
-            )
-        else:
-            self.models = (
-                Model.objects.annotate(access=Max("model_properties__metadata__access"))
-                .filter(dataset=self.object, access__gte=Metadata.PUBLIC, metadata_version=self.metadata_version)
-                .filter(Q(metadata__visibility__in=allowed_visibilities_model) | Q(metadata__visibility__isnull=True))
-                .order_by("metadata__name")
-            )
-            self.props = (
-                self.model.get_given_props()
-                .filter(metadata__access__gte=Metadata.PUBLIC)
-                .filter(
-                    Q(metadata__visibility__in=allowed_visibilities_property) | Q(metadata__visibility__isnull=True)
-                )
-            )
-
+        self.props = _shown_props(
+            self.metadata_version, self.request.user, self.object, self.model, self.can_manage_structure
+        )
         return super().dispatch(request, *args, **kwargs)
 
     def get_breadcrumbs(self) -> List[Crumb]:
@@ -750,8 +647,6 @@ class PropertyStructureView(
         context["prop"] = self.property
         context["props"] = self.props
         context["show_props"] = True
-        context["scopes"] = self.model.model_scopes.filter(metadata_version=self.metadata_version.pk)
-        context["show_scopes"] = True
         context["can_view_members"] = has_perm(
             self.request.user,
             Action.VIEW,
@@ -765,36 +660,27 @@ class PropertyStructureView(
         allowed_enum_visibilities = get_allowed_visibilities(
             self.request.user, self.object, Action.VIEW, model_class=Enum
         )
+        enum_list = property_enum(self.metadata_version, self.property.uuid)
+        context["enum_items"] = (
+            enum_item_rows(self.metadata_version, enum_list.uuid, allowed_enum_visibilities) if enum_list else []
+        )
 
-        filtered_enums = []
-        for enum in self.property.enums.all():
-            enum_items = enum.enumitem_set.filter(
-                Q(metadata__visibility__in=allowed_enum_visibilities) | Q(metadata__visibility__isnull=True)
-            )
-            if enum_items.exists():
-                enum.filtered_items = enum_items
-                filtered_enums.append(enum)
-        self.property.filtered_enums = filtered_enums
-
-        metadata = self.property.metadata.first()
-        if metadata and metadata.type:
-            type = metadata.type
-            if (
-                (type == "string" and self.property.enums.exists())
-                or (type == "geometry" and get_srid(metadata.type_args))
-                or type
-                in [
-                    "boolean",
-                    "integer",
-                    "number",
-                    "datetime",
-                    "date",
-                    "time",
-                    "money",
-                    "ref",
-                ]
-            ):
-                context["has_graph"] = True
+        if self.property.type and (
+            (self.property.type == "string" and enum_list is not None)
+            or (self.property.type == "geometry" and get_srid(self.property.type_args))
+            or self.property.type
+            in [
+                "boolean",
+                "integer",
+                "number",
+                "datetime",
+                "date",
+                "time",
+                "money",
+                "ref",
+            ]
+        ):
+            context["has_graph"] = True
         context["page_title"] = build_page_title_context(
             dataset=self.object,
             model=self.model,
@@ -3281,71 +3167,33 @@ class ModelHistoryView(StructureMixin, PlanMixin, HistoryView):
     tabs_template_name = "vitrina/datasets/tabs.html"
 
     object: Dataset
-    model_obj: Model
-    models: List[Model]
-    props: List[Property]
+    model_obj: ModelRow
+    models: List[ModelRow]
+    props: List[PropertyRow]
     can_manage_structure: bool
 
     def has_permission(self):
         permission = super().has_permission()
-        return permission and self.model_obj in self.models
+        return permission and self.model_obj.uuid in {model.uuid for model in self.models}
 
     def dispatch(self, request, *args, **kwargs):
         self.object = get_object_or_404(Dataset, pk=kwargs.get("pk"))
-        self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"))
-        model_name = kwargs.get("model")
-        self.model_obj = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.object, metadata_version=self.metadata_version)
-            .first()
-        )
+        self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.object)
+        self.model_obj = model_row_named(self.metadata_version, kwargs.get("model"))
         if not self.model_obj:
             raise Http404("No Model matches the given query.")
 
-        allowed_visibilities_model = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
-        allowed_visibilities_property = get_allowed_visibilities(
-            self.request.user, self.object, Action.VIEW, model_class=Property
-        )
         allowed_visibilities_structure = get_allowed_visibilities(self.request.user, self.object, Action.STRUCTURE)
-        visibility_filter_model = Q(metadata__visibility__in=allowed_visibilities_model) | Q(
-            metadata__visibility__isnull=True
-        )
-        visibility_filter_property = Q(metadata__visibility__in=allowed_visibilities_property) | Q(
-            metadata__visibility__isnull=True
-        )
         self.can_manage_structure = (
             has_perm(self.request.user, Action.STRUCTURE, Dataset, self.object)
             and self.model_obj.visibility in allowed_visibilities_structure
         )
-
-        if self.can_manage_structure:
-            self.models = (
-                Model.objects.filter(dataset=self.object, metadata_version=self.metadata_version)
-                .filter(visibility_filter_model)
-                .order_by("metadata__name")
-            )
-            self.props = self.model_obj.get_given_props().filter(visibility_filter_property)
-        else:
-            self.models = (
-                Model.objects.annotate(access=Max("model_properties__metadata__access"))
-                .filter(dataset=self.object, access__gte=Metadata.PUBLIC, metadata_version=self.metadata_version)
-                .filter(visibility_filter_model)
-                .order_by("metadata__name")
-            )
-            self.props = (
-                self.model_obj.get_given_props()
-                .filter(metadata__access__gte=Metadata.PUBLIC)
-                .filter(visibility_filter_property)
-            )
-
+        self.models = _structure_models(
+            self.metadata_version, self.request.user, self.object, self.can_manage_structure
+        )
+        self.props = _shown_props(
+            self.metadata_version, self.request.user, self.object, self.model_obj, self.can_manage_structure
+        )
         return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
@@ -3412,11 +3260,12 @@ class ModelHistoryView(StructureMixin, PlanMixin, HistoryView):
         return self.model_obj.get_api_url()
 
     def get_history_objects(self):
-        property_ids = self.props.values_list("pk", flat=True)
-        property_history_objects = Version.objects.get_for_model(Property).filter(object_id__in=list(property_ids))
-        model_history_objects = Version.objects.get_for_object(self.model_obj)
-        history_objects = property_history_objects | model_history_objects
-        return history_objects.order_by("-revision__date_created")
+        row_ids = [self.model_obj.row.pk] + [prop.row.pk for prop in self.props]
+        return (
+            Version.objects.get_for_model(VersionElement)
+            .filter(object_id__in=row_ids)
+            .order_by("-revision__date_created")
+        )
 
     def get_history_url(self) -> str | None:
         if not self.model_obj.name:
@@ -3439,76 +3288,39 @@ class PropertyHistoryView(StructureMixin, PlanMixin, HistoryView):
     tabs_template_name = "vitrina/datasets/tabs.html"
 
     object: Dataset
-    model_obj: Model
-    property: Property
-    models: List[Model]
-    props: List[Property]
+    model_obj: ModelRow
+    property: PropertyRow
+    models: List[ModelRow]
+    props: List[PropertyRow]
     can_manage_structure: bool
 
     def has_permission(self):
         permission = super().has_permission()
-        return permission and self.property in self.props
+        return permission and self.property.uuid in {prop.uuid for prop in self.props}
 
     def dispatch(self, request, *args, **kwargs):
         self.object = get_object_or_404(Dataset, pk=kwargs.get("pk"))
-        self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"))
-        model_name = kwargs.get("model")
-        self.model_obj = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.object, metadata_version=self.metadata_version)
-            .first()
-        )
+        self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.object)
+        self.model_obj = model_row_named(self.metadata_version, kwargs.get("model"))
         if not self.model_obj:
             raise Http404("No Model matches the given query.")
-        prop_name = kwargs.get("prop")
-        self.property = get_object_or_404(
-            Property, model=self.model_obj, metadata__name=prop_name, metadata_version=self.metadata_version
+        self.property = property_row(
+            self.metadata_version, self.model_obj.uuid, self.model_obj.name, kwargs.get("prop")
         )
+        if not self.property:
+            raise Http404("No Property matches the given query.")
 
-        allowed_visibilities_model = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
-        allowed_visibilities_property = get_allowed_visibilities(
-            self.request.user, self.object, Action.VIEW, model_class=Property
-        )
         allowed_visibilities_structure = get_allowed_visibilities(self.request.user, self.object, Action.STRUCTURE)
-        visibility_filter_model = Q(metadata__visibility__in=allowed_visibilities_model) | Q(
-            metadata__visibility__isnull=True
-        )
-        visibility_filter_property = Q(metadata__visibility__in=allowed_visibilities_property) | Q(
-            metadata__visibility__isnull=True
-        )
         self.can_manage_structure = (
             has_perm(self.request.user, Action.STRUCTURE, Dataset, self.object)
             and self.model_obj.visibility in allowed_visibilities_structure
         )
-
-        if self.can_manage_structure:
-            self.models = (
-                Model.objects.filter(dataset=self.object, metadata_version=self.metadata_version)
-                .filter(visibility_filter_model)
-                .order_by("metadata__name")
-            )
-            self.props = self.model_obj.get_given_props().filter(visibility_filter_property)
-        else:
-            self.models = (
-                Model.objects.annotate(access=Max("model_properties__metadata__access"))
-                .filter(dataset=self.object, access__gte=Metadata.PUBLIC, metadata_version=self.metadata_version)
-                .filter(visibility_filter_model)
-                .order_by("metadata__name")
-            )
-            self.props = (
-                self.model_obj.get_given_props()
-                .filter(metadata__access__gte=Metadata.PUBLIC)
-                .filter(visibility_filter_property)
-            )
-
+        self.models = _structure_models(
+            self.metadata_version, self.request.user, self.object, self.can_manage_structure
+        )
+        self.props = _shown_props(
+            self.metadata_version, self.request.user, self.object, self.model_obj, self.can_manage_structure
+        )
         return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
@@ -3581,7 +3393,7 @@ class PropertyHistoryView(StructureMixin, PlanMixin, HistoryView):
         return self.model_obj.get_api_url()
 
     def get_history_url(self) -> str | None:
-        if self.model.name and self.property.name:
+        if self.model_obj.name and self.property.name:
             return reverse(
                 self.history_url_name,
                 kwargs={
@@ -3594,7 +3406,11 @@ class PropertyHistoryView(StructureMixin, PlanMixin, HistoryView):
         return None
 
     def get_history_objects(self):
-        return Version.objects.get_for_object(self.property).order_by("-revision__date_created")
+        return (
+            Version.objects.get_for_model(VersionElement)
+            .filter(object_id=self.property.row.pk)
+            .order_by("-revision__date_created")
+        )
 
 
 async def get_updated_summary(request, *args, **kwargs):

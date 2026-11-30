@@ -52,6 +52,9 @@ from vitrina.structure.factories import (
 )
 from vitrina.structure.models import (
     BaseElement,
+    EnumElement,
+    EnumItemElement,
+    ModelScopeElement,
     PrefixElement,
     Metadata,
     ModelScope,
@@ -63,10 +66,11 @@ from vitrina.structure.models import (
     ParamItem,
     UMLDiagram,
     Manifest,
+    VersionElement,
 )
 from vitrina.datasets.structure import read
 from vitrina.structure.manifest_build import build_manifest
-from vitrina.structure.services import create_structure_objects, generate_mermaid_diagram
+from vitrina.structure.services import create_structure_objects, enum_uuid, generate_mermaid_diagram
 from vitrina.users.factories import UserFactory
 from vitrina.utils import RevisionComment, RevisionSource
 
@@ -6486,3 +6490,409 @@ def test_dataset_history_lists_the_entries_of_the_public_rows_for_a_public_user(
     names = {name for name, _ in _history_entries(resp)}
     assert {"x/Open", "code"} <= names
     assert names.isdisjoint({"x/Aaa", "secret"})
+
+
+def _model_page(version) -> str:
+    return reverse("model-structure", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person"})
+
+
+@pytest.mark.django_db
+def test_model_structure_shows_the_values_of_the_model_element_row(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    StatusFactory(codename="develop")
+    add_model(
+        version,
+        "m-1",
+        "x/Person",
+        title="Asmuo",
+        level_given=3,
+        status="develop",
+        visibility="package",
+        eli="https://a.example/law",
+    )
+    add_property(version, "p-1", "m-1", "id", access="public", type="integer", required=True)
+
+    resp = app.get(_model_page(version))
+
+    model = resp.context["model"]
+    assert model.title == "Asmuo"
+    assert model.shown_level.value == 3
+    assert model.shown_status.value.codename == "develop"
+    assert model.shown_visibility.value == 2
+    assert resp.html.find(class_="u-status-develop") is not None
+    assert resp.html.find("a", href="https://a.example/law") is not None
+    assert not Metadata.objects.exists()
+
+
+@pytest.mark.django_db
+def test_model_structure_resolves_the_model_by_name_in_the_version_given(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    add_model(draft, "m-1", "x/Person", title="Juodraštis")
+    add_property(draft, "p-1", "m-1", "id", access="public")
+    add_model(released, "m-1", "x/Person", title="Išleista")
+    add_property(released, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(reverse("model-structure", kwargs={"pk": dataset.pk, "version_id": released.pk, "model": "Person"}))
+
+    assert resp.context["model"].title == "Išleista"
+    assert resp.context["model"].version == released
+
+
+@pytest.mark.django_db
+def test_model_structure_lists_the_properties_of_the_version_from_the_element_rows(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id", access="public", type="integer")
+    add_property(version, "p-2", "m-1", "name", access="public", type="string")
+
+    resp = app.get(_model_page(version))
+
+    assert [prop.name for prop in resp.context["props_without_base"]] == ["id", "name"]
+    assert resp.context["props_without_base"][0].type == "integer"
+
+
+@pytest.mark.django_db
+def test_model_structure_hides_a_private_property_from_anonymous(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "secret", access="private")
+    add_property(version, "p-2", "m-1", "code", access="public")
+
+    resp = app.get(_model_page(version))
+
+    assert [prop.name for prop in resp.context["props_without_base"]] == ["code"]
+
+
+@pytest.mark.django_db
+def test_model_structure_marks_a_status_inherited_from_the_base_model(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    StatusFactory(codename="develop")
+    add_model(version, "m-1", "x/Person", status="develop")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    add_model(version, "m-2", "x/Child", implied={"status": "develop"})
+    add_property(version, "p-2", "m-2", "id", access="public")
+    base = BaseElement.objects.create(uuid="b-1", name="x/Person", model_uuid="m-2")
+    add_element(version, base, "b-1", parent_uuid="m-2")
+
+    resp = app.get(
+        reverse("model-structure", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Child"})
+    )
+
+    shown = resp.context["model"].shown_status
+    assert shown.mark == "base"
+    assert shown.base_name == "Person"
+    assert shown.base_url == _model_page(version)
+    assert resp.html.find("a", href=_model_page(version)) is not None
+
+
+@pytest.mark.django_db
+def test_model_structure_marks_a_derived_uri_with_its_concept(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", implied={"uri": {"concept": "dct:Person", "object": "http://x.example/P"}})
+    add_property(version, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(_model_page(version))
+
+    assert resp.context["model"].shown_uri.value == "dct:Person"
+    assert resp.context["model"].shown_uri.mark == "derived"
+
+
+@pytest.mark.django_db
+def test_model_structure_shows_an_implied_level_as_derived_and_a_given_title_without_a_mark(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", title="Asmuo", implied={"level": 4})
+    add_property(version, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(_model_page(version))
+
+    assert resp.context["model"].shown_level.value == 4
+    assert resp.context["model"].shown_level.mark == "derived"
+    assert resp.context["model"].shown_title.mark is None
+
+
+@pytest.mark.django_db
+def test_model_structure_has_no_scope_list_and_no_param_section(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", is_parameterized=True)
+    add_property(version, "p-1", "m-1", "id", access="public")
+    scope = ModelScopeElement.objects.create(uuid="s-1", name="Scope", model_uuid="m-1", title="Sritis")
+    add_element(version, scope, "s-1", parent_uuid="m-1")
+
+    resp = app.get(_model_page(version))
+
+    assert "scopes" not in resp.context
+    assert resp.html.find(string="Leidimai") is None
+    assert resp.html.find(string="Parametrai") is None
+
+
+@pytest.mark.django_db
+def test_model_structure_shows_the_base_properties_of_the_base_chain(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id", access="public", type="integer")
+    add_model(version, "m-2", "x/Child")
+    base = BaseElement.objects.create(uuid="b-1", name="x/Person", model_uuid="m-2")
+    add_element(version, base, "b-1", parent_uuid="m-2")
+
+    resp = app.get(
+        reverse("model-structure", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Child"})
+    )
+
+    [(base_model, base_props)] = resp.context["base_sections"]
+    assert base_model.name == "Person"
+    assert [prop.name for prop in base_props] == ["id"]
+
+
+@pytest.mark.django_db
+def test_property_structure_shows_the_values_of_the_property_element_row(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    StatusFactory(codename="develop")
+    add_model(version, "m-1", "x/Person")
+    add_property(
+        version,
+        "p-1",
+        "m-1",
+        "id",
+        title="Identifikatorius",
+        type="string",
+        type_args="",
+        required=True,
+        unique=True,
+        level_given=2,
+        access="public",
+        status="develop",
+        visibility="package",
+    )
+
+    resp = app.get(
+        reverse(
+            "property-structure",
+            kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "id"},
+        )
+    )
+
+    prop = resp.context["prop"]
+    assert prop.type == "string"
+    assert prop.required is True
+    assert prop.unique is True
+    assert prop.shown_level.value == 2
+    assert prop.access_display == "public"
+    assert prop.shown_status.value.codename == "develop"
+    assert prop.shown_visibility.value == 2
+    assert resp.html.find(class_="u-status-develop") is not None
+    assert not Metadata.objects.exists()
+
+
+@pytest.mark.django_db
+def test_property_structure_resolves_the_property_by_name_in_the_version_given(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    add_model(draft, "m-1", "x/Person")
+    add_property(draft, "p-1", "m-1", "id", title="Juodraštis", access="public")
+    add_model(released, "m-1", "x/Person")
+    add_property(released, "p-1", "m-1", "id", title="Išleista", access="public")
+
+    resp = app.get(
+        reverse(
+            "property-structure",
+            kwargs={"pk": dataset.pk, "version_id": released.pk, "model": "Person", "prop": "id"},
+        )
+    )
+
+    assert resp.context["prop"].title == "Išleista"
+
+
+@pytest.mark.django_db
+def test_property_structure_marks_an_access_inherited_from_the_base_property(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    add_model(version, "m-2", "x/Child")
+    add_property(version, "p-2", "m-2", "id")
+    VersionElement.objects.filter(uuid="p-2").update(implied={"access": "public"})
+    base = BaseElement.objects.create(uuid="b-1", name="x/Person", model_uuid="m-2")
+    add_element(version, base, "b-1", parent_uuid="m-2")
+
+    resp = app.get(
+        reverse(
+            "property-structure",
+            kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Child", "prop": "id"},
+        )
+    )
+
+    shown = resp.context["prop"].shown_access
+    assert shown.value == 2
+    assert shown.mark == "base"
+    assert shown.base_url == _model_page(version)
+
+
+@pytest.mark.django_db
+def test_property_structure_shows_the_ref_model_and_its_keys(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "country", type="ref", ref="x/Country", ref_props="code, title")
+    add_model(version, "m-2", "x/Country")
+    add_property(version, "p-2", "m-2", "code", access="public")
+
+    resp = app.get(
+        reverse(
+            "property-structure",
+            kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "country"},
+        )
+    )
+
+    country = reverse(
+        "model-structure", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Country"}
+    )
+    assert resp.context["prop"].ref_model.name == "Country"
+    assert resp.html.find("a", href=country) is not None
+    assert resp.context["prop"].ref_props == ["code", "title"]
+
+
+@pytest.mark.django_db
+def test_property_structure_shows_the_enum_items_of_the_property_element_rows(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "sex", type="string", access="public")
+    list_uuid = enum_uuid("p-1", "")
+    enum = EnumElement.objects.create(uuid=list_uuid, name="", owner_uuid="p-1")
+    add_element(version, enum, list_uuid)
+    item = EnumItemElement.objects.create(uuid="i-1", enum_uuid=list_uuid, title="Vyras", visibility="public")
+    add_element(version, item, "i-1")
+
+    resp = app.get(
+        reverse(
+            "property-structure",
+            kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "sex"},
+        )
+    )
+
+    assert [enum_item.title for enum_item in resp.context["enum_items"]] == ["Vyras"]
+    assert "Vyras" in resp.text
+
+
+@pytest.mark.django_db
+def test_property_structure_with_a_private_property_is_not_shown_to_anonymous(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "secret", access="private")
+
+    resp = app.get(
+        reverse(
+            "property-structure",
+            kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "secret"},
+        ),
+        expect_errors=True,
+    )
+
+    assert resp.status_code == HTTPStatus.FORBIDDEN
+
+
+def _graph_post(app: DjangoTestApp, version, model: str = "Person", prop: str = "id") -> str:
+    url = reverse("property-graph", kwargs={"pk": version.dataset.pk, "model": model, "prop": prop})
+    data = {"_data": [{"bin": "1", "count": 2}, {"bin": "2", "count": 3}]}
+    resp = app.post(f"{url}?version_id={version.pk}", {"data": json.dumps(data)})
+    return resp.json["rendered_template"]
+
+
+@pytest.mark.django_db
+def test_property_graph_reads_the_type_of_the_version_given(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    add_model(draft, "m-1", "x/Person")
+    add_property(draft, "p-1", "m-1", "id", type="boolean", access="public")
+    add_model(released, "m-1", "x/Person")
+    add_property(released, "p-1", "m-1", "id", type="integer", access="public")
+
+    released_graph = _graph_post(app, released)
+    draft_graph = _graph_post(app, draft)
+
+    assert 'id="chart"' in released_graph
+    assert 'id="chart"' not in draft_graph
+    assert "progress" in draft_graph
+
+
+@pytest.mark.django_db
+def test_property_graph_with_a_version_of_another_dataset_is_not_found(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    other = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id", type="integer", access="public")
+    url = reverse("property-graph", kwargs={"pk": version.dataset.pk, "model": "Person", "prop": "id"})
+
+    resp = app.post(f"{url}?version_id={other.pk}", {"data": "{}"}, expect_errors=True)
+
+    assert resp.status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.django_db
+def test_model_history_lists_the_entries_of_the_model_row_and_its_properties(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    with create_revision():
+        add_model(draft, "m-1", "x/Person")
+        add_property(draft, "p-1", "m-1", "id", access="public")
+    with create_revision():
+        add_model(released, "m-1", "x/Person")
+        add_property(released, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(reverse("model-history", kwargs={"pk": dataset.pk, "version_id": released.pk, "model": "Person"}))
+
+    entries = _history_entries(resp)
+    assert ("x/Person", _model_page(released)) in entries
+    assert (
+        "id",
+        reverse(
+            "property-structure", kwargs={"pk": dataset.pk, "version_id": released.pk, "model": "Person", "prop": "id"}
+        ),
+    ) in entries
+    assert not any(url and f"/versions/{draft.pk}/" in url for _, url in entries)
+
+
+@pytest.mark.django_db
+def test_model_history_lists_only_the_public_properties_for_anonymous(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    with create_revision():
+        add_model(version, "m-1", "x/Person")
+        add_property(version, "p-1", "m-1", "secret", access="private")
+        add_property(version, "p-2", "m-1", "code", access="public")
+
+    resp = app.get(reverse("model-history", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "Person"}))
+
+    names = {name for name, _ in _history_entries(resp)}
+    assert "code" in names
+    assert "secret" not in names
+
+
+@pytest.mark.django_db
+def test_property_history_lists_the_entries_of_the_property_row(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    with create_revision():
+        add_model(draft, "m-1", "x/Person")
+        add_property(draft, "p-1", "m-1", "id", title="Juodraštis", access="public")
+    with create_revision():
+        add_model(released, "m-1", "x/Person")
+        add_property(released, "p-1", "m-1", "id", title="Išleista", access="public")
+
+    resp = app.get(
+        reverse(
+            "property-history",
+            kwargs={"pk": dataset.pk, "version_id": released.pk, "model": "Person", "prop": "id"},
+        )
+    )
+
+    urls = {url for name, url in _history_entries(resp) if name == "id"}
+    assert urls == {
+        reverse(
+            "property-structure",
+            kwargs={"pk": dataset.pk, "version_id": released.pk, "model": "Person", "prop": "id"},
+        )
+    }

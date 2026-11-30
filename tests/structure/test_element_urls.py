@@ -13,8 +13,11 @@ from django_webtest import DjangoTestApp
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
+from tests.structure.test_element_rows import add_element, add_model, add_property
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import VersionStatus
+from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import (
     DatasetHeader,
     Enum,
@@ -22,6 +25,9 @@ from vitrina.structure.models import (
     EnumItem,
     EnumItemElement,
     Metadata,
+    ModelElement,
+    ModelScope,
+    ModelScopeElement,
     PropertyElement,
     Version,
     VersionElement,
@@ -31,7 +37,16 @@ from vitrina.users.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
 
-ELEMENT_KEYS = ("enum-create", "enum-update", "enum-delete", "enum-named-update", "enum-named-delete")
+ELEMENT_KEYS = (
+    "enum-create",
+    "enum-update",
+    "enum-delete",
+    "enum-named-update",
+    "enum-named-delete",
+    "model-scope-detail",
+    "model-scope-update",
+    "model-scope-delete",
+)
 
 
 def _version(slug: str) -> Version:
@@ -330,3 +345,178 @@ class TestNamedEnumRoutes:
         assert _list_row(draft, list_uuid).current.name == "Status"
         assert len(_items_of(draft, list_uuid)) == 2
         assert not _is_current_list(draft, enum_uuid(_header_uuid(draft), "State"))
+
+
+def _scope_version(slug: str) -> Version:
+    """A draft with the models `Person` and `Place`, each with its property `id`, as element rows only (no legacy rows)."""
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-person", "Person", title="Asmuo")
+    add_property(version, "p-person", "m-person", "id", access="public")
+    add_model(version, "m-place", "Place", title="Vieta")
+    add_property(version, "p-place", "m-place", "id", access="public")
+    return version
+
+
+def _add_scope(version: Version, model_uuid: str, name: str, *, uuid_: str, title: str = "") -> ModelScopeElement:
+    element = ModelScopeElement.objects.create(
+        uuid=uuid_, name=name, ref=name, model_uuid=model_uuid, prepare="select(id)", title=title
+    )
+    add_element(version, element, uuid_, parent_uuid=model_uuid)
+    return element
+
+
+def _scope_url(version: Version, model: str, name: str, action: str = "") -> str:
+    base = reverse("model-scope-detail", args=[version.dataset_id, version.pk, model, name])
+    return base + action
+
+
+def _scope_row_html(page, url: str):
+    """The table row of the scope list whose link is `url`."""
+    return page.html.find("a", href=url).find_parent("tr")
+
+
+class TestScopeRoutes:
+    """The scope routes take the scope name, and the scope lists read the scope rows of the version (spec 6.9, D-003)."""
+
+    def test_scope_routes_are_keyed_by_the_scope_name(self):
+        version = _scope_version("url-scope-keys")
+
+        base = f"/datasets/{version.dataset_id}/versions/{version.pk}/models/Person/scope/ids/"
+        assert _scope_url(version, "Person", "ids") == base
+        assert _scope_url(version, "Person", "ids", "change/") == base + "change/"
+        assert _scope_url(version, "Person", "ids", "delete/") == base + "delete/"
+
+    def test_scope_detail_resolves_the_scope_by_name_with_no_legacy_row(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _scope_version("url-scope-detail")
+        _add_scope(version, "m-person", "ids", uuid_="s-person-ids", title="Identifikatoriai")
+
+        resp = app.get(_scope_url(version, "Person", "ids"))
+
+        assert resp.status_code == 200
+        assert resp.context["scope"].uuid == "s-person-ids"
+        assert not ModelScope.objects.filter(metadata_version=version).exists()
+        assert not Metadata.objects.filter(metadata_version=version).exists()
+
+    def test_scope_change_page_opens_on_the_scope_row(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _scope_version("url-scope-change")
+        _add_scope(version, "m-person", "ids", uuid_="s-person-ids", title="Identifikatoriai")
+
+        form = app.get(_scope_url(version, "Person", "ids", "change/")).forms["property-form"]
+
+        assert form["ref"].value == "ids"
+        assert form["prepare"].value == "select(id)"
+
+    def test_scope_delete_page_opens_on_the_scope_row(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _scope_version("url-scope-delete")
+        _add_scope(version, "m-person", "ids", uuid_="s-person-ids")
+
+        assert app.get(_scope_url(version, "Person", "ids", "delete/")).status_code == 200
+
+    def test_two_models_with_a_scope_of_one_name_resolve_to_the_model_in_the_url(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _scope_version("url-scope-two")
+        _add_scope(version, "m-person", "ids", uuid_="s-person-ids", title="Asmens")
+        _add_scope(version, "m-place", "ids", uuid_="s-place-ids", title="Vietos")
+
+        for model, uuid_ in (("Person", "s-person-ids"), ("Place", "s-place-ids")):
+            resp = app.get(_scope_url(version, model, "ids"))
+            assert resp.context["scope"].uuid == uuid_
+            assert resp.context["model"].name == model
+
+    def test_model_page_lists_the_scopes_of_the_version_with_links_by_name(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _scope_version("url-scope-list")
+        _add_scope(version, "m-person", "ids", uuid_="s-ids")
+        _add_scope(version, "m-person", "codes", uuid_="s-codes")
+        _add_scope(version, "m-place", "other", uuid_="s-other")
+        page = reverse("model-structure", args=[version.dataset_id, version.pk, "Person"])
+
+        html = app.get(page).text
+
+        for name in ("ids", "codes"):
+            assert _scope_url(version, "Person", name) in html
+            assert _scope_url(version, "Person", name, "change/") in html
+            assert _scope_url(version, "Person", name, "delete/") in html
+        assert _scope_url(version, "Person", "other") not in html
+        assert not re.search(r"/scope/\d+/", html)
+
+    def test_property_page_side_menu_lists_the_scopes_of_its_model_by_name(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _scope_version("url-scope-side")
+        _add_scope(version, "m-person", "ids", uuid_="s-ids")
+        _add_scope(version, "m-place", "other", uuid_="s-other")
+        page = reverse("property-structure", args=[version.dataset_id, version.pk, "Person", "id"])
+
+        html = app.get(page).text
+
+        assert _scope_url(version, "Person", "ids") in html
+        assert _scope_url(version, "Person", "other") not in html
+        assert not re.search(r"/scope/\d+/", html)
+
+    def test_scope_list_status_tag_reads_the_state_of_the_version(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        released = VersionFactory(
+            dataset=DatasetFactory(),
+            draft=False,
+            status=VersionStatus.STABLE,
+            version=1,
+            external_version="1.0.0",
+        )
+        add_model(released, "m-person", "Person", title="Asmuo")
+        add_property(released, "p-person", "m-person", "id", access="public")
+        _add_scope(released, "m-person", "ids", uuid_="s-ids")
+        page = reverse("model-structure", args=[released.dataset_id, released.pk, "Person"])
+
+        resp = app.get(page)
+
+        tags = [
+            tag.get_text(strip=True)
+            for tag in _scope_row_html(resp, _scope_url(released, "Person", "ids")).select("span.tag")
+        ]
+        assert tags == ["1.0.0"]
+
+    def test_scope_list_of_a_draft_shows_the_draft_tag(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _scope_version("url-scope-draft-tag")
+        _add_scope(version, "m-person", "ids", uuid_="s-ids")
+        page = reverse("model-structure", args=[version.dataset_id, version.pk, "Person"])
+
+        resp = app.get(page)
+
+        tags = [
+            tag.get_text(strip=True)
+            for tag in _scope_row_html(resp, _scope_url(version, "Person", "ids")).select("span.tag")
+        ]
+        assert tags == ["(rengiama)"]
+
+    def test_scope_add_writes_the_scope_row_and_the_page_lists_it(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _version("url-scope-add")
+        form = app.get(reverse("model-scope-create", args=[version.dataset_id, version.pk, "Person"])).forms[
+            "property-form"
+        ]
+        form["ref"] = "ids"
+        form["prepare"] = "select(id)"
+        form.submit()
+
+        row = VersionElement.objects.get(
+            version=version, element_type=ContentType.objects.get_for_model(ModelScopeElement), current_id__isnull=False
+        )
+        person = VersionElement.objects.get(
+            version=version,
+            element_type=ContentType.objects.get_for_model(ModelElement),
+            name="Person",
+            current_id__isnull=False,
+        )
+        legacy = Metadata.objects.get(
+            metadata_version=version, content_type=ContentType.objects.get_for_model(ModelScope)
+        )
+        html = app.get(reverse("model-structure", args=[version.dataset_id, version.pk, "Person"])).text
+
+        assert row.current.name == "ids"
+        assert row.current.model_uuid == person.uuid
+        assert legacy.uuid == row.uuid
+        assert _scope_url(version, "Person", "ids") in html

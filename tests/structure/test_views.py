@@ -5231,6 +5231,32 @@ class TestModelScopeCreate:
         assert model.model_scopes.count() == 0
 
 
+def _mirror_scope(version, scope_meta: Metadata, ref: str = "test_scope") -> None:
+    """The scope row of a legacy scope, with the uuid of its `Metadata` (the views resolve the scope by name, D-008)."""
+    model_meta = Metadata.objects.get(metadata_version=version, content_type=ContentType.objects.get_for_model(Model))
+    element = ModelScopeElement.objects.create(
+        uuid=str(scope_meta.uuid), name=ref, ref=ref, model_uuid=str(model_meta.uuid), prepare="open"
+    )
+    add_element(version, element, str(scope_meta.uuid), parent_uuid=str(model_meta.uuid))
+
+
+def _scope_setup(version, model, ref: str = "test_scope", prepare: str = "open") -> ModelScope:
+    """A legacy scope of `model` with its `Metadata` row, and the element rows the scope views read."""
+    dataset = version.dataset
+    scope = ModelScopeFactory(model=model, metadata_version=version)
+    scope_meta = MetadataFactory(
+        content_type=ContentType.objects.get_for_model(ModelScope),
+        object_id=scope.pk,
+        dataset=dataset,
+        ref=ref,
+        prepare=prepare,
+        metadata_version=version,
+    )
+    mirror_legacy_structure(version)
+    _mirror_scope(version, scope_meta, ref)
+    return scope
+
+
 class TestModelScopeUpdate:
     def test_success(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
@@ -5245,17 +5271,9 @@ class TestModelScopeUpdate:
             name="dataset/TestModel",
             metadata_version=version,
         )
-        scope = ModelScopeFactory(model=model, metadata_version=version)
-        MetadataFactory(
-            content_type=ContentType.objects.get_for_model(ModelScope),
-            object_id=scope.pk,
-            dataset=dataset,
-            ref="test_scope",
-            prepare="open",
-            metadata_version=version,
-        )
+        scope = _scope_setup(version, model)
 
-        form = app.get(reverse("model-scope-update", args=[dataset.pk, version.pk, "TestModel", scope.pk])).forms[
+        form = app.get(reverse("model-scope-update", args=[dataset.pk, version.pk, "TestModel", "test_scope"])).forms[
             "property-form"
         ]
         form["ref"] = "updated_scope"
@@ -5280,18 +5298,10 @@ class TestModelScopeUpdate:
             name="dataset/TestModel",
             metadata_version=version,
         )
-        scope = ModelScopeFactory(model=model, metadata_version=version)
-        MetadataFactory(
-            content_type=ContentType.objects.get_for_model(ModelScope),
-            object_id=scope.pk,
-            dataset=dataset,
-            ref="test_scope",
-            prepare="open",
-            metadata_version=version,
-        )
+        scope = _scope_setup(version, model)
 
         resp = app.get(
-            reverse("model-scope-update", args=[dataset.pk, version.pk, "TestModel", scope.pk]),
+            reverse("model-scope-update", args=[dataset.pk, version.pk, "TestModel", "test_scope"]),
             expect_errors=True,
         )
         assert resp.status_code == 403
@@ -5311,16 +5321,8 @@ class TestModelScopeUpdate:
             name="dataset/TestModel",
             metadata_version=version,
         )
-        scope = ModelScopeFactory(model=model, metadata_version=version)
-        MetadataFactory(
-            content_type=ContentType.objects.get_for_model(ModelScope),
-            object_id=scope.pk,
-            dataset=dataset,
-            ref="test_scope",
-            prepare="open",
-            metadata_version=version,
-        )
-        url = reverse("model-scope-update", args=[dataset.pk, version.pk, "TestModel", scope.pk])
+        scope = _scope_setup(version, model)
+        url = reverse("model-scope-update", args=[dataset.pk, version.pk, "TestModel", "test_scope"])
 
         get_resp = app.get(url)
         post_resp = app.post(
@@ -5346,17 +5348,10 @@ class TestModelScopeDelete:
             name="dataset/TestModel",
             metadata_version=version,
         )
-        scope = ModelScopeFactory(model=model, metadata_version=version)
-        scope_metadata = MetadataFactory(
-            content_type=ContentType.objects.get_for_model(ModelScope),
-            object_id=scope.pk,
-            dataset=dataset,
-            ref="test_scope",
-            prepare="open",
-            metadata_version=version,
-        )
+        scope = _scope_setup(version, model)
+        scope_metadata = scope.metadata.first()
 
-        resp = app.post(reverse("model-scope-delete", args=[dataset.pk, version.pk, "TestModel", scope.pk]))
+        resp = app.post(reverse("model-scope-delete", args=[dataset.pk, version.pk, "TestModel", "test_scope"]))
 
         assert resp.status_code == HTTPStatus.FOUND
         assert not ModelScope.objects.filter(pk=scope.pk).exists()
@@ -5375,10 +5370,10 @@ class TestModelScopeDelete:
             name="dataset/TestModel",
             metadata_version=version,
         )
-        scope = ModelScopeFactory(model=model, metadata_version=version)
+        scope = _scope_setup(version, model)
 
         resp = app.post(
-            reverse("model-scope-delete", args=[dataset.pk, version.pk, "TestModel", scope.pk]),
+            reverse("model-scope-delete", args=[dataset.pk, version.pk, "TestModel", "test_scope"]),
             expect_errors=True,
         )
 
@@ -5396,9 +5391,9 @@ class TestModelScopeDelete:
             name="dataset/TestModel",
             metadata_version=version,
         )
-        scope = ModelScopeFactory(model=model, metadata_version=version)
+        scope = _scope_setup(version, model)
 
-        resp = app.post(reverse("model-scope-delete", args=[dataset.pk, version.pk, "TestModel", scope.pk]))
+        resp = app.post(reverse("model-scope-delete", args=[dataset.pk, version.pk, "TestModel", "test_scope"]))
 
         assert resp.status_code == HTTPStatus.FOUND
         assert ModelScope.objects.filter(pk=scope.pk).exists()
@@ -5417,9 +5412,9 @@ class TestModelScopeDelete:
             name="dataset/TestModel",
             metadata_version=version,
         )
-        scope = ModelScopeFactory(model=model, metadata_version=version)
+        scope = _scope_setup(version, model)
 
-        post_resp = app.post(reverse("model-scope-delete", args=[dataset.pk, version.pk, "TestModel", scope.pk]))
+        post_resp = app.post(reverse("model-scope-delete", args=[dataset.pk, version.pk, "TestModel", "test_scope"]))
 
         assert post_resp.status_code == HTTPStatus.FOUND
         assert ModelScope.objects.filter(pk=scope.pk).exists()
@@ -5729,7 +5724,7 @@ def test_model_structure_shows_an_implied_level_as_derived_and_a_given_title_wit
 
 
 @pytest.mark.django_db
-def test_model_structure_has_no_scope_list_and_no_param_section(app: DjangoTestApp):
+def test_model_structure_lists_the_scopes_and_has_no_param_section(app: DjangoTestApp):
     version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
     add_model(version, "m-1", "x/Person", is_parameterized=True)
     add_property(version, "p-1", "m-1", "id", access="public")
@@ -5738,8 +5733,8 @@ def test_model_structure_has_no_scope_list_and_no_param_section(app: DjangoTestA
 
     resp = app.get(_model_page(version))
 
-    assert "scopes" not in resp.context
-    assert resp.html.find(string="Leidimai") is None
+    assert [row.uuid for row in resp.context["scopes"]] == ["s-1"]
+    assert resp.html.find(string="Leidimai") is not None
     assert resp.html.find(string="Parametrai") is None
 
 

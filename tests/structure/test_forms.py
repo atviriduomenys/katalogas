@@ -15,7 +15,7 @@ from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_base_element import BASE as BASE_CELLS
 from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
 from tests.structure.test_manifest_dependencies import _dataset, _import
-from vitrina.structure.forms import EnumForm, ModelChoiceTypeField, ModelCreateForm, ModelUpdateForm
+from vitrina.structure.forms import EnumForm, ModelChoiceTypeField, ModelCreateForm, ModelUpdateForm, PropertyForm
 from vitrina.structure.models import (
     EnumItem,
     EnumItemElement,
@@ -465,3 +465,80 @@ class TestModelFormsReadElementRows:
         data["prepare"] = "bind(missing)"
         bad = ModelUpdateForm(None, version.dataset, version, model_uuid=model_uuid, data=data)
         assert "prepare" in bad.errors
+
+
+def _property_import(slug: str, prop_cells: dict | None = None, model_cells: dict | None = None, prefixes: int = 0):
+    """A version with the property `size` of the model `Person`, read from its element rows, and no `Metadata` row."""
+    return _model_import(
+        slug,
+        model_cells,
+        rows=[_property("size", **{"type": "integer", **(prop_cells or {})})],
+        prefixes=prefixes,
+    )
+
+
+def _property_form(version, model_uuid: str, prop_uuid: str | None = None, data=None) -> PropertyForm:
+    return PropertyForm(None, version, model_uuid, property_uuid=prop_uuid, data=data)
+
+
+class TestPropertyFormReadsElementRows:
+    """The property form reads the property row and its model row of the version (spec 5.9, 6.2; task 35-1-02c)."""
+
+    def test_initial_values_are_the_given_values_of_the_property_row(self):
+        version = _property_import(
+            "prop-given",
+            {
+                "level": "3",
+                "source": "src",
+                "title": "Dydis",
+                "visibility": "protected",
+                "access": "open",
+                "eli": "https://a.example/law",
+            },
+        )
+        form = _property_form(version, _model_uuid(version), _uuid_of(version, PropertyElement, name="size"))
+
+        assert form.initial["name"] == "size"
+        assert form.initial["type"] == "integer"
+        assert form.initial["level"] == 3
+        assert form.initial["source"] == "src"
+        assert form.initial["title"] == "Dydis"
+        assert form.initial["visibility"] == 1
+        assert form.initial["access"] == 3
+        assert form.initial["eli"] == "https://a.example/law"
+
+    def test_a_value_that_is_only_implied_leaves_the_field_empty_and_is_the_placeholder(self):
+        version = _property_import("prop-implied", {"title": ""})
+        prop_uuid = _uuid_of(version, PropertyElement, name="size")
+        VersionElement.objects.filter(version=version, uuid=prop_uuid).update(implied={"title": "Derived"})
+
+        form = _property_form(version, _model_uuid(version), prop_uuid)
+
+        assert form.initial["title"] == ""
+        assert form.fields["title"].widget.attrs["placeholder"] == "Derived"
+
+    def test_visibility_is_checked_against_the_model_row(self):
+        version = _property_import("prop-vis", model_cells={"visibility": "protected"})
+        model_uuid = _model_uuid(version)
+
+        too_high = _property_form(version, model_uuid, data={"name": "size", "type": "integer", "visibility": "3"})
+        assert "visibility" in too_high.errors
+
+        same = _property_form(version, model_uuid, data={"name": "size", "type": "integer", "visibility": "1"})
+        assert "visibility" not in same.errors
+
+    def test_prepare_checks_the_properties_of_the_model_row(self):
+        version = _property_import("prop-prepare")
+        model_uuid = _model_uuid(version)
+        data = {"name": "other", "type": "integer", "prepare": "bind(size)"}
+
+        assert "prepare" not in _property_form(version, model_uuid, data=data).errors
+
+        data["prepare"] = "bind(missing)"
+        assert "prepare" in _property_form(version, model_uuid, data=data).errors
+
+    def test_uri_prefix_is_known_when_the_version_has_it(self):
+        version = _property_import("prop-prefix", prefixes=1)
+        data = {"name": "other", "type": "integer", "uri": "p0:thing"}
+
+        assert "uri" not in _property_form(version, _model_uuid(version), data=data).errors

@@ -22,6 +22,7 @@ from vitrina.structure.models import (
     EnumItem,
     EnumItemElement,
     Metadata,
+    PropertyElement,
     Version,
     VersionElement,
 )
@@ -128,6 +129,52 @@ class TestEnumRoutes:
         form = app.get(url).forms["enum-form"]
 
         assert form is not None
+
+    def test_enum_add_writes_the_item_row_and_the_page_shows_it(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _version("url-enum-add-item")
+        form = app.get(reverse("enum-create", args=[version.dataset_id, version.pk, "Person", "size"])).forms[
+            "enum-form"
+        ]
+        form["value"] = '"TESTER"'
+        form["title"] = "Tester item"
+        form.submit()
+
+        item_uuid = _item_uuid(version, '"TESTER"')
+        legacy = Metadata.objects.get(
+            metadata_version=version, content_type=ContentType.objects.get_for_model(EnumItem), uuid=item_uuid
+        )
+        html = app.get(reverse("property-structure", args=[version.dataset_id, version.pk, "Person", "size"])).text
+        change = reverse("enum-update", args=[version.dataset_id, version.pk, "Person", "size", item_uuid])
+        delete = reverse("enum-delete", args=[version.dataset_id, version.pk, "Person", "size", item_uuid])
+        change_form = app.get(change).forms["enum-form"]
+
+        assert legacy.prepare == '"TESTER"'
+        assert change in html and delete in html
+        assert change_form["value"].value == '"TESTER"'
+        assert app.get(delete).status_code == 200
+
+    def test_enum_add_creates_the_list_when_the_property_has_none(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _import(
+            _dataset(_name("url-enum-add-list")),
+            _csv(_name("url-enum-add-list"), rows=[*_model("Person", title="A"), _property("color")]),
+        )
+        prop_uuid = VersionElement.objects.get(
+            version=version,
+            element_type=ContentType.objects.get_for_model(PropertyElement),
+            name="color",
+            current_id__isnull=False,
+        ).uuid
+        form = app.get(reverse("enum-create", args=[version.dataset_id, version.pk, "Person", "color"])).forms[
+            "enum-form"
+        ]
+        form["value"] = '"RED"'
+        form.submit()
+
+        list_uuid = enum_uuid(prop_uuid, "")
+        assert _list_row(version, list_uuid).current.name == ""
+        assert [row.current.prepare for row in _items_of(version, list_uuid)] == ['"RED"']
 
     def test_enum_item_change_is_keyed_by_the_item_uuid(self, app: DjangoTestApp):
         app.set_user(UserFactory(is_staff=True))

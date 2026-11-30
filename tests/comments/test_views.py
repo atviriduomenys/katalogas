@@ -22,6 +22,7 @@ from vitrina.structure.factories import PropertyFactory, ModelFactory, MetadataF
 from vitrina.users.factories import UserFactory
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.utils import RevisionComment, RevisionSource
+from tests.structure.test_element_rows import add_model, add_property
 
 
 @pytest.mark.django_db
@@ -311,6 +312,8 @@ def test_object_data_comment_with_register_request(app: DjangoTestApp):
     metadata_version = VersionFactory()
     model = ModelFactory(dataset=metadata_version.dataset, metadata_version=metadata_version)
     dataset = metadata_version.dataset
+    add_model(metadata_version, "m-1", "test/dataset/TestModel")
+    add_property(metadata_version, "p-1", "m-1", "prop", type="string", access="public")
     model_metadata = MetadataFactory(
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,

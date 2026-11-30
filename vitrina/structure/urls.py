@@ -18,6 +18,8 @@ from vitrina.structure.views import ObjectDataView
 from vitrina.structure.views import EnumCreateView
 from vitrina.structure.views import EnumUpdateView
 from vitrina.structure.views import EnumDeleteView
+from vitrina.structure.views import EnumNamedUpdateView
+from vitrina.structure.views import EnumNamedDeleteView
 from vitrina.structure.views import GetAllApiView
 from vitrina.structure.views import GetOneApiView
 from vitrina.structure.views import ChangesApiView
@@ -289,5 +291,15 @@ urlpatterns = [
         "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/<str:prop>/<str:enum_item>/delete/",
         EnumDeleteView.as_view(),
         name="enum-delete",
+    ),
+    path(
+        "datasets/<int:pk>/versions/<int:version_id>/enums/<str:enum>/change/",
+        EnumNamedUpdateView.as_view(),
+        name="enum-named-update",
+    ),
+    path(
+        "datasets/<int:pk>/versions/<int:version_id>/enums/<str:enum>/delete/",
+        EnumNamedDeleteView.as_view(),
+        name="enum-named-delete",
     ),
 ]

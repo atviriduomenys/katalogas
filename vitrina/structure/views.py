@@ -17,6 +17,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.db import IntegrityError
 from django.forms import BaseForm
+from django.db import transaction
 from django.http import Http404, HttpRequest, JsonResponse, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.template.loader import render_to_string
@@ -25,7 +26,7 @@ from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.urls import reverse
 from django.views import View
 from django.utils.translation import get_language, gettext_lazy as _
-from django.views.generic import TemplateView, CreateView, UpdateView, DeleteView
+from django.views.generic import TemplateView, CreateView, FormView, UpdateView, DeleteView
 from pygments import highlight
 from pygments.formatters.html import HtmlFormatter
 from pygments.lexers.data import JsonLexer
@@ -47,6 +48,7 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure.forms import (
     EnumForm,
+    EnumNameForm,
     ModelCreateForm,
     ModelUpdateForm,
     PropertyForm,
@@ -65,6 +67,7 @@ from vitrina.structure.models import (
     ParamItem,
     ParamItemElement,
     Param,
+    EnumElement,
     EnumItemElement,
     VersionElement,
     VersionStatus,
@@ -77,7 +80,9 @@ from vitrina.structure.models import (
 from vitrina.structure.models import Version as _Version
 from vitrina.structure.element_reads import (
     element_child,
+    enum_element,
     enum_item_element,
+    enum_items,
     property_elements,
     property_enum,
     visibility_level,
@@ -105,7 +110,10 @@ from vitrina.structure.services import (
     get_data_from_spinta_async,
     get_allowed_visibilities,
     build_rql_query,
+    add_element,
     create_draft,
+    delete_element,
+    edit_element,
     enum_uuid,
     release_draft,
     version_changes,
@@ -1947,6 +1955,109 @@ class EnumDeleteView(PermissionRequiredMixin, DeleteView):
         legacy_prop.save()
 
         return redirect(success_url)
+
+
+def _rename_named_enum(version: _Version, enum: EnumElement, name: str) -> None:
+    """Renames a named list: the list moves to the uuid of its new name, and its items to its parent link (spec 6.9, D-011).
+
+    The old list and its items are not current after it. A list the draft had under the new name (renamed away earlier) is
+    restored, as the writers restore a deleted element.
+    """
+    new_uuid = enum_uuid(enum.owner_uuid, name)
+    old_row = VersionElement.objects.get(version=version, uuid=enum.uuid)
+    values = {"name": name, "owner_uuid": enum.owner_uuid}
+    with transaction.atomic():
+        if VersionElement.objects.filter(version=version, uuid=new_uuid).exists():
+            edit_element(version, new_uuid, values, index=old_row.index or 0)
+        else:
+            add_element(version, EnumElement, values, index=old_row.index, element_uuid=new_uuid)
+        for item in list(enum_items(version, enum.uuid)):
+            edit_element(version, item.uuid, {"enum_uuid": new_uuid})
+        delete_element(version, enum.uuid)
+
+
+def _delete_named_enum(version: _Version, enum: EnumElement) -> None:
+    """Deletes a named list and its items from the draft (spec 6.9, D-011)."""
+    with transaction.atomic():
+        for item in list(enum_items(version, enum.uuid)):
+            delete_element(version, item.uuid)
+        delete_element(version, enum.uuid)
+
+
+class _EnumNamedMixin(PermissionRequiredMixin):
+    """A named enum list of the version, by its name (spec 6.9). Changes need a draft, as the item views need."""
+
+    dataset: Dataset
+    metadata_version: _Version
+    enum: EnumElement
+
+    def dispatch(self, request, *args, **kwargs):
+        self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
+        self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
+        self.enum = enum_element(self.metadata_version, kwargs.get("enum"))
+        if self.enum is None:
+            raise Http404("No Enum matches the given query.")
+        if not self.metadata_version.is_draft():
+            messages.error(request, _("Negalima keisti reikšmių sąrašo, kai versijos būsena nėra juodraštis."))
+            return redirect(self._structure_url())
+        return super().dispatch(request, *args, **kwargs)
+
+    def has_permission(self):
+        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+
+    def _structure_url(self) -> str:
+        return reverse("dataset-structure", args=[self.dataset.pk, self.metadata_version.pk])
+
+    def get_context_data(self, **kwargs):
+        structure_title = (
+            self.metadata_version.external_version if self.metadata_version.external_version else _("Juodraštis")
+        )
+        context = super().get_context_data(**kwargs)
+        context["parent_links"] = {
+            reverse("home"): _("Pradžia"),
+            reverse("dataset-list"): _("Duomenų ištekliai"),
+            reverse("dataset-detail", args=[self.dataset.pk]): self.dataset.title,
+            self._structure_url(): structure_title,
+        }
+        return context
+
+
+class EnumNamedUpdateView(_EnumNamedMixin, FormView):
+    form_class = EnumNameForm
+    template_name = "base_form.html"
+
+    def get_initial(self):
+        return {"name": self.enum.name}
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["version"] = self.metadata_version
+        kwargs["current"] = self.enum.name
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["current_title"] = _("Reikšmių sąrašo redagavimas")
+        return context
+
+    def form_valid(self, form):
+        if (name := form.cleaned_data["name"]) != self.enum.name:
+            _rename_named_enum(self.metadata_version, self.enum, name)
+        return redirect(self._structure_url())
+
+
+class EnumNamedDeleteView(_EnumNamedMixin, TemplateView):
+    template_name = "confirm_delete.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["current_title"] = _("Reikšmių sąrašo šalinimas")
+        context["object"] = self.enum.name
+        return context
+
+    def post(self, request, *args, **kwargs):
+        _delete_named_enum(self.metadata_version, self.enum)
+        return redirect(self._structure_url())
 
 
 class ModelCreateView(PermissionRequiredMixin, CreateView):

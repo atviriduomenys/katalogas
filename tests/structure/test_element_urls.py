@@ -14,7 +14,18 @@ from django_webtest import DjangoTestApp
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
 from tests.structure.test_manifest_dependencies import _dataset, _import
-from vitrina.structure.models import Enum, EnumItem, EnumItemElement, Metadata, Version, VersionElement
+from vitrina.structure import VersionStatus
+from vitrina.structure.models import (
+    DatasetHeader,
+    Enum,
+    EnumElement,
+    EnumItem,
+    EnumItemElement,
+    Metadata,
+    Version,
+    VersionElement,
+)
+from vitrina.structure.services import create_draft, enum_uuid
 from vitrina.users.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -46,6 +57,50 @@ def _item_uuid(version: Version, prepare: str) -> str:
 
 def _item_type() -> ContentType:
     return ContentType.objects.get_for_model(EnumItemElement)
+
+
+def _named_version(slug: str, *lists: str) -> Version:
+    """A draft with the named enum lists `lists` (two items each) and the model `Person`, as element rows only."""
+    rows = [*(row for name in lists for row in _enum(name, ACTIVE, INACTIVE)), *_model("Person", title="A")]
+    version = _import(_dataset(_name(slug)), _csv(_name(slug), rows=rows))
+    _element_rows_only(version)
+    return version
+
+
+def _header_uuid(version: Version) -> str:
+    return VersionElement.objects.get(
+        version=version, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
+    ).uuid
+
+
+def _list_row(version: Version, list_uuid: str) -> VersionElement:
+    return VersionElement.objects.get(version=version, uuid=list_uuid, element_type=_list_type())
+
+
+def _current_name(version: Version) -> str:
+    return next(
+        row.current.name
+        for row in VersionElement.objects.filter(version=version, element_type=_list_type(), current_id__isnull=False)
+    )
+
+
+def _is_current_list(version: Version, list_uuid: str) -> bool:
+    """True when the list is a current element of the version. A list the draft added and deleted has no row at all."""
+    row = VersionElement.objects.filter(version=version, uuid=list_uuid, element_type=_list_type()).first()
+    return row is not None and row.current_id is not None
+
+
+def _list_type() -> ContentType:
+    return ContentType.objects.get_for_model(EnumElement)
+
+
+def _items_of(version: Version, list_uuid: str) -> list[VersionElement]:
+    """The current item rows whose parent link is `list_uuid`."""
+    return [
+        row
+        for row in VersionElement.objects.filter(version=version, element_type=_item_type(), current_id__isnull=False)
+        if row.current.enum_uuid == list_uuid
+    ]
 
 
 def _all_patterns(patterns, prefix: str = ""):
@@ -122,3 +177,109 @@ class TestEnumRoutes:
                 continue
             converters = set(re.findall(r"<int:(\w+)>", routes[name]))
             assert converters <= {"pk", "version_id"}, (name, routes[name])
+
+
+class TestNamedEnumRoutes:
+    """The named enum routes rename and delete a dataset's list by its name, on element rows (spec 6.9, D-011)."""
+
+    def test_named_enum_change_renames_the_list_and_moves_its_items(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _named_version("url-named-rename", "Status")
+        header, old_uuid = _header_uuid(version), enum_uuid(_header_uuid(version), "Status")
+        new_uuid = enum_uuid(header, "State")
+
+        form = app.get(reverse("enum-named-update", args=[version.dataset_id, version.pk, "Status"])).forms[
+            "enum-name-form"
+        ]
+        form["name"] = "State"
+        resp = form.submit()
+
+        assert resp.location == reverse("dataset-structure", args=[version.dataset_id, version.pk])
+        assert not _is_current_list(version, old_uuid)
+        assert _list_row(version, new_uuid).current.name == "State"
+        assert len(_items_of(version, new_uuid)) == 2
+        assert _items_of(version, old_uuid) == []
+        assert not Enum.objects.filter(metadata_version=version).exists()
+        assert not Metadata.objects.filter(metadata_version=version).exists()
+
+    def test_named_enum_change_to_the_same_name_changes_nothing(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _named_version("url-named-same", "Status")
+        list_uuid = enum_uuid(_header_uuid(version), "Status")
+
+        form = app.get(reverse("enum-named-update", args=[version.dataset_id, version.pk, "Status"])).forms[
+            "enum-name-form"
+        ]
+        resp = form.submit()
+
+        assert resp.location == reverse("dataset-structure", args=[version.dataset_id, version.pk])
+        assert _list_row(version, list_uuid).current.name == "Status"
+        assert len(_items_of(version, list_uuid)) == 2
+
+    def test_named_enum_change_refuses_a_name_another_list_has(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _named_version("url-named-taken", "Status", "Size")
+        list_uuid = enum_uuid(_header_uuid(version), "Status")
+
+        form = app.get(reverse("enum-named-update", args=[version.dataset_id, version.pk, "Status"])).forms[
+            "enum-name-form"
+        ]
+        form["name"] = "Size"
+        resp = form.submit()
+
+        assert "name" in resp.context["form"].errors
+        assert _list_row(version, list_uuid).current.name == "Status"
+        assert len(_items_of(version, list_uuid)) == 2
+
+    def test_named_enum_delete_removes_the_list_and_its_items(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _named_version("url-named-delete", "Status")
+        list_uuid = enum_uuid(_header_uuid(version), "Status")
+        url = reverse("enum-named-delete", args=[version.dataset_id, version.pk, "Status"])
+
+        assert app.get(url).status_code == 200
+        resp = app.post(url)
+
+        assert resp.location == reverse("dataset-structure", args=[version.dataset_id, version.pk])
+        assert not _is_current_list(version, list_uuid)
+        assert _items_of(version, list_uuid) == []
+
+    def test_named_enum_routes_404_for_a_name_the_version_has_not(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _named_version("url-named-missing", "Status")
+
+        url = reverse("enum-named-update", args=[version.dataset_id, version.pk, "Nope"])
+        assert app.get(url, expect_errors=True).status_code == 404
+        url = reverse("enum-named-delete", args=[version.dataset_id, version.pk, "Nope"])
+        assert app.get(url, expect_errors=True).status_code == 404
+
+    def test_named_enum_routes_refuse_a_released_version(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _named_version("url-named-released", "Status")
+        list_uuid = enum_uuid(_header_uuid(version), "Status")
+        Version.objects.filter(pk=version.pk).update(draft=False, status=VersionStatus.PRE_RELEASE)
+
+        resp = app.post(reverse("enum-named-delete", args=[version.dataset_id, version.pk, "Status"]))
+
+        assert resp.location == reverse("dataset-structure", args=[version.dataset_id, version.pk])
+        assert _list_row(version, list_uuid).current.name == "Status"
+
+    def test_named_enum_renamed_back_in_the_same_draft_is_restored(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        released = _named_version("url-named-back", "Status")
+        Version.objects.filter(pk=released.pk).update(
+            draft=False, status=VersionStatus.PRE_RELEASE, major=1, minor=0, patch=0
+        )
+        draft = create_draft(released.dataset)
+        list_uuid = enum_uuid(_header_uuid(draft), "Status")
+
+        for name in ("State", "Status"):
+            form = app.get(reverse("enum-named-update", args=[draft.dataset_id, draft.pk, _current_name(draft)])).forms[
+                "enum-name-form"
+            ]
+            form["name"] = name
+            form.submit()
+
+        assert _list_row(draft, list_uuid).current.name == "Status"
+        assert len(_items_of(draft, list_uuid)) == 2
+        assert not _is_current_list(draft, enum_uuid(_header_uuid(draft), "State"))

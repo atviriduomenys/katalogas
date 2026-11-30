@@ -29,6 +29,7 @@ from vitrina.structure.element_reads import (
     access_level,
     base_element,
     element_child,
+    enum_element,
     enum_items,
     header_element,
     implied_of,
@@ -158,6 +159,28 @@ def _check_uri(uri: str, version: Version) -> None:
         known = Prefix.objects.filter(content_type=None, object_id=None, name=prefix).exists()
         if not known and not prefix_is_known(version, prefix):
             raise ValidationError(_(f'Neatpažintas "{prefix}" prefiksas.'))
+
+
+class EnumNameForm(forms.Form):
+    """The name of a named enum list (spec 6.9, D-011). The name is its key, so it must not be another list's."""
+
+    name = forms.CharField(label=_("Reikšmių sąrašo pavadinimas"), max_length=400)
+
+    def __init__(self, version: Version, current: str, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.version = version
+        self.current = current
+        self.helper = FormHelper()
+        self.helper.form_id = "enum-name-form"
+        self.helper.layout = Layout(Field("name"), Submit("submit", _("Redaguoti"), css_class="button is-primary"))
+
+    def clean_name(self):
+        name = self.cleaned_data["name"].strip()
+        if not name or "/" in name:
+            raise ValidationError(_("Pavadinimas turi būti netuščias ir be „/“ ženklo."))
+        if name != self.current and enum_element(self.version, name) is not None:
+            raise ValidationError(_("Reikšmių sąrašas tokiu pavadinimu jau yra."))
+        return name
 
 
 class EnumForm(forms.ModelForm):

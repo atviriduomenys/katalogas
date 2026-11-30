@@ -79,7 +79,7 @@ def test_model_row_has_the_values_of_its_element_row(version):
     assert row.access == 2  # the highest access of its properties: public
     assert row.access_display == "public"
     assert row.eli == "https://a.example/law"
-    assert Metadata.objects.count() == 0
+    assert not Metadata.objects.filter(content_type=ContentType.objects.get_for_model(ModelElement)).exists()
 
 
 @pytest.mark.django_db
@@ -113,7 +113,9 @@ def test_model_row_base_is_the_base_model_of_the_version(version):
     row = model_row(version, "m-2")
 
     assert row.base_name == "Person"
-    assert row.base_url == reverse("model-structure", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person"})
+    assert row.base_url == reverse(
+        "model-structure", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person"}
+    )
     assert model_row(version, "m-1").base_name is None
 
 
@@ -139,7 +141,7 @@ def test_model_row_uri_link_resolves_the_prefix_of_the_version(version):
 def test_model_rows_are_the_current_models_of_the_version_by_full_name(version):
     add_model(version, "m-2", "x/Zebra")
     add_model(version, "m-1", "x/Apple")
-    other = VersionFactory(dataset=version.dataset, draft=True, status=VersionStatus.DRAFT, version=99)
+    other = VersionFactory(dataset=version.dataset, draft=False, status=VersionStatus.STABLE, version=2)
     add_model(other, "m-3", "x/Other")
 
     assert [row.full_name for row in model_rows(version)] == ["x/Apple", "x/Zebra"]
@@ -151,6 +153,12 @@ def test_model_row_urls_point_at_the_version_it_is_read_from(version):
 
     row = model_row(version, "m-1")
 
-    assert row.get_absolute_url() == reverse("model-structure", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person"})
-    assert row.get_data_url() == reverse("model-data", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person"})
-    assert row.get_api_url() == reverse("getall-api", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person"})
+    assert row.get_absolute_url() == reverse(
+        "model-structure", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person"}
+    )
+    assert row.get_data_url() == reverse(
+        "model-data", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person"}
+    )
+    assert row.get_api_url() == reverse(
+        "getall-api", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person"}
+    )

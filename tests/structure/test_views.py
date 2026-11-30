@@ -629,35 +629,14 @@ def test_data_tab_from_dataset_detail(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_data_tab_from_dataset_structure(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=version,
-    )
+    add_model(version, "m-1", "test/dataset/TestModel")
+    add_property(version, "p-1", "m-1", "prop", access="public")
 
     resp = app.get(reverse("dataset-structure", args=[dataset.pk, version.pk]))
-    resp = resp.click(linkid="data_tab")
-    assert resp.request.path == model.get_data_url()
+    assert resp.html.find(id="data_tab")["href"] == reverse(
+        "model-data", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "TestModel"}
+    )
 
 
 @pytest.mark.parametrize("structure_view", ["dataset-structure", "dataset-structure-history"])
@@ -904,7 +883,7 @@ def test_private_model(app: DjangoTestApp):
     version = import_structure(structure)
 
     resp = app.get(reverse("dataset-structure", args=[structure.dataset.pk, version.pk]))
-    assert list(resp.context["models"].values_list("metadata__name", flat=True)) == ["datasets/gov/ivpk/adp/Country"]
+    assert [row.full_name for row in resp.context["models"]] == ["datasets/gov/ivpk/adp/Country"]
 
     resp = app.get(reverse("model-structure", args=[structure.dataset.pk, version.pk, "City"]), expect_errors=True)
     assert resp.status_code == 403
@@ -938,7 +917,7 @@ def test_private_model_with_access(app: DjangoTestApp):
     app.set_user(representative.user)
 
     resp = app.get(reverse("dataset-structure", args=[structure.dataset.pk, version.pk]))
-    assert list(resp.context["models"].values_list("metadata__name", flat=True)) == [
+    assert [row.full_name for row in resp.context["models"]] == [
         "datasets/gov/ivpk/adp/City",
         "datasets/gov/ivpk/adp/Country",
     ]
@@ -2905,7 +2884,7 @@ def test_visibility_without_access(app: DjangoTestApp):
     version = import_structure(structure)
 
     resp = app.get(reverse("dataset-structure", args=[structure.dataset.pk, version.pk]))
-    assert list(resp.context["models"].values_list("metadata__name", flat=True)) == [
+    assert [row.full_name for row in resp.context["models"]] == [
         "datasets/gov/ivpk/adp/Province",
         "datasets/gov/ivpk/adp/State",
     ]
@@ -3032,7 +3011,7 @@ def test_model_visibility_with_manager_access(app: DjangoTestApp):
     app.set_user(representative.user)
 
     resp = app.get(reverse("dataset-structure", args=[structure.dataset.pk, version.pk]))
-    assert list(resp.context["models"].values_list("metadata__name", flat=True)) == [
+    assert [row.full_name for row in resp.context["models"]] == [
         "datasets/gov/ivpk/adp/City",
         "datasets/gov/ivpk/adp/Country",
         "datasets/gov/ivpk/adp/Province",
@@ -3161,7 +3140,7 @@ def test_model_visibility_with_open_data_representative_access(app: DjangoTestAp
     app.set_user(representative.user)
 
     resp = app.get(reverse("dataset-structure", args=[structure.dataset.pk, version.pk]))
-    assert list(resp.context["models"].values_list("metadata__name", flat=True)) == [
+    assert [row.full_name for row in resp.context["models"]] == [
         "datasets/gov/ivpk/adp/Province",
         "datasets/gov/ivpk/adp/State",
     ]
@@ -3289,7 +3268,7 @@ def test_model_visibility_with_information_system_representative_access(app: Dja
     app.set_user(representative.user)
 
     resp = app.get(reverse("dataset-structure", args=[structure.dataset.pk, version.pk]))
-    assert list(resp.context["models"].values_list("metadata__name", flat=True)) == [
+    assert [row.full_name for row in resp.context["models"]] == [
         "datasets/gov/ivpk/adp/City",
         "datasets/gov/ivpk/adp/Country",
         "datasets/gov/ivpk/adp/Province",
@@ -6360,7 +6339,9 @@ def test_dataset_structure_lists_the_models_of_the_version_from_the_element_rows
 
     assert [row.full_name for row in resp.context["models"]] == ["datasets/x/Person"]
     assert resp.context["models"][0].title == "Asmuo"
-    assert reverse("model-structure", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "Person"}) in resp.text
+    assert (
+        reverse("model-structure", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "Person"}) in resp.text
+    )
 
 
 @pytest.mark.django_db

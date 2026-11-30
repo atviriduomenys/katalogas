@@ -6348,5 +6348,11 @@ def test_object_data_table_shows_the_type_of_the_element_rows(app: DjangoTestApp
     )
 
     soup = BeautifulSoup(resp.json["rendered_template"], "html.parser")
-    id_head = soup.find("th", id="id_col_id")
-    assert id_head.find("small").get_text(strip=True) == "integer"
+    id_link = soup.find(
+        "a",
+        href=reverse(
+            "property-structure",
+            kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Open", "prop": "id"},
+        ),
+    )
+    assert id_link.find_parent("th").find("small").get_text(strip=True) == "integer"

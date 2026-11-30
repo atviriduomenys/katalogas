@@ -8,8 +8,21 @@ from __future__ import annotations
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
+from django.db.models import Q
 
-from vitrina.structure.models import Metadata, Version, VersionElement
+from vitrina.structure.models import (
+    DatasetHeader,
+    DistributionElement,
+    EnumElement,
+    EnumItemElement,
+    Metadata,
+    ModelElement,
+    ModelScopeElement,
+    ParamElement,
+    PropertyElement,
+    Version,
+    VersionElement,
+)
 
 ACCESS_LEVELS = {
     "private": Metadata.PRIVATE,
@@ -52,3 +65,58 @@ def implied_of(version: Version, uuid: str) -> dict:
     """The implied values of `uuid` in `version` (spec 5.9): empty when the element or its values are absent."""
     row = element_of(version, uuid)
     return dict(row.implied or {}) if row else {}
+
+
+def _current(version: Version, model: type[models.Model]) -> models.QuerySet:
+    """The rows of `model` that are current in `version`. Looked up through `VersionElement.current_id` (spec 6.2)."""
+    ids = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(model), current_id__isnull=False
+    ).values("current_id")
+    return model.objects.filter(pk__in=ids)
+
+
+def model_element(version: Version, name: str) -> ModelElement | None:
+    """The model of `version` with the URL key `name`: its short name, the last segment of the element name (as the URLs
+    give it). A full name matches too.
+    """
+    if not name:
+        return None
+    return _current(version, ModelElement).filter(Q(name=name) | Q(name__endswith=f"/{name}")).first()
+
+
+def property_element(version: Version, model_uuid: str, name: str) -> PropertyElement | None:
+    """The property of the model `model_uuid` with that name."""
+    return _current(version, PropertyElement).filter(model_uuid=model_uuid, name=name).first()
+
+
+def enum_element(version: Version, name: str) -> EnumElement | None:
+    """The named enum list of the dataset of `version` (spec 6.9): its uuid is `enum_uuid(header uuid, name)`."""
+    from vitrina.structure.services import enum_uuid  # services imports this module
+
+    header = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
+    ).first()
+    if header is None or not name:
+        return None
+    return element_child(version, EnumElement, enum_uuid(header.uuid, name))
+
+
+def enum_item_element(version: Version, list_uuid: str, item_uuid: str) -> EnumItemElement | None:
+    """The item `item_uuid` of the list `list_uuid`. An inline item has no name, so its uuid is its key (spec 6.9)."""
+    item = element_child(version, EnumItemElement, item_uuid)
+    return item if item is not None and item.enum_uuid == list_uuid else None
+
+
+def scope_element(version: Version, model_uuid: str, name: str) -> ModelScopeElement | None:
+    """The scope of the model `model_uuid` with that name (its `ref`, spec 6.9)."""
+    return _current(version, ModelScopeElement).filter(model_uuid=model_uuid, name=name).first()
+
+
+def param_element(version: Version, owner_uuid: str, name: str) -> ParamElement | None:
+    """The param of the owner `owner_uuid` (the dataset header, a model or a resource) with that name."""
+    return _current(version, ParamElement).filter(owner_uuid=owner_uuid, name=name).first()
+
+
+def distribution_element(version: Version, name: str) -> DistributionElement | None:
+    """The resource (distribution) of `version` with that name, unique within a version (spec 6.2)."""
+    return _current(version, DistributionElement).filter(name=name).first()

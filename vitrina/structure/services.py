@@ -324,6 +324,8 @@ def _share_elements(parent: Version, draft: Version) -> None:
         "version_id",
         "element_type_id",
         "uuid",
+        "name",
+        "parent_uuid",
         "current_id",
         "previous_id",
         "change",
@@ -334,7 +336,8 @@ def _share_elements(parent: Version, draft: Version) -> None:
     )
     sql = (
         f"INSERT INTO {table} ({', '.join(quote(column) for column in columns)}) "
-        f"SELECT %s, element_type_id, uuid, current_id, current_id, NULL, NULL, origin_id, {quote('index')}, implied "
+        f"SELECT %s, element_type_id, uuid, name, parent_uuid, current_id, current_id, NULL, NULL, origin_id, "
+        f"{quote('index')}, implied "
         f"FROM {table} WHERE version_id = %s AND current_id IS NOT NULL"
     )
     with connection.cursor() as cursor:
@@ -652,6 +655,12 @@ def _store_translations(element: models.Model, texts: Mapping[str, Mapping[str, 
             row.delete()
 
 
+def _copies(element: models.Model) -> dict[str, str]:
+    """The `VersionElement` copies of the element's name, and of its parent link for a scope (spec 6.2, 6.9)."""
+    parent = element.model_uuid if isinstance(element, ModelScopeElement) else ""
+    return {"name": element.name or "", "parent_uuid": parent}
+
+
 def _element_row(version: Version, uuid: str) -> VersionElement:
     """The row of `uuid` in the draft, locked for the write. A deleted element has a row too."""
     row = VersionElement.objects.select_for_update().filter(version=version, uuid=uuid).first()
@@ -818,6 +827,7 @@ def add_element(
             kind=ChangeKind.MINOR,
             origin=version,
             index=index,
+            **_copies(element),
         )
         _mark_changed(version)
     return row
@@ -852,6 +862,8 @@ def edit_element(version: Version, uuid: str, values: Mapping[str, Any], index: 
                 setattr(current, name, value)
             current.save()
             _store_translations(current, texts)
+        for field, value in _copies(current).items():
+            setattr(row, field, value)
         _recompute(row)
         row.save()
         _mark_changed(version)

@@ -976,6 +976,9 @@ class VersionElement(models.Model):
     )
     element_type = models.ForeignKey(ContentType, models.PROTECT, verbose_name=_("Elemento tipas"))
     uuid = models.CharField(_("Id"), max_length=255)
+    # Copies of the element's name and parent link, for the name constraints (spec 6.2). The writers keep them.
+    name = models.CharField(_("Vardas"), max_length=400, blank=True, default="")
+    parent_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="")
     current_id = models.PositiveBigIntegerField(_("Dabartinio elemento id"), null=True, blank=True)
     previous_id = models.PositiveBigIntegerField(_("Ankstesnio elemento id"), null=True, blank=True)
     current = GenericForeignKey("element_type", "current_id")
@@ -994,6 +997,8 @@ class VersionElement(models.Model):
     class Meta:
         db_table = "version_element"
         verbose_name = _("Versijos elementas")
+        # The name constraints of distributions and scopes are partial indexes, made by migration 0053: their predicate
+        # needs the content type ids, which the model cannot know.
         constraints = [
             models.UniqueConstraint(fields=["version", "uuid"], name="version_element_unique_uuid"),
             models.UniqueConstraint(

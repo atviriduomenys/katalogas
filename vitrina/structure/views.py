@@ -119,6 +119,7 @@ from vitrina.structure.services import (
     delete_element,
     edit_element,
     enum_uuid,
+    inline_item_values,
     release_draft,
     version_changes,
 )
@@ -1851,6 +1852,7 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
             context["parent_links"][url] = self.property.title or self.property.name
         return context
 
+    @transaction.atomic
     def form_valid(self, form):
         legacy_prop = _legacy_row_or_404(self.metadata_version, Property, self.property.uuid).object
         self.object: EnumItem = form.save()
@@ -1885,6 +1887,20 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
             if self.should_reset_to_default_status(old_metadata, metadata):
                 metadata.status = Status.objects.filter(is_default=True).first()
             metadata.save()
+            edit_element(
+                self.metadata_version,
+                self.item.uuid,
+                inline_item_values(
+                    prepare=metadata.prepare,
+                    source=metadata.source,
+                    access=metadata.access,
+                    visibility=metadata.visibility,
+                    status=metadata.status,
+                    eli=metadata.eli,
+                    title=metadata.title,
+                    description=metadata.description,
+                ),
+            )
         # Save history
         legacy_prop.save()
 
@@ -1971,11 +1987,13 @@ class EnumDeleteView(PermissionRequiredMixin, DeleteView):
             context["parent_links"][url] = self.property.title or self.property.name
         return context
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
         success_url = self.get_success_url()
         legacy_prop = _legacy_row_or_404(self.metadata_version, Property, self.property.uuid).object
         self.object.delete()
+        delete_element(self.metadata_version, self.item.uuid)
 
         # Save history
         legacy_prop.save()
@@ -3710,6 +3728,8 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
         kwargs = super().get_form_kwargs()
         kwargs["dataset"] = self.dataset
         kwargs["user"] = self.request.user
+        kwargs["version"] = self.metadata_version
+        kwargs["model_uuid"] = self.model_obj.uuid
         return kwargs
 
 
@@ -3760,6 +3780,9 @@ class ModelScopeUpdateView(_ModelScopeMixin, UpdateView):
         kwargs = super().get_form_kwargs()
         kwargs["dataset"] = self.dataset
         kwargs["user"] = self.request.user
+        kwargs["version"] = self.metadata_version
+        kwargs["model_uuid"] = self.model_obj.uuid
+        kwargs["current"] = self.scope.name
         if self.object is None:  # no legacy row: the form shows the scope row (D-008)
             kwargs["initial"] = {
                 "ref": self.scope.ref,
@@ -3769,6 +3792,7 @@ class ModelScopeUpdateView(_ModelScopeMixin, UpdateView):
             }
         return kwargs
 
+    @transaction.atomic
     def form_valid(self, form) -> HttpResponse:
         self.object: Metadata = form.save(commit=False)
         if not self.object.title:
@@ -3778,6 +3802,18 @@ class ModelScopeUpdateView(_ModelScopeMixin, UpdateView):
         else:
             self.object.prepare_ast = ""
         self.object.save()
+        language = get_language() or settings.LANGUAGE_CODE
+        edit_element(
+            self.metadata_version,
+            self.scope.uuid,
+            {
+                "name": self.object.ref,
+                "ref": self.object.ref,
+                "prepare": self.object.prepare,
+                "title": {language: self.object.title},
+                "description": {language: self.object.description or ""},
+            },
+        )
         return redirect(self._model_url())
 
 
@@ -3810,7 +3846,9 @@ class ModelScopeDeleteView(_ModelScopeMixin, DeleteView):
 
     def form_valid(self, form) -> HttpResponse:
         model = self.object.model
-        response = super().form_valid(form)
+        with transaction.atomic():
+            response = super().form_valid(form)
+            delete_element(self.metadata_version, self.scope.uuid)
         if model is not None:
             model.save()
         return response

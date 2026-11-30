@@ -852,7 +852,6 @@ def add_inline_enum_item(
     `access` and `visibility` are the legacy integers, stored as the element strings. The new item has no index until the
     manifest is rendered, so it is listed last.
     """
-    language = get_language() or settings.LANGUAGE_CODE
     list_uuid = enum_uuid(owner_uuid, "")
     list_values = {"name": "", "owner_uuid": owner_uuid}
     list_row = VersionElement.objects.filter(version=version, uuid=list_uuid).first()
@@ -865,8 +864,39 @@ def add_inline_enum_item(
         "uri": "",
         "enum_uuid": list_uuid,
         "ref": "",
-        "source": source or "",
+        **inline_item_values(
+            prepare=prepare,
+            source=source,
+            access=access,
+            visibility=visibility,
+            status=status,
+            eli=eli,
+            title=title,
+            description=description,
+        ),
+    }
+    return add_element(version, EnumItemElement, values, element_uuid=item_uuid)
+
+
+def inline_item_values(
+    *,
+    prepare: str | None,
+    source: str | None,
+    access: Any,
+    visibility: Any,
+    status: Status | None,
+    eli: str | None,
+    title: str | None,
+    description: str | None,
+) -> dict[str, Any]:
+    """The element values of an inline enum item, as the add and the change write them (spec 6.9, D-012, D-013).
+
+    `access` and `visibility` are the legacy integers, stored as the element strings. The text is in the active language.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    return {
         "prepare": prepare or "",
+        "source": source or "",
         "status": status.codename if status else "",
         "access": _get_access(_int_or_none(access)),
         "visibility": _get_visibility(_int_or_none(visibility)),
@@ -874,7 +904,6 @@ def add_inline_enum_item(
         "title": {language: title or ""},
         "description": {language: description or ""},
     }
-    return add_element(version, EnumItemElement, values, element_uuid=item_uuid)
 
 
 def _int_or_none(value: Any) -> int | None:

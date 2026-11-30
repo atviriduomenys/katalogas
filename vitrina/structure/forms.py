@@ -37,6 +37,7 @@ from vitrina.structure.element_reads import (
     param_lines,
     prefix_is_known,
     property_elements,
+    scope_element,
     visibility_level,
 )
 from vitrina.structure.helpers import is_time_unit, is_si_unit
@@ -1589,10 +1590,23 @@ class ModelScopeForm(forms.ModelForm):
             "description",
         )
 
-    def __init__(self, user: User | AnonymousUser, dataset: Dataset, *args, **kwargs):
+    def __init__(
+        self,
+        user: User | AnonymousUser,
+        dataset: Dataset,
+        *args,
+        version=None,
+        model_uuid: str = "",
+        current: str = "",
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
+        # The scope names of the model in `version` are unique (spec 6.2): `current` is the name the scope has now.
+        self.version = version
+        self.model_uuid = model_uuid
+        self.current = current
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "property-form"
@@ -1629,6 +1643,8 @@ class ModelScopeForm(forms.ModelForm):
                 )
             elif not ref.isascii():
                 raise ValidationError(_("Kodiniame pavadinime gali būti naudojamos tik lotyniškos raidės."))
+            elif self.version is not None and ref != self.current and scope_element(self.version, self.model_uuid, ref):
+                raise ValidationError(_("Šiame modelyje jau yra leidimas su tokiu kodiniu pavadinimu."))
         return ref
 
 

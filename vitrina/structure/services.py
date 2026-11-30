@@ -71,6 +71,7 @@ from vitrina.structure.models import (
     PrefixElement,
     ModelScopeElement,
     DistributionElement,
+    StructureComment,
     Version,
     VersionStatus,
     MetadataVersion,
@@ -112,6 +113,15 @@ BASE_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://data.gov.lt/katalogas/b
 
 def base_element_uuid(owner_uuid: str, base_uuid: str) -> str:
     return str(uuid.uuid5(BASE_NAMESPACE, json.dumps([owner_uuid, base_uuid])))
+
+
+# The namespace of structure comment uuids (spec 6.2, task 35-0-1). A comment's uuid is its parent's uuid and its
+# position under the parent (decision 1 of task 35-0-1, until decided), so it is the same in every import of a manifest.
+COMMENT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://data.gov.lt/katalogas/comment")
+
+
+def comment_uuid(parent_uuid: str, position: int) -> str:
+    return str(uuid.uuid5(COMMENT_NAMESPACE, json.dumps([parent_uuid, position])))
 
 
 class _ProvisionalIndex:
@@ -1176,6 +1186,8 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 metadata_version,
                 existing_comments=existing_dataset_comments,
                 metadata_cache=metadata_cache,
+                parent_uuid=metadata.uuid,
+                parent_model=DatasetHeader,
             )
             _load_models(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
             _link_distributions(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
@@ -1196,6 +1208,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
             version=metadata_version, element_type=header_type, current_id__isnull=False
         )
         for row in stale.exclude(uuid__in=loaded_headers):
+            _remove_comment_rows(metadata_version, row.uuid, set())
             delete_element(metadata_version, row.uuid)
 
 
@@ -1747,6 +1760,9 @@ def _load_models(
                 metadata_version,
                 existing_comments=existing_comments_by_object_id.get(model.pk, []),
                 metadata_cache=local_cache,
+                parent_uuid=metadata.uuid,
+                parent_model=ModelElement,
+                index=index,
             )
             _load_params(
                 dataset,
@@ -1792,6 +1808,7 @@ def _load_models(
         _remove_param_rows(metadata_version, row.uuid, set(), set())
         _remove_base_rows(metadata_version, row.uuid)
         _remove_scope_rows(metadata_version, row.uuid, set())
+        _remove_comment_rows(metadata_version, row.uuid, set())
         delete_element(metadata_version, row.uuid)
     # A property of a model that is gone, or no longer in the import, is removed with it, and so are its enums (spec 6.2).
     stale = VersionElement.objects.filter(
@@ -1801,6 +1818,7 @@ def _load_models(
     ).exclude(uuid__in=loaded_property_uuids)
     for row in list(stale):
         _remove_enum_rows(metadata_version, row.uuid, set(), set())
+        _remove_comment_rows(metadata_version, row.uuid, set())
         delete_element(metadata_version, row.uuid)
 
 
@@ -2031,6 +2049,9 @@ def _load_properties(
                 metadata_version,
                 existing_comments=existing_comments_by_object_id.get(prop.pk, []),
                 metadata_cache=local_cache,
+                parent_uuid=metadata.uuid,
+                parent_model=PropertyElement,
+                index=index,
             )
             loaded_uuids.add(
                 _load_property_element(metadata_version, meta, metadata.uuid, model_uuid, first_index + order)
@@ -2229,7 +2250,16 @@ def _load_comments(
     metadata_version: Version,
     existing_comments: list[Comment] | None = None,
     metadata_cache: MetadataCache = None,
+    *,
+    parent_uuid: str = "",
+    parent_model: type[models.Model] | None = None,
+    index: _ProvisionalIndex | None = None,
 ) -> None:
+    """Writes the comments of `obj`: the `Comment` and `Metadata` rows, and the `StructureComment` rows (spec 6.2).
+
+    `parent_uuid` and `parent_model` are the element the comments are under. A dataset or manifest comment is not a row
+    of the document (spec 6.9), so it has no `index`.
+    """
     ct = ContentType.objects.get_for_model(obj)
     sys_user = _get_sys_user()
 
@@ -2263,6 +2293,7 @@ def _load_comments(
         local_cache = {}
 
     loaded_comments = []
+    loaded_uuids: set[str] = set()
 
     for order, meta in enumerate(comments, 1):
         comment = Comment(
@@ -2272,9 +2303,15 @@ def _load_comments(
             type=Comment.STRUCTURE,
             body=meta.description if meta.description else "",
         )
+        # The `id` cell is not the identity of a comment: its position under the parent is (spec 6.9).
+        meta.id = None
         comment, metadata = _create_or_update_metadata(
             dataset, meta, comment, order, metadata_version=metadata_version, metadata_cache=local_cache
         )
+        uuid_ = comment_uuid(parent_uuid, order)
+        metadata.uuid = uuid_
+        metadata.save(update_fields=["uuid"])
+        loaded_uuids.add(_load_comment_element(metadata_version, meta, uuid_, parent_uuid, parent_model, index))
         loaded_comments.append(comment)
         _create_errors(meta.errors, comment)
 
@@ -2283,6 +2320,56 @@ def _load_comments(
     removed_comment_ids = existing_comment_ids - loaded_comment_ids
     if removed_comment_ids:
         Comment.objects.filter(pk__in=removed_comment_ids).delete()
+    _remove_comment_rows(metadata_version, parent_uuid, loaded_uuids)
+
+
+def _load_comment_element(
+    version: Version,
+    meta: struct.Comment,
+    uuid_: str,
+    parent_uuid: str,
+    parent_model: type[models.Model] | None,
+    index: _ProvisionalIndex | None,
+) -> str:
+    """Writes the comment row of `version` from the manifest row `meta` (spec 6.2, task 35-0-1).
+
+    The text goes in the language the import runs in, as `_load_model_element`. `index` is None for a dataset or
+    manifest comment, which is not a row of the document. Returns the uuid of the row.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    status = _get_status(meta.status)
+    values = {
+        "uri": meta.uri or "",
+        "parent_uuid": parent_uuid,
+        "parent_element_type_id": ContentType.objects.get_for_model(parent_model).pk if parent_model else None,
+        "ref": meta.ref or "",
+        "source": meta.source or "",
+        "prepare": meta.prepare or "",
+        "level_given": meta.level_given,
+        "status": status.codename if status else "",
+        "access": _get_access(_parse_access(meta.access)),
+        "title": {language: meta.title or ""},
+        "description": {language: meta.description or ""},
+    }
+    position = index.take() if index is not None else None
+    existing = VersionElement.objects.filter(version=version, uuid=uuid_).first()
+    if existing is None:
+        add_element(version, StructureComment, values, index=position, element_uuid=uuid_)
+    else:
+        if existing.current_id is None:
+            # A comment the draft removed comes back as its parent variation, as the restore rule gives (spec 6.3).
+            VersionElement.objects.filter(pk=existing.pk).update(current_id=existing.previous_id)
+        row = edit_element(version, uuid_, values, index=position)
+        if row.index != position:
+            reorder(version, uuid_, position)
+    return uuid_
+
+
+def _remove_comment_rows(version: Version, parent_uuid: str, keep: set[str]) -> None:
+    """Removes the comment rows of the parent `parent_uuid` in `version`, but those in `keep` (spec 6.2, 35-0-1)."""
+    for row in _current_rows(version, StructureComment, StructureComment.objects.filter(parent_uuid=parent_uuid)):
+        if row.uuid not in keep:
+            delete_element(version, row.uuid)
 
 
 def _clean_errors(obj: models.Model):
@@ -2628,6 +2715,9 @@ def _link_resource_distributions(
             metadata_version,
             existing_comments=distribution_comments_by_object_id.get(distribution.pk, []),
             metadata_cache=metadata_cache,
+            parent_uuid=metadata.uuid,
+            parent_model=DistributionElement,
+            index=index,
         )
         _link_models_to_distribution(
             dataset, resource_meta, distribution, metadata_version, metadata_cache=metadata_cache
@@ -2699,6 +2789,7 @@ def _remove_stale_distribution_rows(dataset: Dataset, version: Version, loaded: 
     )
     for row in _current_rows(version, DistributionElement, DistributionElement.objects.all()):
         if row.uuid not in kept:
+            _remove_comment_rows(version, row.uuid, set())
             delete_element(version, row.uuid)
 
 
@@ -2926,6 +3017,7 @@ def _link_base(
                 base, metadata = _create_or_update_metadata(
                     dataset, meta, base, metadata_version=metadata_version, metadata_cache=metadata_cache
                 )
+                element_uuid = _load_base_element(metadata_version, meta, metadata.uuid, model_uuid, index)
                 existing_comments = None
                 if existing_base_comments_by_object_id is not None:
                     existing_comments = existing_base_comments_by_object_id.get(base.pk)
@@ -2936,8 +3028,10 @@ def _link_base(
                     metadata_version,
                     existing_comments=existing_comments,
                     metadata_cache=metadata_cache,
+                    parent_uuid=element_uuid,
+                    parent_model=BaseElement,
+                    index=index,
                 )
-                element_uuid = _load_base_element(metadata_version, meta, metadata.uuid, model_uuid, index)
                 _remove_base_rows(metadata_version, model_uuid, keep=element_uuid)
 
                 model.base = base
@@ -3017,6 +3111,7 @@ def _remove_base_rows(version: Version, model_uuid: str, keep: str | None = None
     """
     for row in _current_rows(version, BaseElement, BaseElement.objects.filter(model_uuid=model_uuid)):
         if row.uuid != keep:
+            _remove_comment_rows(version, row.uuid, set())
             delete_element(version, row.uuid)
 
 
@@ -3937,27 +4032,27 @@ def _comments_to_tabular(obj: models.Model) -> Generator:
         Prefetch("metadata", queryset=Metadata.objects.all().order_by("order"))
     )
     first = True
-    comments_list = list(comments)
-    for comment in comments_list:
-        if meta := comment.metadata.first():
-            yield to_row(
-                DATASET,
-                {
-                    "id": meta.uuid,
-                    "type": "comment" if first else "",
-                    "ref": meta.ref,
-                    "source": meta.source,
-                    "prepare": meta.prepare,
-                    "level": meta.level_given,
-                    "status": _get_title(meta.status),
-                    "visibility": _get_visibility(meta.visibility),
-                    "access": _get_access(meta.access),
-                    "uri": meta.uri,
-                    "title": meta.title,
-                    "description": meta.description,
-                },
-            )
-            first = False
+    # The manifest order: the database order of the comments is not defined.
+    metas = [meta for comment in comments if (meta := comment.metadata.first())]
+    for meta in sorted(metas, key=lambda meta: (meta.order is None, meta.order or 0, meta.pk)):
+        yield to_row(
+            DATASET,
+            {
+                "id": meta.uuid,
+                "type": "comment" if first else "",
+                "ref": meta.ref,
+                "source": meta.source,
+                "prepare": meta.prepare,
+                "level": meta.level_given,
+                "status": _get_title(meta.status),
+                "visibility": _get_visibility(meta.visibility),
+                "access": _get_access(meta.access),
+                "uri": meta.uri,
+                "title": meta.title,
+                "description": meta.description,
+            },
+        )
+        first = False
 
 
 def _base_to_tabular(base: Base, version: Version | None = None) -> Generator:

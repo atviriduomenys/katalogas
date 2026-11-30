@@ -21,7 +21,8 @@ TRANSLATED_FIELDS = frozenset({"title", "description"})
 MAJOR_FIELDS = frozenset({"name", "type", "type_args", "ref", "uri"})
 
 # A link to the owning element: a change moves the element to another parent (6.7). `prefix_uuid` is open (6.9).
-PARENT_LINK_FIELDS = frozenset({"model_uuid", "enum_uuid", "param_uuid"})
+# `parent_uuid` and `parent_element_type_id` are the parent of a structure comment (task 35-0-1).
+PARENT_LINK_FIELDS = frozenset({"model_uuid", "enum_uuid", "param_uuid", "parent_uuid", "parent_element_type_id"})
 
 # Boolean fields: only false (or unset) becoming true is MAJOR (6.7).
 TIGHTENED_FIELDS = frozenset({"required", "unique"})

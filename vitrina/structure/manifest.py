@@ -2,8 +2,8 @@
 
 Elements are numbered in the order of the CSV that `datasets_to_tabular` writes, so that `copy(doc, "csv")` gives
 the same table. The header, the prefixes, the models, the bases, the scopes, the properties, the enum items, the param
-items and the resources are read from `VersionElement`; the comments are still read from `Metadata` until task 35-0-1.
-The index of each such row is the number written here (spec 6.5, 6.9).
+items, the resources and the comments are read from `VersionElement`. The index of each such row is the number
+written here (spec 6.5, 6.9).
 """
 
 from __future__ import annotations
@@ -14,12 +14,10 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import F
 from django.utils.translation import get_language
 
-from vitrina.comments.models import Comment
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.models import (
-    Base,
     BaseElement,
     DatasetHeader,
     DistributionElement,
@@ -35,6 +33,7 @@ from vitrina.structure.models import (
     Property,
     PropertyElement,
     PropertyList,
+    StructureComment,
     Version,
     VersionElement,
     VersionStatus,
@@ -348,7 +347,7 @@ class _Renderer:
                 self.indexed.append((row, self.index))
             self._params(meta.uuid, ref)
             # Comments need an element to hang on, so a resource without its own metadata has none.
-            self._comments(distribution, ref)
+            self._comments(meta.uuid, DistributionElement, ref)
         return ref
 
     def _resource_row(self, uuid: str) -> VersionElement | None:
@@ -368,8 +367,8 @@ class _Renderer:
         )
         return rows.order_by(F("index").asc(nulls_last=True), "pk").first()
 
-    def _base(self, row: VersionElement, legacy: Base | None, dataset: Ref) -> Ref:
-        """The base row of a model, from `BaseElement`. Its comments still come from the legacy `Base` (spec 6.9)."""
+    def _base(self, row: VersionElement, dataset: Ref) -> Ref:
+        """The base row of a model, from `BaseElement`, with its comments (spec 6.2, task 31, 35-0-1)."""
         element = row.current
         ref = self._add(
             "base",
@@ -378,14 +377,13 @@ class _Renderer:
             {"id": element.uuid, "ref": element.ref},
         )
         self.indexed.append((row, self.index))
-        if legacy is not None:
-            self._comments(legacy, ref)
+        self._comments(row.uuid, BaseElement, ref)
         return ref
 
     def _models(self, dataset: Ref) -> None:
         """The model rows of the version, in index order. The model's content is read from `ModelElement` and its base
-        from `BaseElement`. Its links and children (resource, properties, params, scopes, comments) still come from the
-        legacy `Model` row of the same uuid, until their tasks move them (spec 6.9)."""
+        from `BaseElement`. Its links and children (resource, properties, params, scopes) still come from the legacy
+        `Model` row of the same uuid, until their tasks move them (spec 6.9)."""
         legacy = self._legacy_models()
         rows = VersionElement.objects.filter(
             version=self.version,
@@ -408,7 +406,7 @@ class _Renderer:
             key = (base_row.current.name, base_row.current.ref) if base_row is not None else None
             # Consecutive models with the same base share one base row, as the table writes it (spec 6.5).
             if key != base_key:
-                base_ref = self._base(base_row, model.base, dataset) if base_row is not None else None
+                base_ref = self._base(base_row, dataset) if base_row is not None else None
                 base_key = key
 
             ref = self._add(
@@ -437,7 +435,7 @@ class _Renderer:
             if base_ref is not None:
                 # The model's `base` key is the path of its base element (spec 6.9).
                 self.elements["model"][ref[1]]["base"] = base_ref[1]
-            self._comments(model, ref)
+            self._comments(row.uuid, ModelElement, ref)
             self._params(row.uuid, ref)
             self._scopes(row.uuid, ref)
             self._properties(model, ref, row.uuid)
@@ -468,8 +466,8 @@ class _Renderer:
             self.indexed.append((row, self.index))
 
     def _properties(self, model: Model, model_ref: Ref, model_uuid: str) -> None:
-        """The property rows of the model, in index order. The content is read from `PropertyElement`; the enums, comments
-        and property list of a reference still come from the legacy `Property` row of the same uuid (spec 6.9)."""
+        """The property rows of the model, in index order. The content is read from `PropertyElement`; the enums and the
+        property list of a reference still come from the legacy `Property` row of the same uuid (spec 6.9)."""
         legacy = self._legacy_properties(model)
         variations = PropertyElement.objects.filter(model_uuid=model_uuid).values("pk")
         rows = VersionElement.objects.filter(
@@ -507,7 +505,7 @@ class _Renderer:
             )
             self.indexed.append((row, self.index))
             refs[element.name] = ref
-            self._comments(prop, ref)
+            self._comments(row.uuid, PropertyElement, ref)
             self._enums(row.uuid, ref, named=False)
 
     def _legacy_properties(self, model: Model) -> dict[str, Property]:
@@ -518,30 +516,32 @@ class _Renderer:
                 found[meta.uuid] = prop
         return found
 
-    def _comments(self, obj: Any, owner: Ref) -> None:
-        comments = Comment.objects.filter(content_type=_ct(obj), object_id=obj.pk, type=Comment.STRUCTURE)
-        number = 0
-        for comment in comments:
-            if meta := self._first(comment.metadata):
-                number += 1
-                self._add(
-                    "comment",
-                    f"{owner[1]}/#{number}",
-                    owner,
-                    {
-                        "id": meta.uuid,
-                        "ref": meta.ref,
-                        "source": meta.source,
-                        "prepare": meta.prepare,
-                        "level": meta.level_given,
-                        "status": _status(meta.status),
-                        "visibility": _visibility(meta.visibility),
-                        "access": _access(meta.access),
-                        "uri": meta.uri,
-                        "title": meta.title,
-                        "description": meta.description,
-                    },
-                )
+    def _comments(self, owner_uuid: str, owner_model: type, owner: Ref) -> None:
+        """The comments under an element, in index order (spec 6.2, task 35-0-1). They are read from `StructureComment`.
+
+        `visibility` is not stored: the reader gives none to a comment (spec 6.9), so it is not written.
+        """
+        comments = StructureComment.objects.filter(parent_uuid=owner_uuid, parent_element_type=_ct(owner_model))
+        for number, row in enumerate(self._rows(StructureComment, comments), 1):
+            element = row.current
+            self._add(
+                "comment",
+                f"{owner[1]}/#{number}",
+                owner,
+                {
+                    "id": element.uuid,
+                    "ref": element.ref,
+                    "source": element.source,
+                    "prepare": element.prepare,
+                    "level": element.level_given,
+                    "status": element.status,
+                    "access": element.access,
+                    "uri": element.uri,
+                    "title": element.safe_translation_getter("title", any_language=True) or "",
+                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                },
+            )
+            self.indexed.append((row, self.index))
 
     # Helpers
 
@@ -613,16 +613,3 @@ def _access(value: int | None) -> str:
         Metadata.PUBLIC: "public",
         Metadata.OPEN: "open",
     }.get(value, "")
-
-
-def _visibility(value: int | None) -> str:
-    return {
-        Metadata.PRIVATE: "private",
-        Metadata.PROTECTED: "protected",
-        Metadata.PACKAGE: "package",
-        Metadata.VISIBILITY_PUBLIC: "public",
-    }.get(value, "")
-
-
-def _status(status: Any) -> str:
-    return "" if status is None else status.codename

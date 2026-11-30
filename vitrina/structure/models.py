@@ -929,6 +929,41 @@ class DistributionElement(Element, TranslatableModel):
         verbose_name = _("Pateikties elementas")
 
 
+class StructureComment(Element, TranslatableModel):
+    """The structure comment of a version, stored per variation (spec 6.2, task 35-0-1). Values are the CSV strings, as
+    ModelElement.
+
+    `parent_uuid` and `parent_element_type` are the parent link: the uuid of the element above the comment in the
+    manifest and its element kind, resolved in a version through `VersionElement.uuid`. A dataset comment's parent is
+    the dataset header; a manifest comment has none (`""` and null). `status` is the default status when the cell is
+    empty, as the export has always written it. `visibility` is not stored: the reader gives none to a comment
+    (spec 6.9). Comments of enums are not stored at all (spec 6.9).
+    """
+
+    translations = TranslatedFields(
+        title=models.TextField(_("Pavadinimas"), blank=True, default=""),
+        description=models.TextField(_("Aprašymas"), blank=True, default=""),
+    )
+    parent_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
+    parent_element_type = models.ForeignKey(
+        ContentType,
+        models.PROTECT,
+        null=True,
+        blank=True,
+        verbose_name=_("Elemento tipas"),
+    )
+    level_given = models.IntegerField(_("Duotas brandos lygis"), null=True, blank=True)
+    ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
+    source = models.CharField(_("Šaltinis"), max_length=255, blank=True, default="")
+    prepare = models.CharField(_("Formulė"), max_length=255, blank=True, default="")
+    status = models.CharField(_("Būsena"), max_length=255, blank=True, default="")
+    access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "structure_comment"
+        verbose_name = _("Struktūros komentaro elementas")
+
+
 class VersionElement(models.Model):
     """One row per element per version (spec 6.2). `current` and `previous` point to the concrete child tables."""
 

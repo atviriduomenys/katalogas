@@ -1518,7 +1518,6 @@ class PublishForm(forms.ModelForm):
 
 class ModelScopeForm(forms.ModelForm):
     dataset_id = forms.IntegerField(widget=forms.HiddenInput)
-    model_id = forms.IntegerField(widget=forms.HiddenInput)
     ref = forms.CharField(
         label=_("Kodinis pavadinimas"),
         help_text=_("Savybė nurodanti duomenų lauko pavadinimą, modelio atributas. DSA: `ref`"),
@@ -1567,17 +1566,15 @@ class ModelScopeForm(forms.ModelForm):
             "description",
         )
 
-    def __init__(self, user: User | AnonymousUser, model: Model, *args, **kwargs):
+    def __init__(self, user: User | AnonymousUser, dataset: Dataset, *args, **kwargs):
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
-        self.model = model
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "property-form"
         self.helper.layout = Layout(
             Field("dataset_id"),
-            Field("model_id"),
             Field("ref"),
             Field("prepare"),
             Field("eli"),
@@ -1590,8 +1587,7 @@ class ModelScopeForm(forms.ModelForm):
             ),
         )
 
-        self.initial["dataset_id"] = self.model.dataset.pk
-        self.initial["model_id"] = self.model.pk
+        self.initial["dataset_id"] = dataset.pk
 
     def clean_ref(self) -> str:
         ref = self.cleaned_data.get("ref")

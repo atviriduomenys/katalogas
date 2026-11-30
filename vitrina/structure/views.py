@@ -17,7 +17,7 @@ from django.contrib.auth.mixins import PermissionRequiredMixin, LoginRequiredMix
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.db import IntegrityError
-from django.db.models import Func, F, Value, TextField, Max
+from django.db.models import Func, F, Value, TextField
 from django.forms import BaseForm
 from django.http import Http404, HttpRequest, JsonResponse, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
@@ -76,7 +76,7 @@ from vitrina.structure.models import (
     ManifestState,
 )
 from vitrina.structure.models import Version as _Version
-from vitrina.structure.element_reads import element_child, property_elements, property_enum
+from vitrina.structure.element_reads import element_child, property_elements, property_enum, visibility_level
 from vitrina.structure.element_rows import (
     ModelRow,
     PropertyRow,
@@ -1585,9 +1585,39 @@ class DatasetStructureExportOpenAPIView(DatasetStructureMixin, PermissionRequire
 
 
 def _element_uuid(obj) -> str | None:
-    """The uuid of a legacy structure object, from its `Metadata`. Until the views read the element keys (35-1-02e)."""
+    """The uuid of a legacy structure object, from its `Metadata`. Kept for EnumUpdateView (35-1-02f deletes it)."""
     metadata = obj.metadata.first()
     return metadata.uuid if metadata else None
+
+
+def _legacy_metadata(version: _Version, model_cls: type, element_uuid: str) -> Metadata | None:
+    """The legacy `Metadata` row of an element in `version`: the form instance and the writes that stay legacy (D-008)."""
+    return Metadata.objects.filter(
+        metadata_version=version,
+        content_type=ContentType.objects.get_for_model(model_cls),
+        uuid=element_uuid,
+    ).first()
+
+
+def _legacy_row_or_404(version: _Version, model_cls: type, element_uuid: str) -> Metadata:
+    """The legacy row of a write (D-008): a missing row is a 404, never a new one."""
+    if (row := _legacy_metadata(version, model_cls, element_uuid)) is None:
+        raise Http404("No legacy row for the element.")
+    return row
+
+
+def _model_url(version: _Version, model_name: str) -> str:
+    return reverse("model-structure", args=[version.dataset_id, version.pk, model_name])
+
+
+def _property_url(version: _Version, model_name: str, prop_name: str) -> str:
+    return reverse("property-structure", args=[version.dataset_id, version.pk, model_name, prop_name])
+
+
+def _is_visible(visibility: str | None, allowed: set[int]) -> bool:
+    """The element's visibility (a string) is one the user may view, or none."""
+    level = visibility_level(visibility)
+    return level is None or level in allowed
 
 
 class EnumCreateView(PermissionRequiredMixin, CreateView):
@@ -1596,45 +1626,31 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
     template_name = "base_form.html"
 
     dataset: Dataset
-    model_obj: Model
-    property: Property
-    enum: Enum
+    model_obj: ModelRow
+    property: PropertyRow
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
-        model_name = kwargs.get("model")
-        self.model_obj = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.dataset, metadata_version=self.metadata_version)
-            .first()
-        )
+        self.model_obj = model_row_named(self.metadata_version, kwargs.get("model"))
         if not self.model_obj:
             raise Http404("No Model matches the given query.")
-        prop_name = kwargs.get("prop")
-        self.property = get_object_or_404(
-            Property, model=self.model_obj, metadata__name=prop_name, metadata_version=self.metadata_version
+        self.property = property_row(
+            self.metadata_version, self.model_obj.uuid, self.model_obj.name, kwargs.get("prop")
         )
+        if not self.property:
+            raise Http404("No Property matches the given query.")
         if self.metadata_version and not self.metadata_version.is_draft():
             messages.error(request, _("Negalima kurti naujos reikšmės, kai versijos būsena nėra juodraštis."))
             return redirect(self.property.get_absolute_url())
 
-        if (metadata := self.property.metadata.first()) and metadata.type not in TYPE_CHECKER_MAP:
+        if self.property.type not in TYPE_CHECKER_MAP:
             error_msg = _('Reikšmių duomenų lauko tipui "{metadata_type}" kurti negalima').format(
-                metadata_type=metadata.type
+                metadata_type=self.property.type
             )
             messages.error(request, error_msg)
             return redirect(self.property.get_absolute_url())
 
-        self.enum = self.property.enums.first()
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
@@ -1643,7 +1659,7 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["version"] = self.metadata_version
-        kwargs["prop_uuid"] = _element_uuid(self.property)
+        kwargs["prop_uuid"] = self.property.uuid
         kwargs["user"] = self.request.user
         return kwargs
 
@@ -1672,14 +1688,15 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
         return context
 
     def form_valid(self, form):
+        legacy_prop = _legacy_row_or_404(self.metadata_version, Property, self.property.uuid).object
         self.object: EnumItem = form.save(commit=False)
         self.object.metadata_version_id = self.metadata_version.pk
-        if self.enum:
-            self.object.enum = self.enum
+        if enum := legacy_prop.enums.first():
+            self.object.enum = enum
         else:
             self.object.enum = Enum.objects.create(
                 content_type=ContentType.objects.get_for_model(Property),
-                object_id=self.property.pk,
+                object_id=legacy_prop.pk,
                 name="",
                 metadata_version_id=self.metadata_version.pk,
             )
@@ -1710,7 +1727,7 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
         )
 
         # Save history
-        self.property.save()
+        legacy_prop.save()
 
         return redirect(self.property.get_absolute_url())
 
@@ -1960,13 +1977,10 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
     form_class = ModelCreateForm
 
     dataset: Dataset
-    models: List[Model]
+    models: List[ModelRow]
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
-        allowed_visibility_model = get_allowed_visibilities(self.request.user, self.dataset, Action.STRUCTURE)
-        visibility_filter = Q(metadata__visibility__in=allowed_visibility_model) | Q(metadata__visibility__isnull=True)
-
         version_id = kwargs.get("version_id")
         if version_id is not None:
             self.metadata_version = get_object_or_404(
@@ -1981,19 +1995,14 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
             messages.error(request, _("Negalima kurti naujo modelio, kai versijos būsena nėra juodraštis."))
             return redirect(self.dataset.get_absolute_url())
 
-        # Filter by version?
-        if has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset):
-            self.models = (
-                Model.objects.filter(dataset=self.dataset, metadata_version=self.metadata_version)
-                .filter(visibility_filter)
-                .order_by("metadata__name")
-            )
+        allowed_visibility_model = get_allowed_visibilities(self.request.user, self.dataset, Action.STRUCTURE)
+        if self.metadata_version is None:
+            self.models = []
         else:
-            self.models = (
-                Model.objects.annotate(access=Max("model_properties__metadata__access"))
-                .filter(dataset=self.dataset, access__gte=Metadata.PUBLIC, metadata_version=self.metadata_version)
-                .filter(visibility_filter)
-                .order_by("metadata__name")
+            self.models = shown_model_rows(
+                self.metadata_version,
+                allowed_visibility_model,
+                public_only=not has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset),
             )
         return super().dispatch(request, *args, **kwargs)
 
@@ -2069,7 +2078,7 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
         model.update_level()
         self.dataset.update_level()
 
-        return redirect(model.get_absolute_url())
+        return redirect(_model_url(self.metadata_version, self.object.name.split("/")[-1]))
 
     def get_context_data(self, **kwargs):
         structure_title = (
@@ -2106,24 +2115,15 @@ class ModelDeleteView(LoginRequiredMixin, View):
 
     def post(self, request, pk, version_id, model):
         dataset = get_object_or_404(Dataset, pk=pk)
-        metadata_version = get_object_or_404(_Version, pk=version_id)
+        metadata_version = get_object_or_404(_Version, pk=version_id, dataset=dataset)
         if not has_perm(request.user, Action.STRUCTURE, Dataset, dataset):
             return JsonResponse({"error": "Permission denied"}, status=403)
         if metadata_version and not metadata_version.is_draft():
             return JsonResponse({"error": "Permission denied"}, status=403)
-        model_obj = get_object_or_404(
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            ).filter(model_name=model, dataset=dataset, metadata_version=metadata_version)
-        )
-
-        model_obj.delete()
+        model_row = model_row_named(metadata_version, model)
+        if model_row is None:
+            raise Http404("No Model matches the given query.")
+        _legacy_row_or_404(metadata_version, Model, model_row.uuid).object.delete()
         return JsonResponse({"success": True})
 
 
@@ -2133,7 +2133,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
     form_class = ModelUpdateForm
 
     dataset: Dataset
-    model_obj: Model
+    model_obj: ModelRow
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
@@ -2144,29 +2144,12 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
         return super().dispatch(request, *args, **kwargs)
 
     def get_object(self, queryset=None):
-        model_name = self.kwargs.get("model")
-
         allowed_vis = get_allowed_visibilities(self.request.user, self.dataset, Action.STRUCTURE)
-        visibility_filter = Q(metadata__visibility__in=allowed_vis) | Q(metadata__visibility__isnull=True)
-
-        self.model_obj = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.dataset, metadata_version=self.metadata_version)
-            .filter(visibility_filter)
-            .first()
-        )
-        if not self.model_obj:
+        self.model_obj = model_row_named(self.metadata_version, self.kwargs.get("model"))
+        if self.model_obj is None or not _is_visible(self.model_obj.element.visibility, allowed_vis):
             raise Http404("No Model matches the given query.")
-        metadata = self.model_obj.metadata.first()
-        if not metadata:
+        metadata = _legacy_metadata(self.metadata_version, Model, self.model_obj.uuid)
+        if metadata is None and self.request.method == "POST":
             raise Http404("No Model matches the given query.")
         return metadata
 
@@ -2298,7 +2281,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
             self.object.status = Status.objects.filter(is_default=True).first()
         self.object.save()
 
-        return redirect(model.get_absolute_url())
+        return redirect(_model_url(self.metadata_version, self.object.name.split("/")[-1]))
 
     def get_breadcrumbs(self) -> List[Crumb]:
         structure_title = (
@@ -2325,7 +2308,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
         context["current_title"] = _("Modelio redagavimas")
         context["page_title"] = build_page_title_context(
             dataset=self.dataset,
-            model=self.object.object,
+            model=self.model_obj,
             language_code=self.request.LANGUAGE_CODE,
         )
         return context
@@ -2335,7 +2318,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
         kwargs["dataset"] = self.dataset
         kwargs["metadata_version"] = self.metadata_version
         kwargs["user"] = self.request.user
-        kwargs["model_uuid"] = self.object.uuid
+        kwargs["model_uuid"] = self.model_obj.uuid
         return kwargs
 
     @staticmethod
@@ -2359,29 +2342,14 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
     form_class = PropertyForm
 
     dataset: Dataset
-    model_obj: Model
+    model_obj: ModelRow
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
-        model_name = self.kwargs.get("model")
         allowed_visibility_model = get_allowed_visibilities(self.request.user, self.dataset, Action.STRUCTURE)
-        visibility_filter = Q(metadata__visibility__in=allowed_visibility_model) | Q(metadata__visibility__isnull=True)
-        self.model_obj = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.dataset, metadata_version=self.metadata_version)
-            .filter(visibility_filter)
-            .first()
-        )
-        if not self.model_obj:
+        self.model_obj = model_row_named(self.metadata_version, self.kwargs.get("model"))
+        if self.model_obj is None or not _is_visible(self.model_obj.element.visibility, allowed_visibility_model):
             raise Http404("No Model matches the given query.")
         if self.metadata_version and not self.metadata_version.is_draft():
             messages.error(request, _("Negalima kurti naujo duomenų lauko, kai versijos būsena nėra juodraštis."))
@@ -2392,9 +2360,10 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     def form_valid(self, form):
+        legacy_model = _legacy_row_or_404(self.metadata_version, Model, self.model_obj.uuid).object
         self.object: Metadata = form.save(commit=False)
         self.object.metadata_version = self.metadata_version
-        prop = Property.objects.create(model=self.model_obj, metadata_version=self.metadata_version)
+        prop = Property.objects.create(model=legacy_model, metadata_version=self.metadata_version)
         self.object.metadata_version = self.metadata_version
         self.object.uuid = str(uuid.uuid4())
         self.object.object = prop
@@ -2427,10 +2396,10 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
             self.object.status = Status.objects.filter(is_default=True).first()
         self.object.save()
 
-        self.model_obj.update_level()
+        legacy_model.update_level()
         self.dataset.update_level()
 
-        return redirect(prop.get_absolute_url())
+        return redirect(_property_url(self.metadata_version, self.model_obj.name, self.object.name))
 
     def get_breadcrumbs(self) -> List[Crumb]:
         crumbs = self.dataset_hierarchy(dataset=self.dataset)
@@ -2460,7 +2429,7 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["metadata_version"] = self.metadata_version
-        kwargs["model_uuid"] = _element_uuid(self.model_obj)
+        kwargs["model_uuid"] = self.model_obj.uuid
         kwargs["user"] = self.request.user
         return kwargs
 
@@ -2471,55 +2440,32 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
     form_class = PropertyForm
 
     dataset: Dataset
-    model_obj: Model
-    property: Property
+    model_obj: ModelRow
+    prop_row: PropertyRow
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
-        model_name = kwargs.get("model")
         allowed_visibility_model = get_allowed_visibilities(self.request.user, self.dataset, Action.VIEW)
-        visibility_filter_model = Q(metadata__visibility__in=allowed_visibility_model) | Q(
-            metadata__visibility__isnull=True
-        )
         allowed_visibility_property = get_allowed_visibilities(
             self.request.user, self.dataset, Action.VIEW, model_class=Property
         )
-        visibility_filter_property = Q(metadata__visibility__in=allowed_visibility_property) | Q(
-            metadata__visibility__isnull=True
-        )
-
-        self.model_obj = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.dataset, metadata_version=self.metadata_version)
-            .filter(visibility_filter_model)
-            .first()
-        )
-        if not self.model_obj:
+        self.model_obj = model_row_named(self.metadata_version, kwargs.get("model"))
+        if self.model_obj is None or not _is_visible(self.model_obj.element.visibility, allowed_visibility_model):
             raise Http404("No Model matches the given query.")
         if self.metadata_version and not self.metadata_version.is_draft():
             messages.error(request, _("Negalima redaguoti naujo duomenų lauko, kai versijos būsena nėra juodraštis."))
             return redirect(self.model_obj.get_absolute_url())
-        prop_name = kwargs.get("prop")
-        self.property = get_object_or_404(
-            Property.objects.filter(visibility_filter_property),
-            model=self.model_obj,
-            metadata__name=prop_name,
-            metadata_version=self.metadata_version,
+        self.prop_row = property_row(
+            self.metadata_version, self.model_obj.uuid, self.model_obj.name, kwargs.get("prop")
         )
+        if self.prop_row is None or not _is_visible(self.prop_row.element.visibility, allowed_visibility_property):
+            raise Http404("No Property matches the given query.")
         return super().dispatch(request, *args, **kwargs)
 
     def get_object(self, queryset=None):
-        metadata = self.property.metadata.first()
-        if not metadata:
+        metadata = _legacy_metadata(self.metadata_version, Property, self.prop_row.uuid)
+        if metadata is None and self.request.method == "POST":
             raise Http404("No Property matches the given query.")
         return metadata
 
@@ -2577,11 +2523,11 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
             self.object.status = Status.objects.filter(is_default=True).first()
         self.object.save()
 
-        self.model_obj.update_level()
+        prop.model.update_level()
         self.dataset.update_level()
         prop.save()
 
-        return redirect(prop.get_absolute_url())
+        return redirect(_property_url(self.metadata_version, self.model_obj.name, self.object.name))
 
     def get_breadcrumbs(self) -> List[Crumb]:
         structure_title = (
@@ -2609,12 +2555,10 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
                 ),
             )
         )
-        prop_url = getattr(self.property, "get_absolute_url", None)
-        prop_url = prop_url() if callable(prop_url) else None
         crumbs.append(
             Crumb(
-                title=self.property.title or self.property.name,
-                url=prop_url,
+                title=self.prop_row.title or self.prop_row.name,
+                url=self.prop_row.get_absolute_url(),
             )
         )
         crumbs.append(Crumb(title=_("Redaguoti"), url=None, is_current=True))
@@ -2625,8 +2569,8 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
         context["current_title"] = _("Duomenų lauko redagavimas")
         context["page_title"] = build_page_title_context(
             dataset=self.dataset,
-            model=self.object.object,
-            prop=self.property,
+            model=self.model_obj,
+            prop=self.prop_row,
             language_code=self.request.LANGUAGE_CODE,
         )
         return context
@@ -2634,8 +2578,8 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["metadata_version"] = self.metadata_version
-        kwargs["model_uuid"] = _element_uuid(self.model_obj)
-        kwargs["property_uuid"] = self.object.uuid
+        kwargs["model_uuid"] = self.model_obj.uuid
+        kwargs["property_uuid"] = self.prop_row.uuid
         kwargs["user"] = self.request.user
         return kwargs
 
@@ -3564,30 +3508,14 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
     form_class = ModelScopeForm
 
     dataset: Dataset
-    model_obj: Model
+    model_obj: ModelRow
 
     def dispatch(self, request, *args, **kwargs) -> HttpResponse:
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
-        model_name = self.kwargs.get("model")
         allowed_visibility_model = get_allowed_visibilities(self.request.user, self.dataset, Action.STRUCTURE)
-        visibility_filter = Q(metadata__visibility__in=allowed_visibility_model) | Q(metadata__visibility__isnull=True)
-
-        self.model_obj = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=self.dataset, metadata_version=self.metadata_version)
-            .filter(visibility_filter)
-            .first()
-        )
-        if not self.model_obj:
+        self.model_obj = model_row_named(self.metadata_version, self.kwargs.get("model"))
+        if self.model_obj is None or not _is_visible(self.model_obj.element.visibility, allowed_visibility_model):
             raise Http404("No Model matches the given query.")
         if self.metadata_version and not self.metadata_version.is_draft():
             messages.error(request, _("Negalima kurti naujo duomenų lauko, kai versijos būsena nėra juodraštis."))
@@ -3598,9 +3526,10 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     def form_valid(self, form) -> HttpResponse:
+        legacy_model = _legacy_row_or_404(self.metadata_version, Model, self.model_obj.uuid).object
         self.object: Metadata = form.save(commit=False)
         self.object.metadata_version = self.metadata_version
-        model_scope = ModelScope.objects.create(model=self.model_obj, metadata_version=self.metadata_version)
+        model_scope = ModelScope.objects.create(model=legacy_model, metadata_version=self.metadata_version)
         self.object.metadata_version = self.metadata_version
         self.object.uuid = str(uuid.uuid4())
         self.object.object = model_scope
@@ -3614,7 +3543,7 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
 
         self.object.save()
 
-        self.model_obj.update_level()
+        legacy_model.update_level()
         self.dataset.update_level()
 
         return redirect(self.model_obj.get_absolute_url())
@@ -3646,7 +3575,7 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
 
     def get_form_kwargs(self) -> dict[str, Any]:
         kwargs = super().get_form_kwargs()
-        kwargs["model"] = self.model_obj
+        kwargs["dataset"] = self.dataset
         kwargs["user"] = self.request.user
         return kwargs
 
@@ -3683,7 +3612,7 @@ class ModelScopeUpdateView(PermissionRequiredMixin, UpdateView):
 
     def get_form_kwargs(self) -> dict[str, Any]:
         kwargs = super().get_form_kwargs()
-        kwargs["model"] = self.model_obj
+        kwargs["dataset"] = self.dataset
         kwargs["user"] = self.request.user
         return kwargs
 

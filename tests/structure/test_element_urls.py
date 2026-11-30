@@ -15,11 +15,15 @@ from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
 from tests.structure.test_element_rows import add_element, add_model, add_property
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from tests.structure.test_param_element import _resource_with_param
 from vitrina.datasets.factories import DatasetFactory
+from vitrina.resources.factories import DatasetDistributionFactory
+from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import (
     DatasetHeader,
+    DistributionElement,
     Enum,
     EnumElement,
     EnumItem,
@@ -28,6 +32,10 @@ from vitrina.structure.models import (
     Model,
     ModelElement,
     ModelScope,
+    Param,
+    ParamElement,
+    ParamItem,
+    ParamItemElement,
     ModelScopeElement,
     Property,
     PropertyElement,
@@ -35,7 +43,8 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.structure.element_rows import model_row_named
-from vitrina.structure.services import create_draft, enum_uuid
+from vitrina.structure import element_reads
+from vitrina.structure.services import create_draft, enum_uuid, param_line_values, param_uuid, write_param
 from vitrina.users.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -868,3 +877,356 @@ class TestBasePropertyRoutes:
         html = app.get(_model_page(version, "Child")).text
 
         assert _base_url(version, "Child", "other", "inherit") not in html
+
+
+def _param_version(slug: str, *lines: dict) -> Version:
+    """A draft with the resource `case` and its param `result`, with `lines` (as element rows, with its legacy rows)."""
+    return _import(_dataset(_name(slug)), _csv(_name(slug), rows=_resource_with_param("case", "result", *lines)))
+
+
+def _param_legacy_rows_removed(version: Version) -> None:
+    """Removes the legacy param rows of the version: `Param`, `ParamItem` and their `Metadata`. The resource row stays."""
+    Metadata.objects.filter(
+        metadata_version=version, content_type=ContentType.objects.get_for_model(ParamItem)
+    ).delete()
+    ParamItem.objects.filter(metadata_version=version).delete()
+    Param.objects.filter(metadata_version=version).delete()
+
+
+def _distribution_uuid(version: Version) -> str:
+    return VersionElement.objects.get(
+        version=version,
+        element_type=ContentType.objects.get_for_model(DistributionElement),
+        current_id__isnull=False,
+    ).uuid
+
+
+def _param_element(version: Version, name: str) -> ParamElement | None:
+    return element_reads.param_element(version, _distribution_uuid(version), name)
+
+
+def _param_uuid(version: Version, name: str) -> str:
+    return param_uuid(_distribution_uuid(version), name)
+
+
+def _line_rows(version: Version, param: str) -> list[VersionElement]:
+    """The current item rows of the param `param` (a uuid), in index order, as the manifest reads them."""
+    rows = VersionElement.objects.filter(
+        version=version,
+        element_type=ContentType.objects.get_for_model(ParamItemElement),
+        current_id__isnull=False,
+    ).order_by("index", "pk")
+    return [row for row in rows if row.current.param_uuid == param]
+
+
+def _line_prepares(version: Version, name: str) -> list[str]:
+    return [row.current.prepare for row in _line_rows(version, _param_uuid(version, name))]
+
+
+def _line_titles(version: Version, name: str) -> list[str]:
+    return [
+        row.current.safe_translation_getter("title", any_language=True) or ""
+        for row in _line_rows(version, _param_uuid(version, name))
+    ]
+
+
+class TestParamRoutes:
+    """The param routes are keyed by the distribution name and the param name (spec 6.9, "Element URL keys")."""
+
+    def test_param_routes_are_keyed_by_the_distribution_and_the_param_names(self):
+        version = _param_version("url-param-keys", {"prepare": '"ONE"'})
+        base = f"/datasets/{version.dataset_id}/versions/{version.pk}/resource/case/params/"
+
+        assert reverse("param-create", args=[version.dataset_id, version.pk, "case"]) == base + "add/"
+        assert (
+            reverse("param-update", args=[version.dataset_id, version.pk, "case", "result"]) == base + "result/change/"
+        )
+        assert (
+            reverse("param-delete", args=[version.dataset_id, version.pk, "case", "result"]) == base + "result/delete/"
+        )
+
+    def test_no_dataset_or_model_param_route_is_left(self):
+        patterns = [pattern for _name_, pattern in _all_patterns(get_resolver().url_patterns)]
+
+        assert not [pattern for pattern in patterns if "params/<int:" in pattern]
+        assert not [pattern for pattern in patterns if pattern.startswith("datasets/<int:pk>/params/")]
+
+    def test_no_route_of_the_element_key_table_has_an_int_converter_for_an_element_key(self):
+        routes = dict(_all_patterns(get_resolver().url_patterns))
+        table = (
+            "enum-update",
+            "enum-delete",
+            "enum-named-update",
+            "enum-named-delete",
+            "model-scope-detail",
+            "model-scope-update",
+            "model-scope-delete",
+            "base-property-create",
+            "base-property-delete",
+            "param-create",
+            "param-update",
+            "param-delete",
+        )
+
+        for name in table:
+            converters = set(re.findall(r"<int:(\w+)>", routes[name]))
+            assert converters <= {"pk", "version_id"}, (name, routes[name])
+
+    def test_change_resolves_the_param_element_with_no_legacy_row(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-element-only", {"prepare": '"ONE"'}, {"prepare": '"TWO"'})
+        _param_legacy_rows_removed(version)
+
+        url = reverse("param-update", args=[version.dataset_id, version.pk, "case", "result"])
+        form = app.get(url).forms["param-form"]
+
+        assert form["name"].value == "result"
+        assert form["prepare"].value == '"ONE"\n"TWO"'
+        assert Param.objects.filter(metadata_version=version).count() == 0
+        assert (
+            Metadata.objects.filter(
+                metadata_version=version, content_type=ContentType.objects.get_for_model(ParamItem)
+            ).count()
+            == 0
+        )
+
+    def test_change_of_a_param_the_distribution_does_not_have_is_404(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-unknown", {"prepare": '"ONE"'})
+
+        url = reverse("param-update", args=[version.dataset_id, version.pk, "case", "other"])
+
+        assert app.get(url, expect_errors=True).status_code == 404
+
+
+class TestParamLines:
+    """The param form saves each non-empty line as one `ParamItemElement`, in order (spec 6.9; task 35-1-02f, transitional)."""
+
+    def test_a_param_with_three_lines_saves_in_order_and_the_form_shows_them_back(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-lines", {"prepare": '"ONE"'})
+        url = reverse("param-update", args=[version.dataset_id, version.pk, "case", "result"])
+        form = app.get(url).forms["param-form"]
+        form["prepare"] = '"ONE"\n\n"TWO"\n"THREE"\n'
+
+        resp = form.submit()
+
+        assert resp.status_code == 302
+        assert _line_prepares(version, "result") == ['"ONE"', '"TWO"', '"THREE"']
+        assert app.get(url).forms["param-form"]["prepare"].value == '"ONE"\n"TWO"\n"THREE"'
+
+    def test_saving_keeps_the_uuid_of_each_line_that_stays(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-uuids", {"prepare": '"ONE"'}, {"prepare": '"TWO"'})
+        before = [row.uuid for row in _line_rows(version, _param_uuid(version, "result"))]
+        form = app.get(reverse("param-update", args=[version.dataset_id, version.pk, "case", "result"])).forms[
+            "param-form"
+        ]
+        form["prepare"] = '"ONE"\n"TWO"\n"THREE"'
+
+        form.submit()
+
+        after = [row.uuid for row in _line_rows(version, _param_uuid(version, "result"))]
+        assert after[:2] == before
+        assert len(after) == 3
+
+    def test_the_form_title_is_the_first_line_title_and_a_save_leaves_later_lines_their_own(self, app: DjangoTestApp):
+        """Guard for D-015: the form's title goes to the first line only (passes on the current code)."""
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version(
+            "url-param-titles",
+            {"prepare": '"A"', "title": "a"},
+            {"prepare": '"B"', "title": "b"},
+            {"prepare": '"C"', "title": "c"},
+        )
+        url = reverse("param-update", args=[version.dataset_id, version.pk, "case", "result"])
+        form = app.get(url).forms["param-form"]
+        assert form["title"].value == "a"
+        form["title"] = "z"
+        form.submit()
+
+        assert _line_titles(version, "result") == ["z", "b", "c"]
+
+        form = app.get(url).forms["param-form"]
+        form["prepare"] = '"A"\n"B"\n"C"\n"D"'
+        form.submit()
+
+        assert _line_titles(version, "result") == ["z", "b", "c", ""]
+
+    def test_removed_lines_are_deleted_with_their_rows(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-remove", {"prepare": '"ONE"'}, {"prepare": '"TWO"'}, {"prepare": '"THREE"'})
+        two, three = (row.uuid for row in _line_rows(version, _param_uuid(version, "result"))[1:])
+        form = app.get(reverse("param-update", args=[version.dataset_id, version.pk, "case", "result"])).forms[
+            "param-form"
+        ]
+        form["prepare"] = '"ONE"'
+
+        form.submit()
+
+        assert _line_prepares(version, "result") == ['"ONE"']
+        assert not VersionElement.objects.filter(
+            version=version, uuid__in=[two, three], current_id__isnull=False
+        ).exists()
+
+    def test_a_line_that_does_not_parse_is_a_form_error_and_changes_nothing(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-bad", {"prepare": '"ONE"'})
+        form = app.get(reverse("param-update", args=[version.dataset_id, version.pk, "case", "result"])).forms[
+            "param-form"
+        ]
+        form["prepare"] = '"ONE"\n"TWO" +'
+
+        resp = form.submit()
+
+        assert "prepare" in resp.context["form"].errors
+        assert _line_prepares(version, "result") == ['"ONE"']
+
+    def test_a_save_writes_no_legacy_row(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-no-legacy", {"prepare": '"ONE"'})
+        _param_legacy_rows_removed(version)
+        form = app.get(reverse("param-update", args=[version.dataset_id, version.pk, "case", "result"])).forms[
+            "param-form"
+        ]
+        form["prepare"] = '"ONE"\n"TWO"'
+
+        form.submit()
+
+        assert _line_prepares(version, "result") == ['"ONE"', '"TWO"']
+        assert Param.objects.filter(metadata_version=version).count() == 0
+        assert not Metadata.objects.filter(
+            metadata_version=version, content_type=ContentType.objects.get_for_model(ParamItem)
+        ).exists()
+
+
+class TestParamCreateDeleteRename:
+    def test_create_writes_the_param_element_owned_by_the_distribution_and_one_row_per_line(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-create", {"prepare": '"ONE"'})
+        url = reverse("param-create", args=[version.dataset_id, version.pk, "case"])
+        form = app.get(url).forms["param-form"]
+        form["name"] = "other"
+        form["prepare"] = '"A"\n"B"'
+        form["title"] = "Other"
+
+        resp = form.submit()
+
+        assert resp.status_code == 302
+        element = _param_element(version, "other")
+        assert element is not None
+        assert element.owner_uuid == _distribution_uuid(version)
+        assert _line_prepares(version, "other") == ['"A"', '"B"']
+        assert {row.current.name for row in _line_rows(version, _param_uuid(version, "other"))} == {"other"}
+
+    def test_create_of_a_name_the_distribution_has_is_a_form_error(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-create-dup", {"prepare": '"ONE"'})
+        form = app.get(reverse("param-create", args=[version.dataset_id, version.pk, "case"])).forms["param-form"]
+        form["name"] = "result"
+        form["prepare"] = '"X"'
+
+        resp = form.submit()
+
+        assert "name" in resp.context["form"].errors
+        assert _line_prepares(version, "result") == ['"ONE"']
+
+    def test_rename_moves_the_param_and_its_lines_to_the_new_name(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-rename", {"prepare": '"ONE"'}, {"prepare": '"TWO"'})
+        lines = [row.uuid for row in _line_rows(version, _param_uuid(version, "result"))]
+        form = app.get(reverse("param-update", args=[version.dataset_id, version.pk, "case", "result"])).forms[
+            "param-form"
+        ]
+        form["name"] = "renamed"
+
+        form.submit()
+
+        assert _param_element(version, "result") is None
+        assert _param_element(version, "renamed") is not None
+        assert [row.uuid for row in _line_rows(version, _param_uuid(version, "renamed"))] == lines
+        assert _line_prepares(version, "renamed") == ['"ONE"', '"TWO"']
+
+    def test_delete_removes_the_param_and_its_lines(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-delete", {"prepare": '"ONE"'}, {"prepare": '"TWO"'})
+
+        resp = app.post(reverse("param-delete", args=[version.dataset_id, version.pk, "case", "result"]))
+
+        assert resp.status_code == 302
+        assert _param_element(version, "result") is None
+        assert _line_rows(version, _param_uuid(version, "result")) == []
+
+    def test_a_released_version_gets_no_param_write(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-released", {"prepare": '"ONE"'})
+        Version.objects.filter(pk=version.pk).update(draft=False, status=VersionStatus.PRE_RELEASE)
+
+        app.post(reverse("param-delete", args=[version.dataset_id, version.pk, "case", "result"]))
+
+        assert _param_element(version, "result") is not None
+
+
+class TestResourcePageParams:
+    """The resource page lists the params of its element, with their lines, and links them by the new routes (spec 6.9, D-014)."""
+
+    def _page_version(self, slug: str) -> Version:
+        version = _param_version(slug, {"prepare": '"ONE"'})
+        _param_legacy_rows_removed(version)
+        write_param(
+            version,
+            _distribution_uuid(version),
+            "result",
+            param_line_values(['"ONE"', '"TWO"', '"THREE"'], title="Rezultatas"),
+            param=_param_uuid(version, "result"),
+        )
+        return version
+
+    def _distribution(self, version: Version) -> DatasetDistribution:
+        return DatasetDistribution.objects.get(dataset_id=version.dataset_id, metadata_version=version)
+
+    def test_the_page_lists_the_lines_of_a_saved_param_in_order_with_the_new_links(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = self._page_version("url-page-lines")
+        distribution = self._distribution(version)
+        distribution.is_parameterized = True
+        distribution.save()
+
+        page = app.get(distribution.get_absolute_url())
+        text = page.html.get_text()
+
+        assert text.index('"ONE"') < text.index('"TWO"') < text.index('"THREE"')
+        base = f"/datasets/{version.dataset_id}/versions/{version.pk}/resource/case/params/"
+        assert page.html.find("a", href=base + "result/change/") is not None
+        assert page.html.find("form", action=base + "result/delete/") is not None
+        assert page.html.find("a", href=base + "add/") is not None
+        assert not re.search(r"/params/\d", page.text)
+
+    def test_the_page_reads_no_legacy_param_row(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = self._page_version("url-page-no-legacy")
+        distribution = self._distribution(version)
+        distribution.is_parameterized = True
+        distribution.save()
+        before = (
+            Param.objects.filter(metadata_version=version).count(),
+            Metadata.objects.filter(metadata_version=version).count(),
+        )
+
+        app.get(distribution.get_absolute_url())
+
+        after = (
+            Param.objects.filter(metadata_version=version).count(),
+            Metadata.objects.filter(metadata_version=version).count(),
+        )
+        assert before[0] == 0
+        assert after == before
+
+    def test_a_resource_with_no_version_renders_with_no_param_link(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        distribution = DatasetDistributionFactory(is_parameterized=True, metadata_version=None)
+
+        resp = app.get(distribution.get_absolute_url())
+
+        assert resp.status_code == 200
+        assert "Naujas parametras" not in resp.text

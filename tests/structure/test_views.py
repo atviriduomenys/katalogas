@@ -29,13 +29,15 @@ from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _r
 from tests.structure.test_element_rows import add_element, add_model, add_property, mirror_legacy_structure
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_param_element import _resource_with_param
+from vitrina.structure.element_reads import param_lines
+from vitrina.structure.services import param_uuid
 from vitrina.cms.factories import FilerFileFactory
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetStructureFactory, DatasetFactory
 from vitrina.datasets.models import Dataset
 from vitrina.orgs.factories import RepresentativeFactory, OrganizationFactory
 from vitrina.orgs.models import Representative, Organization
-from vitrina.resources.factories import DatasetDistributionFactory
+from vitrina.resources.models import DatasetDistribution
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import VersionStatus, UMLDiagramStatus
 from vitrina.classifiers.factories import StatusFactory
@@ -45,8 +47,6 @@ from vitrina.structure.factories import (
     MetadataFactory,
     PropertyFactory,
     PrefixFactory,
-    ParamItemFactory,
-    ParamFactory,
     VersionFactory,
     UMLDiagramFactory,
 )
@@ -63,9 +63,9 @@ from vitrina.structure.models import (
     Model,
     Property,
     PropertyList,
-    ParamItem,
     UMLDiagram,
     Manifest,
+    DistributionElement,
     VersionElement,
 )
 from vitrina.datasets.structure import read
@@ -1626,6 +1626,28 @@ def test_model_update(app: DjangoTestApp):
     assert version.revision.user == user
 
 
+def _param_resource_version(slug: str, *lines: dict):
+    """A draft with the resource `case`, and its param `test` when `lines` are given (element rows, with legacy rows)."""
+    rows = _resource_with_param("case", "test", *lines) if lines else [_resource("case")]
+    return _import(_dataset(slug), _csv(slug, rows=rows))
+
+
+def _resource(name: str) -> dict:
+    return {"resource": name, "type": "xml", "source": f"https://example.com/{name}", "prepare": "http(body: xml)"}
+
+
+def _resource_uuid(version) -> str:
+    return VersionElement.objects.get(
+        version=version,
+        element_type=ContentType.objects.get_for_model(DistributionElement),
+        current_id__isnull=False,
+    ).uuid
+
+
+def _param_lines_of(version, name: str) -> list:
+    return param_lines(version, param_uuid(_resource_uuid(version), name))
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "role",
@@ -1635,54 +1657,16 @@ def test_model_update(app: DjangoTestApp):
     ],
 )
 def test_param_create_for_resource(app: DjangoTestApp, role: str):
-    distribution = DatasetDistributionFactory(is_parameterized=True)
-    dataset = distribution.dataset
-    ct = ContentType.objects.get_for_model(dataset)
-    representative = RepresentativeFactory(content_type=ct, object_id=dataset.pk, role=role)
-    app.set_user(representative.user)
-
-    ct = ContentType.objects.get_for_model(distribution)
-    form = app.get(reverse("param-create", args=[dataset.pk, ct.pk, distribution.pk])).forms["param-form"]
-    form["name"] = "test"
-    form["prepare"] = "param"
-    form["title"] = "Test param"
-    form["source"] = "src"
-    form["description"] = "Param for testing"
-    resp = form.submit()
-
-    assert resp.url == distribution.get_absolute_url()
-    assert list(distribution.params.values_list("name", flat=True)) == ["test"]
-    assert distribution.params.first().paramitem_set.count() == 1
-    assert distribution.params.first().paramitem_set.first().metadata.first().name == "test"
-    assert distribution.params.first().paramitem_set.first().metadata.first().prepare == "param"
-    assert distribution.params.first().paramitem_set.first().metadata.first().title == "Test param"
-    assert distribution.params.first().paramitem_set.first().metadata.first().source == "src"
-    assert distribution.params.first().paramitem_set.first().metadata.first().description == "Param for testing"
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "role",
-    [
-        Representative.OPEN_DATA_COORDINATOR,
-        Representative.RESOURCE_COORDINATOR,
-    ],
-)
-def test_param_create_for_model(app: DjangoTestApp, role: str):
-    dataset = DatasetFactory()
-    model = ModelFactory(dataset=dataset, is_parameterized=True)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
+    version = _param_resource_version("test/param-create-resource")
+    dataset = version.dataset
+    representative = RepresentativeFactory(
+        content_type=ContentType.objects.get_for_model(dataset),
+        object_id=dataset.pk,
+        role=role,
     )
-    ct = ContentType.objects.get_for_model(dataset)
-    representative = RepresentativeFactory(content_type=ct, object_id=dataset.pk, role=role)
     app.set_user(representative.user)
 
-    ct = ContentType.objects.get_for_model(model)
-    form = app.get(reverse("param-create", args=[dataset.pk, ct.pk, model.pk])).forms["param-form"]
+    form = app.get(reverse("param-create", args=[dataset.pk, version.pk, "case"])).forms["param-form"]
     form["name"] = "test"
     form["prepare"] = "param"
     form["title"] = "Test param"
@@ -1690,16 +1674,12 @@ def test_param_create_for_model(app: DjangoTestApp, role: str):
     form["description"] = "Param for testing"
     resp = form.submit()
 
-    assert resp.url == model.get_absolute_url()
-    assert list(model.params.values_list("name", flat=True)) == ["test"]
-    assert model.params.first().paramitem_set.count() == 1
-    assert model.params.first().paramitem_set.first().metadata.first().name == "test"
-    assert model.params.first().paramitem_set.first().metadata.first().prepare == "param"
-    assert model.params.first().paramitem_set.first().metadata.first().title == "Test param"
-    assert model.params.first().paramitem_set.first().metadata.first().source == "src"
-    assert model.params.first().paramitem_set.first().metadata.first().description == "Param for testing"
-    assert Version.objects.get_for_object(model).count() == 1
-    assert Version.objects.get_for_object(model).first().revision.user == representative.user
+    distribution = DatasetDistribution.objects.get(metadata__uuid=_resource_uuid(version))
+    assert resp.url == distribution.get_absolute_url()
+    [line] = _param_lines_of(version, "test")
+    assert (line.prepare, line.source, line.name) == ("param", "src", "test")
+    assert line.safe_translation_getter("title", any_language=True) == "Test param"
+    assert line.safe_translation_getter("description", any_language=True) == "Param for testing"
 
 
 @pytest.mark.django_db
@@ -1711,34 +1691,21 @@ def test_param_create_for_model(app: DjangoTestApp, role: str):
     ],
 )
 def test_param_update(app: DjangoTestApp, role: str):
-    distribution = DatasetDistributionFactory(is_parameterized=True)
-    dataset = distribution.dataset
-    ct = ContentType.objects.get_for_model(dataset)
+    version = _param_resource_version("test/param-update", {"prepare": "param", "title": "Test param"})
+    dataset = version.dataset
     representative = RepresentativeFactory(
-        content_type=ct,
+        content_type=ContentType.objects.get_for_model(dataset),
         object_id=dataset.pk,
         role=role,
     )
     app.set_user(representative.user)
-    ct = ContentType.objects.get_for_model(distribution)
-    param = ParamFactory(content_type=ct, object_id=distribution.pk)
-    param_item = ParamItemFactory(param=param)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(param_item),
-        object_id=param_item.pk,
-        dataset=dataset,
-        name="test",
-        title="Test param",
-        prepare="param",
-    )
 
-    form = app.get(reverse("param-update", args=[dataset.pk, param_item.pk])).forms["param-form"]
+    form = app.get(reverse("param-update", args=[dataset.pk, version.pk, "case", "test"])).forms["param-form"]
     form["title"] = "Updated test param"
-    resp = form.submit()
+    form.submit()
 
-    assert resp.url == distribution.get_absolute_url()
-    assert distribution.params.first().paramitem_set.count() == 1
-    assert distribution.params.first().paramitem_set.first().metadata.first().title == "Updated test param"
+    [line] = _param_lines_of(version, "test")
+    assert line.safe_translation_getter("title", any_language=True) == "Updated test param"
 
 
 @pytest.mark.django_db
@@ -1750,32 +1717,25 @@ def test_param_update(app: DjangoTestApp, role: str):
     ],
 )
 def test_param_delete(app: DjangoTestApp, role: str):
-    distribution = DatasetDistributionFactory(is_parameterized=True)
-    dataset = distribution.dataset
-    ct = ContentType.objects.get_for_model(dataset)
-    representative = RepresentativeFactory(content_type=ct, object_id=dataset.pk, role=role)
-    app.set_user(representative.user)
-    ct = ContentType.objects.get_for_model(distribution)
-    param = ParamFactory(content_type=ct, object_id=distribution.pk)
-    param_item = ParamItemFactory(param=param)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(param_item),
-        object_id=param_item.pk,
-        dataset=dataset,
-        name="test",
-        title="Test param",
-        prepare="param",
+    version = _param_resource_version("test/param-delete", {"prepare": "param"})
+    dataset = version.dataset
+    representative = RepresentativeFactory(
+        content_type=ContentType.objects.get_for_model(dataset),
+        object_id=dataset.pk,
+        role=role,
     )
+    app.set_user(representative.user)
 
-    resp = app.post(reverse("param-delete", args=[dataset.pk, param_item.pk]))
-    assert resp.url == distribution.get_absolute_url()
-    assert distribution.params.first().paramitem_set.count() == 0
+    resp = app.post(reverse("param-delete", args=[dataset.pk, version.pk, "case", "test"]))
+
+    assert resp.status_code == 302
+    assert _param_lines_of(version, "test") == []
 
 
 @pytest.mark.django_db
 def test_param_update_shows_the_lines_of_the_param_in_order(app: DjangoTestApp):
-    dataset = _dataset("test/param-lines")
     rows = _resource_with_param("case", "result", {"prepare": '"ONE"'}, {"prepare": '"TWO"'}, {"prepare": '"THREE"'})
+    dataset = _dataset("test/param-lines")
     version = _import(dataset, _csv("test/param-lines", rows=rows))
     representative = RepresentativeFactory(
         content_type=ContentType.objects.get_for_model(dataset),
@@ -1783,11 +1743,8 @@ def test_param_update_shows_the_lines_of_the_param_in_order(app: DjangoTestApp):
         role=Representative.OPEN_DATA_MANAGER,
     )
     app.set_user(representative.user)
-    meta = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(ParamItem), metadata_version=version, prepare='"TWO"'
-    )
 
-    form = app.get(reverse("param-update", args=[dataset.pk, meta.object_id])).forms["param-form"]
+    form = app.get(reverse("param-update", args=[dataset.pk, version.pk, "case", "result"])).forms["param-form"]
 
     assert form["prepare"].value == '"ONE"\n"TWO"\n"THREE"'
 

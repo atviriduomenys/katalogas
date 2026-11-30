@@ -2,6 +2,7 @@ import csv
 import datetime
 import uuid
 import json
+import re
 from io import StringIO
 from typing import Any, List, Union
 from urllib import parse
@@ -848,6 +849,22 @@ class PropertyStructureView(
         return None
 
 
+def _scope_columns(model: Model, version: _Version, scope: str) -> list[str] | None:
+    """The property names the scope's `select(...)` gives, or None when it gives all of them."""
+    prepare = (
+        Metadata.objects.filter(
+            content_type=ContentType.objects.get_for_model(ModelScope),
+            object_id__in=ModelScope.objects.filter(model=model, metadata_version=version).values("pk"),
+            ref=scope,
+        )
+        .values_list("prepare", flat=True)
+        .first()
+    )
+    if prepare and (match := re.search(r"select\(([^)]*)\)", prepare)):
+        return [name.strip() for name in match.group(1).split(",") if name.strip()]
+    return None
+
+
 def _invalid_scope(request: HttpRequest) -> JsonResponse | None:
     """The selected scope ends up in Spinta's URL path, so only a scope name is accepted."""
     scope = request.GET.get(SCOPE_PARAM)
@@ -942,6 +959,7 @@ class ModelDataTableView(PermissionRequiredMixin, View):
         tags = []
         select = "select(*)"
         selected_cols = []
+        scope = None
         query = self.request.POST.get("query", "")
         if query:
             query = unquote(query)
@@ -953,6 +971,7 @@ class ModelDataTableView(PermissionRequiredMixin, View):
                     key, val = param, ""
 
                 if key == SCOPE_PARAM:
+                    scope = val if SCOPE_NAME.match(val) else None
                     continue
                 if key.startswith("select("):
                     select = key
@@ -983,13 +1002,15 @@ class ModelDataTableView(PermissionRequiredMixin, View):
             elif selected_cols:
                 context["headers"] = selected_cols
             else:
-                _data = get_data_from_spinta(self.model, query="limit(1)")
+                # Read through the same scope, so a scope that limits columns shows only its own.
+                _data = get_data_from_spinta(self.model, query="limit(1)", scope=scope)
                 _data = _data.get("_data")
                 if _data:
                     context["headers"] = [col for col in _data[0].keys() if col not in exclude]
                 else:
+                    columns = _scope_columns(self.model, self.metadata_version, scope) if scope else None
                     headers = ["_id"]
-                    headers.extend(context["properties"].keys())
+                    headers.extend(context["properties"].keys() if columns is None else columns)
                     context["headers"] = headers
             context["excluded_cols"] = exclude
             context["formats"] = FORMATS
@@ -1125,6 +1146,12 @@ class ModelDataView(
         fmt = request.GET.get("format")
         if fmt not in FORMATS:
             return super().get(request, *args, **kwargs)
+
+        scope = request.GET.get(SCOPE_PARAM)
+        if scope and scope not in self.get_scopes():
+            # Without its scope, the download would give the whole model.
+            messages.error(request, _("Pasirinkto leidimo nėra, todėl duomenys neatsisiųsti."))
+            return redirect(request.path)
 
         url = self._build_spinta_download_url(request, fmt)
         allowed_hosts = {urlparse(SPINTA_SERVER_URL).hostname}

@@ -673,8 +673,15 @@ def _load_models(
                 metadata_cache=local_cache,
             )
             _load_params(dataset, meta.params, model, metadata_version, metadata_cache=local_cache)
+            scopes = _scopes_not_named_like_properties(meta)
             _load_scopes(
-                dataset, _scopes_not_named_like_properties(meta), model, metadata_version, metadata_cache=local_cache
+                dataset,
+                scopes,
+                model,
+                metadata_version,
+                metadata_cache=local_cache,
+                # Rejected scopes still remove their stored copies, even when no scope is left.
+                reconcile=len(scopes) < len(meta.scopes),
             )
             _load_properties(dataset, meta, model, metadata_version, metadata_cache=local_cache)
             loaded_models.append(model)
@@ -709,8 +716,9 @@ def _load_scopes(
     model: Model,
     metadata_version: Version,
     metadata_cache: MetadataCache = None,
+    reconcile: bool = False,
 ) -> None:
-    if not scopes:
+    if not scopes and not reconcile:
         return
 
     scope_ct = ContentType.objects.get_for_model(ModelScope)

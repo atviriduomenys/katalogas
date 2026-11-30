@@ -7,6 +7,7 @@ from http import HTTPStatus
 from urllib.parse import unquote
 
 import pytest
+from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from bs4 import BeautifulSoup
@@ -72,6 +73,7 @@ from vitrina.structure.models import (
 from vitrina.datasets.structure import read
 from vitrina.structure.manifest_build import build_manifest
 from vitrina.structure.services import create_structure_objects, enum_uuid, generate_mermaid_diagram
+from vitrina.structure.views import ModelCreateView
 from vitrina.users.factories import UserFactory
 from vitrina.utils import RevisionComment, RevisionSource
 
@@ -6382,3 +6384,221 @@ def test_object_data_table_shows_the_type_of_the_element_rows(app: DjangoTestApp
         ),
     )
     assert id_link.find_parent("th").find("small").get_text(strip=True) == "integer"
+
+
+# 35-1-02e unit 04: the create and update views resolve by element key and read the element rows (D-008, D-009).
+
+
+def _legacy_model(version, uuid_: str, name: str) -> Model:
+    """A legacy `Model` with its `Metadata` row, as the writes of HEAD make it (the writes stay legacy until 35-1-10)."""
+    dataset = version.dataset
+    model = ModelFactory(dataset=dataset, metadata_version=version)
+    MetadataFactory(
+        content_type=ContentType.objects.get_for_model(model),
+        object_id=model.pk,
+        dataset=dataset,
+        uuid=uuid_,
+        name=name,
+        metadata_version=version,
+    )
+    return model
+
+
+@pytest.mark.django_db
+def test_model_update_form_shows_the_values_of_the_model_element_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", title="Asmuo", description="Aprašymas", level_given=3)
+    add_property(version, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(reverse("model-update", args=[version.dataset.pk, version.pk, "Person"]))
+
+    form = resp.forms["model-form"]
+    assert form["name"].value == "Person"
+    assert form["title"].value == "Asmuo"
+    assert form["description"].value == "Aprašymas"
+    assert form["level"].value == "3"
+
+
+@pytest.mark.django_db
+def test_model_update_form_shows_the_model_of_the_version_given(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    add_model(draft, "m-1", "x/Person", title="Juodraštis")
+    add_model(released, "m-1", "x/Person", title="Išleista")
+
+    resp = app.get(reverse("model-update", args=[dataset.pk, draft.pk, "Person"]))
+
+    assert resp.forms["model-form"]["title"].value == "Juodraštis"
+
+
+@pytest.mark.django_db
+def test_model_update_post_without_a_legacy_row_is_404(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    form = app.get(reverse("model-update", args=[version.dataset.pk, version.pk, "Person"])).forms["model-form"]
+
+    form.submit(status=404)
+
+
+@pytest.mark.django_db
+def test_model_create_lists_the_models_the_user_sees_by_element_access(rf):
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Open")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    add_model(version, "m-2", "x/Closed")
+    add_property(version, "p-2", "m-2", "id", access="private")
+    request = rf.get("/")
+    request.user = AnonymousUser()
+    view = ModelCreateView()
+    view.setup(request, pk=dataset.pk, version_id=version.pk)
+
+    view.dispatch(request, pk=dataset.pk, version_id=version.pk)
+
+    assert [model.name for model in view.models] == ["Open"]
+
+
+@pytest.mark.django_db
+def test_enum_create_form_is_built_from_the_element_rows(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", title="Asmuo")
+    add_property(version, "p-1", "m-1", "kind", access="public", type="string", title="Rūšis")
+
+    resp = app.get(reverse("enum-create", args=[version.dataset.pk, version.pk, "Person", "kind"]))
+
+    assert resp.context["parent_links"][_model_url_of(version, "Person")] == "Asmuo"
+    assert resp.context["parent_links"][_property_url_of(version, "Person", "kind")] == "Rūšis"
+
+
+@pytest.mark.django_db
+def test_enum_create_resolves_the_property_in_the_version_given(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    add_model(draft, "m-1", "x/Person")
+    add_property(draft, "p-1", "m-1", "kind", access="public", type="string", title="Juodraštis")
+    add_model(released, "m-1", "x/Person")
+    add_property(released, "p-1", "m-1", "kind", access="public", type="string", title="Išleista")
+
+    resp = app.get(reverse("enum-create", args=[dataset.pk, draft.pk, "Person", "kind"]))
+
+    assert resp.context["parent_links"][_property_url_of(draft, "Person", "kind")] == "Juodraštis"
+
+
+def _model_url_of(version, name: str) -> str:
+    return reverse("model-structure", args=[version.dataset.pk, version.pk, name])
+
+
+def _property_url_of(version, model: str, prop: str) -> str:
+    return reverse("property-structure", args=[version.dataset.pk, version.pk, model, prop])
+
+
+@pytest.mark.django_db
+def test_model_delete_removes_the_model_of_the_version_given(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    draft_model = _legacy_model(draft, "m-1", "x/Person")
+    released_model = _legacy_model(released, "m-1", "x/Person")
+    add_model(draft, "m-1", "x/Person")
+    add_model(released, "m-1", "x/Person")
+
+    app.post(reverse("model-delete", args=[dataset.pk, draft.pk, "Person"]))
+
+    assert not Model.objects.filter(pk=draft_model.pk).exists()
+    assert Model.objects.filter(pk=released_model.pk).exists()
+
+
+@pytest.mark.django_db
+def test_property_create_form_is_built_from_the_model_element_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", title="Asmuo")
+    add_property(version, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(reverse("property-create", args=[version.dataset.pk, version.pk, "Person"]))
+
+    assert resp.forms["property-form"] is not None
+    assert "Asmuo" in [crumb.title for crumb in resp.context["breadcrumbs"]]
+
+
+@pytest.mark.django_db
+def test_property_create_resolves_the_model_in_the_version_given(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    add_model(draft, "m-1", "x/Person", title="Juodraštis")
+    add_model(released, "m-1", "x/Person", title="Išleista")
+
+    resp = app.get(reverse("property-create", args=[dataset.pk, draft.pk, "Person"]))
+
+    assert "Juodraštis" in [crumb.title for crumb in resp.context["breadcrumbs"]]
+
+
+@pytest.mark.django_db
+def test_property_update_form_shows_the_values_of_the_property_element_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "kind", access="public", type="string", title="Rūšis", level_given=3)
+
+    resp = app.get(reverse("property-update", args=[version.dataset.pk, version.pk, "Person", "kind"]))
+
+    form = resp.forms["property-form"]
+    assert form["name"].value == "kind"
+    assert form["type"].value == "string"
+    assert form["title"].value == "Rūšis"
+    assert form["level"].value == "3"
+
+
+@pytest.mark.django_db
+def test_property_update_form_shows_the_property_of_the_version_given(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    dataset = DatasetFactory()
+    draft = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, version=1)
+    add_model(draft, "m-1", "x/Person")
+    add_property(draft, "p-1", "m-1", "kind", access="public", type="string", title="Juodraštis")
+    add_model(released, "m-1", "x/Person")
+    add_property(released, "p-1", "m-1", "kind", access="public", type="integer", title="Išleista")
+
+    resp = app.get(reverse("property-update", args=[dataset.pk, draft.pk, "Person", "kind"]))
+
+    form = resp.forms["property-form"]
+    assert form["title"].value == "Juodraštis"
+    assert form["type"].value == "string"
+
+
+@pytest.mark.django_db
+def test_property_update_post_without_a_legacy_row_is_404(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "kind", access="public", type="string")
+    form = app.get(reverse("property-update", args=[version.dataset.pk, version.pk, "Person", "kind"])).forms[
+        "property-form"
+    ]
+
+    form.submit(status=404)
+
+
+@pytest.mark.django_db
+def test_model_scope_create_form_is_built_from_the_model_element_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", title="Asmuo")
+    add_property(version, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(reverse("model-scope-create", args=[version.dataset.pk, version.pk, "Person"]))
+
+    assert resp.forms["property-form"]["dataset_id"].value == str(version.dataset.pk)
+    assert "Asmuo" in [crumb.title for crumb in resp.context["breadcrumbs"]]

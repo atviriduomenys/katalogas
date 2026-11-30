@@ -20,6 +20,7 @@ from vitrina.structure.forms import (
     EnumForm,
     ModelChoiceTypeField,
     ModelCreateForm,
+    ModelScopeForm,
     ModelUpdateForm,
     ParamForm,
     PropertyForm,
@@ -37,6 +38,7 @@ from vitrina.structure.models import (
     PropertyElement,
     VersionElement,
 )
+from vitrina.datasets.factories import DatasetFactory
 from vitrina.users.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -586,3 +588,13 @@ class TestParamFormReadsElementRows:
         form = ParamForm(metadata_version=version, param_uuid=_uuid_of(version, ParamElement, name="result"))
 
         assert form.initial["prepare"].split("\n") == ['"THREE"', '"TWO"', '"ONE"']
+
+
+@pytest.mark.django_db
+def test_model_scope_form_takes_the_dataset_and_has_no_model_id():
+    dataset = DatasetFactory()
+
+    form = ModelScopeForm(UserFactory(is_staff=True), dataset)
+
+    assert form.initial["dataset_id"] == dataset.pk
+    assert "model_id" not in form.fields

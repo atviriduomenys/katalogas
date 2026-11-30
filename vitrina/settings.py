@@ -50,6 +50,7 @@ SECRET_KEY = env(
 )
 
 VIISP_AUTHORIZE_URL = env("VIISP_AUTHORIZE_URL")
+VIISP_LOGIN_URL = env("VIISP_LOGIN_URL", default="https://ap-stage.epaslaugos.lt")
 VIISP_PROXY_AUTH = env("VIISP_PROXY_AUTH")
 VIISP_PID = env("VIISP_PID")
 
@@ -179,6 +180,7 @@ INSTALLED_APPS = [
     "vitrina.smart_contracts",
     "vitrina.identifiers",
     "vitrina.dcat",
+    "vitrina.sparql",
     "vitrina.search",
 ]
 
@@ -417,6 +419,7 @@ FILER_MIME_TYPE_WHITELIST = [
     "application/json",
     "application/ld+json",
     "application/geo+json",
+    "application/yaml",  # .yaml/.yml, registered in vitrina.helpers.validate_file
     "application/xml",
     "text/xml",
     "application/rdf+xml",
@@ -651,7 +654,7 @@ CONTENT_SECURITY_POLICY = {
         "object-src": ["'none'"],
         "base-uri": ["'self'"],
         "frame-ancestors": ["'self'"],
-        "form-action": ["'self'"],
+        "form-action": ["'self'", VIISP_AUTHORIZE_URL, VIISP_LOGIN_URL],
     },
 }
 
@@ -753,6 +756,8 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+
+FUSEKI_URL = env("FUSEKI_URL", default="")
 
 SELECT2_CACHE_BACKEND = "select2"
 

@@ -1,7 +1,7 @@
 Changes
 #######
 
-v 1.28.0 (current)
+v 1.29.0 (current)
 ==================
 
 https://github.com/atviriduomenys/katalogas/issues/2846
@@ -43,6 +43,52 @@ https://github.com/atviriduomenys/katalogas/issues/2846
   import.
 - Skip a dataset that belongs to another DataService with a longer name (``uapi/1/locations`` when
   importing into ``uapi``), and a dataset whose code name is still used by a deleted dataset.
+
+
+v 1.28.0 (2026-11-30)
+
+- Update ``authlib`` to 1.9.10, ``oauthlib`` to 4.0.1, ``joserfc`` to 1.8.0, ``soupsieve`` to 4.1.3 and
+  ``certifi`` to 2026.11.20 to fix the open Dependabot alerts. Raise the Python floor to 3.11.5,
+  because ``soupsieve`` 4 does not support older 3.11 releases.
+
+https://github.com/atviriduomenys/katalogas/issues/2883
+
+- Request ``:changes/-1`` from Spinta without a double slash. Spinta now rejects ``//`` with
+  ``InvalidRequestPath``, so the Saugykla data date task and the "Duomenys atnaujinti saugykloje"
+  column in the dataset report admin got no dates. The admin column also strips the slashes from the
+  download URL path.
+
+https://github.com/atviriduomenys/katalogas/issues/1419
+
+- Add a SPARQL search at ``/sparql/``. An Apache Jena Fuseki service keeps the DCAT-AP metadata of
+  public datasets, and a Celery task replaces the whole graph from the ``edp/dcat-ap.rdf`` output
+  every 10 minutes. The page shows the results as a table and has example queries. A SPARQL client
+  that sends a SPARQL ``Accept`` header gets the raw Fuseki response.
+- Fuseki is not open to the public: only Django sends queries to it. A query stops after 10 seconds,
+  a result larger than 5 MB is refused, and ``SERVICE`` calls to other endpoints are disabled.
+- Limit Fuseki to 2 CPU cores, so a burst of heavy queries cannot take all the CPU on the host.
+- Build Fuseki from ``docker/fuseki`` (the image holds its config) in ``docker-compose.yml`` and in
+  both drone compose files.
+- Run Celery beat inside the celery worker (``-B``) in both drone compose files, so the scheduled
+  tasks, the SPARQL sync among them, also run on devel and branch deployments.
+- Set ``FUSEKI_URL`` (for example ``http://fuseki:3030/katalogas``) to turn the search on.
+
+https://github.com/atviriduomenys/katalogas/issues/2870
+
+- Let a user attach one or more schema files (JSON Schema, XSD, WSDL, OpenAPI) to a distribution
+  (DSA resource) in the distribution form and in the DCAT wizard. The structure page shows the
+  attached schemas in a new "Šaltiniai" section, with a download link for each file. The
+  distribution page shows them too, also for a distribution that has no structure version.
+- Remove one schema at a time with the "Pašalinti schemas" checkboxes in the distribution form.
+- Copy the schema files to the new distribution when a structure version is published. Each version
+  gets its own filer ``File`` row for the same stored file, so a clear of the schemas in a draft does
+  not remove them from a published version. A new DSA import into the same version keeps them,
+  because the import reuses the distribution row. If the import changes the ``source`` or the name
+  of a resource, it makes a new distribution, and the schemas stay on the old one. Attach them to
+  the new distribution again.
+- Store the schema files in the ``data/schemas`` folder.
+- Accept ``.xsd``, ``.wsdl``, ``.yaml`` and ``.yml`` uploads. XSD and WSDL are checked as XML, so a
+  file with an ``<?xml-stylesheet?>`` instruction is rejected.
 
 https://github.com/atviriduomenys/dvms/issues/513
 
@@ -133,6 +179,18 @@ https://github.com/atviriduomenys/katalogas/issues/2799
   ``MIGRATION_LINTER_OPTIONS``. It adds NOT NULL and a unique index to a small table it has filled and
   locked itself.
 
+https://github.com/atviriduomenys/katalogas/issues/2831
+- Remove like button and stats related to it.
+
+https://github.com/atviriduomenys/katalogas/issues/2847
+
+- Update ``djangorestframework`` to ``3.18``, ``oauthlib`` to ``4.0``, ``django-allauth`` to
+  ``65.21``, ``weasyprint`` to ``70.0`` and ``pillow`` to ``13.0``.
+
+https://github.com/atviriduomenys/katalogas/issues/2867
+
+- Add ``VIISP_LOGIN_URL`` to .env.
+- Update ``setings.py`` ``CONTENT_SECURITY_POLICY`` to allow form submissions to VIISP.
 
 v 1.27.0 (2026-10-23)
 ==================

@@ -23,7 +23,7 @@ from reversion.models import Version
 from tests.structure.helpers import import_structure
 from tests.structure.test_dataset_header import _csv, _model
 from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed
-from tests.structure.test_element_rows import add_model, add_property
+from tests.structure.test_element_rows import add_element, add_model, add_property
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_param_element import _resource_with_param
 from vitrina.cms.factories import FilerFileFactory
@@ -35,6 +35,7 @@ from vitrina.orgs.models import Representative, Organization
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import VersionStatus, UMLDiagramStatus
+from vitrina.classifiers.factories import StatusFactory
 from vitrina.structure.factories import (
     ModelFactory,
     ModelScopeFactory,
@@ -49,6 +50,8 @@ from vitrina.structure.factories import (
     UMLDiagramFactory,
 )
 from vitrina.structure.models import (
+    BaseElement,
+    PrefixElement,
     Metadata,
     ModelScope,
     Enum,
@@ -6371,3 +6374,26 @@ def test_dataset_structure_hides_a_model_without_public_access_from_anonymous(ap
     resp = app.get(reverse("dataset-structure", args=[dataset.pk, version.pk]))
 
     assert [row.full_name for row in resp.context["models"]] == ["x/Open"]
+
+
+@pytest.mark.django_db
+def test_dataset_structure_shows_the_base_status_level_and_uri_of_the_model_row(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    StatusFactory(codename="develop")
+    prefix = PrefixElement.objects.create(uuid="pre-1", name="dct", uri="http://purl.org/dc/terms/")
+    add_element(version, prefix, "pre-1")
+    add_model(version, "m-1", "x/Person", title="Asmuo", status="develop", uri="dct:Person")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    add_model(version, "m-2", "x/Child", implied={"level": 4})
+    add_property(version, "p-2", "m-2", "id", access="public")
+    base = BaseElement.objects.create(uuid="b-1", name="x/Person", model_uuid="m-2")
+    add_element(version, base, "b-1", parent_uuid="m-2")
+
+    resp = app.get(reverse("dataset-structure", args=[dataset.pk, version.pk]))
+
+    person = reverse("model-structure", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "Person"})
+    assert resp.html.find("a", href="http://purl.org/dc/terms/Person") is not None
+    assert resp.html.find("a", href=person) is not None
+    assert resp.html.find(class_="u-status-develop") is not None
+    assert resp.html.find(attrs={"data-tooltip": "Apskaičiuotas brandos lygis"}) is not None

@@ -167,6 +167,74 @@ def base_element(version: Version, model_uuid: str) -> BaseElement | None:
     return _current(version, BaseElement).filter(model_uuid=model_uuid).first()
 
 
+def base_model_element(version: Version, model_uuid: str) -> tuple[Version, str, ModelElement] | None:
+    """The model the base of `model_uuid` names, with its version and uuid (spec 5.8).
+
+    It is looked up in `version` first, then in the latest released version of the dataset (as `resolve_base_model`).
+    None when the model has no base, or the base model is not found.
+    """
+    from vitrina.structure.services import latest_released_version  # services imports this module
+
+    base = base_element(version, model_uuid)
+    if base is None or not base.name:
+        return None
+    model = model_element(version, base.name)
+    if model is not None:
+        return version, _uuid_of(version, model), model
+    released = latest_released_version(version.dataset)
+    if released is None or released.pk == version.pk:
+        return None
+    model = model_element(released, base.name)
+    return (released, _uuid_of(released, model), model) if model is not None else None
+
+
+def base_chain(version: Version, model_uuid: str) -> list[tuple[Version, str, ModelElement]]:
+    """The bases of `model_uuid`, nearest first, each with its version and uuid (spec 5.8). A cycle stops the walk."""
+    chain = []
+    seen = {(version.pk, model_uuid)}
+    current = (version, model_uuid)
+    while (found := base_model_element(*current)) is not None:
+        if (found[0].pk, found[1]) in seen:
+            break
+        seen.add((found[0].pk, found[1]))
+        chain.append(found)
+        current = (found[0], found[1])
+    return chain
+
+
+def _uuid_of(version: Version, model: models.Model) -> str:
+    """The uuid of the current row `model` in `version`."""
+    return VersionElement.objects.get(
+        version=version, element_type=ContentType.objects.get_for_model(type(model)), current_id=model.pk
+    ).uuid
+
+
+def props_excluding_base(version: Version, model_uuid: str) -> models.QuerySet:
+    """The properties of `model_uuid` whose names no base of the model has (spec 5.8, the own properties)."""
+    names = {
+        name
+        for base_version, base_uuid, _ in base_chain(version, model_uuid)
+        for name in property_elements(base_version, base_uuid).values_list("name", flat=True)
+    }
+    return property_elements(version, model_uuid).exclude(name__in=names)
+
+
+def model_access(version: Version, model_uuid: str) -> int | None:
+    """The highest access of the properties of `model_uuid`, on the `Metadata` scale; None without an access value."""
+    levels = [access_level(p.access) for p in property_elements(version, model_uuid)]
+    levels = [level for level in levels if level is not None]
+    return max(levels) if levels else None
+
+
+def model_levels(version: Version, model_uuid: str) -> list[int]:
+    """The given levels of the model `model_uuid`, its properties and its base row (the levels the average is taken of)."""
+    rows = [element_child(version, ModelElement, model_uuid), *property_elements(version, model_uuid)]
+    base = base_element(version, model_uuid)
+    if base is not None:
+        rows.append(base)
+    return [row.level_given for row in rows if row is not None and row.level_given is not None]
+
+
 def prefix_is_known(version: Version, name: str) -> bool:
     """True when `version` has a prefix called `name`."""
     return _current(version, PrefixElement).filter(name=name).exists()

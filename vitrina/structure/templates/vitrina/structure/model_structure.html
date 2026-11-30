@@ -457,6 +457,23 @@
                                             </a>
                                         </span>
                                     {% endif %}
+                                    {% if can_manage_structure and not is_disabled and base_prop.pk in base_nearest_pks %}
+                                        {% if prop.model_uuid == model.uuid %}
+                                        <span class="mr-1 ml-3 no-margin-bottom is-pulled-right">
+                                            <a href="{% url 'base-property-delete' dataset.pk version_id model.name prop.name %}"
+                                               class="button is-link is-small"
+                                               data-action="confirm" data-confirm-message="{% translate 'Ar tikrai norite ištrinti?' %}">
+                                                {% translate "Ištrinti" %}
+                                            </a>
+                                        </span>
+                                        {% elif base_prop.name not in own_prop_names %}
+                                        <span class="mr-1 ml-3 no-margin-bottom is-pulled-right">
+                                            <a href="{% url 'base-property-create' dataset.pk version_id model.name base_prop.name %}" class="button is-primary is-small">
+                                                {% translate "Pridėti" %}
+                                            </a>
+                                        </span>
+                                        {% endif %}
+                                    {% endif %}
                                 </div>
                         </div>
                         {% endwith %}

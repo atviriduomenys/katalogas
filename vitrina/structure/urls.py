@@ -179,12 +179,12 @@ urlpatterns = [
         name="param-delete",  # no way to navigate to
     ),
     path(
-        "datasets/<int:pk>/versions/<int:version_id>/<int:model_id>/add_prop/<int:prop_id>/",
+        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/<str:prop>/inherit/",
         CreateBasePropertyView.as_view(),
         name="base-property-create",
     ),
     path(
-        "datasets/<int:pk>/versions/<int:version_id>/<int:model_id>/delete_prop/<int:prop_id>/",
+        "datasets/<int:pk>/versions/<int:version_id>/models/<str:model>/<str:prop>/uninherit/",
         DeleteBasePropertyView.as_view(),
         name="base-property-delete",
     ),

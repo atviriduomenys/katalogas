@@ -75,6 +75,7 @@ from vitrina.structure.models import (
     UMLDiagramStatus,
     ModelScope,
     ModelScopeElement,
+    PropertyElement,
     Manifest,
     ManifestState,
 )
@@ -84,6 +85,7 @@ from vitrina.structure.element_reads import (
     enum_element,
     enum_item_element,
     enum_items,
+    nearest_base_properties,
     property_elements,
     property_enum,
     scope_elements,
@@ -445,6 +447,12 @@ class ModelStructureView(
         context["prop_dict"] = {prop.name: prop for prop in self.props}
         context["props_without_base"] = model_props_excluding_base(self.metadata_version, self.model.uuid, self.props)
         context["base_sections"] = base_sections(self.metadata_version, self.model.uuid)
+        context["base_nearest_pks"] = {
+            prop.pk for _, prop in nearest_base_properties(self.metadata_version, self.model.uuid).values()
+        }
+        context["own_prop_names"] = set(
+            property_elements(self.metadata_version, self.model.uuid).values_list("name", flat=True)
+        )
         context["scopes"] = scope_elements(self.metadata_version, self.model.uuid)
         context["show_scopes"] = True
         context["version_pk"] = self.metadata_version.pk
@@ -2732,68 +2740,111 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
 
 
 class CreateBasePropertyView(PermissionRequiredMixin, View):
+    """Inherits the property `prop` into the model, from the nearest base that has it (spec 6.9, D-008)."""
+
     dataset: Dataset
+    metadata_version: _Version
+    model_obj: ModelRow
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
+        allowed_visibility_model = get_allowed_visibilities(self.request.user, self.dataset, Action.STRUCTURE)
+        self.model_obj = model_row_named(self.metadata_version, kwargs.get("model"))
+        if self.model_obj is None or not _is_visible(self.model_obj.element.visibility, allowed_visibility_model):
+            raise Http404("No Model matches the given query.")
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     def get(self, request, *args, **kwargs):
-        model = get_object_or_404(Model, pk=kwargs.get("model_id"), metadata_version=self.metadata_version)
-        base_prop = get_object_or_404(Property, pk=kwargs.get("prop_id"))
+        prop_name = kwargs.get("prop")
+        model_url = _model_url(self.metadata_version, self.model_obj.name)
+        if not self.metadata_version.is_draft():
+            messages.error(request, _("Negalima pridėti bazinio duomenų lauko, kai versijos būsena nėra juodraštis."))
+            return redirect(model_url)
+        if prop_name not in nearest_base_properties(self.metadata_version, self.model_obj.uuid):
+            raise Http404("No base property matches the given query.")
+        if property_elements(self.metadata_version, self.model_obj.uuid).filter(name=prop_name).exists():
+            messages.error(request, _("Modelis jau turi šį duomenų lauką."))
+            return redirect(model_url)
 
-        prop = Property.objects.create(model=model, metadata_version=self.metadata_version)
-        Metadata.objects.create(
-            uuid=str(uuid.uuid4()),
-            dataset=self.dataset,
-            content_type=ContentType.objects.get_for_model(prop),
-            object_id=prop.pk,
-            version=1,
-            type="inherit",
-            name=base_prop.name,
-            prepare_ast="",
-            metadata_version=self.metadata_version,
-        )
-
-        model.update_level()
+        legacy_model = _legacy_row_or_404(self.metadata_version, Model, self.model_obj.uuid).object
+        element_uuid = str(uuid.uuid4())
+        with transaction.atomic():
+            prop = Property.objects.create(model=legacy_model, metadata_version=self.metadata_version)
+            # The legacy row and the element row share the uuid, as the other legacy writes (D-008, D-012).
+            Metadata.objects.create(
+                uuid=element_uuid,
+                dataset=self.dataset,
+                content_type=ContentType.objects.get_for_model(prop),
+                object_id=prop.pk,
+                version=1,
+                type="inherit",
+                name=prop_name,
+                prepare_ast="",
+                metadata_version=self.metadata_version,
+            )
+            add_element(
+                self.metadata_version,
+                PropertyElement,
+                {"name": prop_name, "model_uuid": self.model_obj.uuid},
+                element_uuid=element_uuid,
+            )
+            legacy_model.update_level()
 
         # Save history
         with create_revision():
             prop.save()
-            set_comment(_(f'Pridėtas "{model.name}" modelio bazinis duomenų laukas "{prop.name}".'))
+            set_comment(_(f'Pridėtas "{self.model_obj.name}" modelio bazinis duomenų laukas "{prop_name}".'))
             set_user(request.user)
 
-        return redirect(model.get_absolute_url())
+        return redirect(model_url)
 
 
 class DeleteBasePropertyView(PermissionRequiredMixin, View):
+    """Removes the inherited property `prop` of the model (spec 6.9, D-008)."""
+
     dataset: Dataset
+    metadata_version: _Version
+    model_obj: ModelRow
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         self.metadata_version = get_object_or_404(_Version, pk=kwargs.get("version_id"), dataset=self.dataset)
+        allowed_visibility_model = get_allowed_visibilities(self.request.user, self.dataset, Action.STRUCTURE)
+        self.model_obj = model_row_named(self.metadata_version, kwargs.get("model"))
+        if self.model_obj is None or not _is_visible(self.model_obj.element.visibility, allowed_visibility_model):
+            raise Http404("No Model matches the given query.")
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     def get(self, request, *args, **kwargs):
-        prop = get_object_or_404(Property, pk=kwargs.get("prop_id"), metadata_version=self.metadata_version)
-        model = get_object_or_404(Model, pk=kwargs.get("model_id"), metadata_version=self.metadata_version)
-        prop_name = prop.name
-        prop.delete()
-        model.update_level()
+        prop_name = kwargs.get("prop")
+        model_url = _model_url(self.metadata_version, self.model_obj.name)
+        if not self.metadata_version.is_draft():
+            messages.error(request, _("Negalima šalinti bazinio duomenų lauko, kai versijos būsena nėra juodraštis."))
+            return redirect(model_url)
+        own = property_row(self.metadata_version, self.model_obj.uuid, self.model_obj.name, prop_name)
+        if own is None or prop_name not in nearest_base_properties(self.metadata_version, self.model_obj.uuid):
+            raise Http404("No inherited property matches the given query.")
+
+        legacy_prop = _legacy_row_or_404(self.metadata_version, Property, own.uuid).object
+        legacy_model = legacy_prop.model
+        with transaction.atomic():
+            legacy_prop.delete()
+            delete_element(self.metadata_version, own.uuid)
+            legacy_model.update_level()
 
         # Save history
         with create_revision():
-            set_comment(_(f'Pašalintas "{model.name}" modelio bazinis duomenų laukas "{prop_name}".'))
+            set_comment(_(f'Pašalintas "{self.model_obj.name}" modelio bazinis duomenų laukas "{prop_name}".'))
             set_user(request.user)
 
-        return redirect(model.get_absolute_url())
+        return redirect(model_url)
 
 
 class ParamCreateView(PermissionRequiredMixin, CreateView):

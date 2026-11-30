@@ -222,6 +222,18 @@ def base_chain(version: Version, model_uuid: str) -> list[tuple[Version, str, Mo
     return chain
 
 
+def nearest_base_properties(version: Version, model_uuid: str) -> dict[str, tuple[str, PropertyElement]]:
+    """Per name, the property of the nearest model of the base chain of `model_uuid` that has it: (model uuid, element).
+
+    The "Pridėti" button and the inherit route both take the property from here (spec 6.9, base property buttons).
+    """
+    found: dict[str, tuple[str, PropertyElement]] = {}
+    for base_version, base_uuid, _ in base_chain(version, model_uuid):
+        for prop in property_elements(base_version, base_uuid):
+            found.setdefault(prop.name, (base_uuid, prop))
+    return found
+
+
 def _uuid_of(version: Version, model: models.Model) -> str:
     """The uuid of the current row `model` in `version`."""
     return VersionElement.objects.get(

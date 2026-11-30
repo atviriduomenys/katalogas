@@ -12,6 +12,7 @@ from django.utils import translation
 
 from tests.structure.test_dataset_header import _csv, _header, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from tests.structure.helpers import as_lt
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.helpers import get_type_repr
@@ -143,7 +144,7 @@ def test_type_args_and_flags_are_stored_as_the_metadata_has_them_and_the_cell_is
     plain = _rows(version).get(uuid=_uuid(version, "plain")).current
     assert (amount.type, amount.type_args, amount.required, amount.unique) == ("decimal", "10, 2", False, True)
     assert (plain.type, plain.type_args, plain.required, plain.unique) == ("string", "", False, False)
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
     path = f"{_header(version).name}/Person/amount"
     assert doc["property"][path]["given"]["type"] == get_type_repr(_legacy(version, "amount"))
 
@@ -189,7 +190,7 @@ def test_render_reads_the_property_content_from_the_property_row():
     version = _import(dataset, _csv(_name("reader"), rows=_model_with_properties(_name_property())))
     edit_element(version, _uuid(version, "name"), {"title": {"lt": "Pakeistas"}})
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     path = f"{_header(version).name}/Person/name"
     assert doc["property"][path]["given"]["title"] == "Pakeistas"
@@ -206,7 +207,7 @@ def test_a_nested_property_is_under_its_parent_and_a_parent_that_is_not_given_ge
 
     assert {row.current.name for row in _rows(version)} == {"id", "contact.name"}
     assert Property.objects.filter(metadata_version=version, given=False).exists()
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
     model_path = f"{_header(version).name}/Person"
     assert doc["property"][f"{model_path}/contact.name"]["parent"]["path"] == model_path
 
@@ -231,7 +232,7 @@ def test_the_index_of_a_property_follows_the_models_and_is_the_document_index():
     stored = [row.index for row in VersionElement.objects.filter(version=version, current_id__isnull=False)]
     assert len(set(stored)) == len(stored)
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     indexes = {row.current.name: row.index for row in _rows(version)}
     prefix = _header(version).name

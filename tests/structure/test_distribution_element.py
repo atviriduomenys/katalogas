@@ -11,6 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import GROUP, _dataset, _import
+from tests.structure.helpers import as_lt
 from vitrina.classifiers.factories import ConceptFactory
 from vitrina.datasets.factories import DatasetFactory, DCATResourceSubclassFactory
 from vitrina.orgs.factories import OrganizationFactory
@@ -220,7 +221,7 @@ def test_render_reads_the_resource_from_the_element_row():
     [row] = _rows(version)
     edit_element(version, row.uuid, {"source": "http://example.com/new.csv"})
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = list(doc["resource"])
     assert path == f"{_name('res-reader')}/r1"
@@ -251,7 +252,7 @@ def test_a_distribution_without_a_row_renders_from_its_metadata():
     distribution.save(update_fields=["metadata_version"])
     assert not _rows(version).exists()
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = list(doc["resource"])
     assert path == f"{_name('res-fallback')}/extra"
@@ -270,7 +271,7 @@ def test_the_index_of_a_resource_is_the_index_the_document_gives_it():
         ),
     )
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     for name in ("r1", "r2"):
         [path] = [key for key in doc["resource"] if key.endswith(f"/{name}")]
@@ -294,7 +295,7 @@ def test_a_dataset_under_a_uapi_service_renders_no_implicit_resource_line():
 
     version = _import(child, _csv(_name("uapi-child"), rows=[*_model("Country")]))
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
     assert "resource" not in doc
     assert len(doc["model"]) == 1
     assert not _rows(version).exists()

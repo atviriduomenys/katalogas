@@ -20,12 +20,13 @@ from tests.structure.test_manifest_dependencies import (
     _import,
     _pin,
 )
+from tests.structure.helpers import as_lt, lt_arguments
 from vitrina.datasets.models import DCATResourceSubclass
 from vitrina.structure import VersionStatus
 from vitrina.structure import spinta as adapter
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.manifest import render_manifest
-from vitrina.structure.manifest_build import _implied_by_index, base_arguments
+from vitrina.structure.manifest_build import _implied_by_index
 from vitrina.structure.models import DatasetHeader, Metadata, Model, ModelElement, Version, VersionElement
 from vitrina.structure.services import edit_element, pin_base, record_implied
 
@@ -160,7 +161,7 @@ def test_render_reads_the_model_content_from_the_model_row():
     row = _rows(version).get()
     edit_element(version, row.uuid, {"title": {"lt": "Pakeistas"}})
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     path = f"{_header(version).name}/Person"
     assert doc["model"][path]["given"]["title"] == "Pakeistas"
@@ -175,7 +176,7 @@ def test_the_index_of_a_model_is_the_index_the_document_gives_it():
         version=version, element_type=ContentType.objects.get_for_model(DatasetHeader)
     ).index
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     indexes = {row.current.name: row.index for row in _rows(version)}
     assert indexes[f"{_name('index')}/Person"] == doc["model"][f"{_header(version).name}/Person"]["index"]
@@ -290,7 +291,7 @@ def _write_back_of_the_first_copy(version: Version) -> dict:
     The second copy of the build drops the inherited values (an open Spinta defect, see test_implied), so this is the
     part of the job that the implied values of the models depend on. Returns the linked document.
     """
-    doc = adapter.copy(render_manifest(version), "simple", **base_arguments(version))
+    doc = adapter.copy(as_lt(render_manifest(version)), "simple", **lt_arguments(version))
     record_implied(version, _implied_by_index(doc))
     return doc
 
@@ -360,10 +361,10 @@ def test_a_model_with_no_match_is_an_error_only_when_public_or_package(visibilit
     found = []
 
     adapter.copy(
-        render_manifest(child),
+        as_lt(render_manifest(child)),
         "simple",
         on_error=lambda error, _raised: found.append(error),
-        **base_arguments(child),
+        **lt_arguments(child),
     )
 
     unmatched = [

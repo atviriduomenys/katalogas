@@ -10,6 +10,7 @@ import pytest
 from factory.django import FileField
 
 from tests.structure.test_manifest import _version
+from tests.structure.helpers import as_lt, lt_arguments, lt_dependencies
 from vitrina.cms.factories import FilerFileFactory
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import (
@@ -148,7 +149,7 @@ def test_cycle_builds_once_and_has_no_error(cycle):
 def test_cycle_each_version_is_read_once_and_the_root_is_not_included(cycle):
     a, b, c = cycle
 
-    documents = dependency_documents(b)
+    documents = lt_dependencies(b)
 
     assert [pin.pk for pin in pinned_versions(b)] == [c.pk]
     assert len(documents) == 2
@@ -162,11 +163,11 @@ def test_cycle_each_version_is_read_once_and_the_root_is_not_included(cycle):
 @pytest.mark.parametrize("order", [0, 1])
 def test_cycle_pruned_in_either_order_gives_no_error(cycle, order):
     a, b, c = cycle
-    documents = [render_manifest(a), render_manifest(c)]
+    documents = [as_lt(render_manifest(a)), as_lt(render_manifest(c))]
     if order:
         documents.reverse()
 
-    doc = adapter.copy(render_manifest(b), "simple", include=documents)
+    doc = adapter.copy(as_lt(render_manifest(b)), "simple", include=documents)
 
     assert adapter.check(doc) == []
     assert f"{GROUP}c/Person" in doc["model"]
@@ -177,10 +178,10 @@ def test_cycle_pruned_in_either_order_gives_no_error(cycle, order):
 @pytest.mark.django_db
 def test_cycle_include_order_gives_the_same_document(cycle):
     a, b, c = cycle
-    own = render_manifest(b)
+    own = as_lt(render_manifest(b))
 
-    forward = adapter.copy(own, "simple", include=[render_manifest(c), render_manifest(a)])
-    backward = adapter.copy(own, "simple", include=[render_manifest(a), render_manifest(c)])
+    forward = adapter.copy(own, "simple", include=[as_lt(render_manifest(c)), as_lt(render_manifest(a))])
+    backward = adapter.copy(own, "simple", include=[as_lt(render_manifest(a)), as_lt(render_manifest(c))])
 
     assert forward == backward
 
@@ -189,10 +190,10 @@ def test_cycle_include_order_gives_the_same_document(cycle):
 def test_dependency_rows_are_not_in_the_own_rows_of_the_resource(cycle):
     """The rows of the resource are the same with and without dependencies. Dependency elements have no index."""
     _, b, _ = cycle
-    own = render_manifest(b)
+    own = as_lt(render_manifest(b))
 
     build_manifest(b)
-    doc = Manifest.objects.get(version=b).document
+    doc = as_lt(Manifest.objects.get(version=b).document)
 
     own_rows = {(type_, path): (element["index"], element["given"]) for type_, path, element in _elements(own)}
     kept = {
@@ -273,10 +274,10 @@ def test_dataset_without_base_has_no_base_arguments():
 def test_base_arguments_link_the_base_and_its_visibility(based):
     _, is_version, child = based
 
-    arguments = base_arguments(child)
+    arguments = lt_arguments(child)
 
     assert arguments["base_visibility"] == ["public", "package"]
-    assert arguments["base"] == [render_manifest(is_version)]
+    assert arguments["base"] == [as_lt(render_manifest(is_version))]
 
 
 @pytest.mark.django_db
@@ -285,10 +286,10 @@ def test_public_model_without_match_gets_default_base_not_found(based):
 
     errors: list[dict] = []
     doc = adapter.copy(
-        render_manifest(child),
+        as_lt(render_manifest(child)),
         "simple",
         on_error=lambda error, _raised: errors.append(error),
-        **base_arguments(child),
+        **lt_arguments(child),
     )
 
     found = [error for error in errors if error["code"] == "DefaultBaseNotFound"]
@@ -311,7 +312,7 @@ def test_build_manifest_stores_default_base_not_found_as_one_comment(based):
 def test_matched_model_gets_its_base_element(based):
     _, _, child = based
 
-    doc = adapter.copy(render_manifest(child), "simple", **base_arguments(child))
+    doc = adapter.copy(as_lt(render_manifest(child)), "simple", **lt_arguments(child))
 
     assert doc["model"][f"{GROUP}child/Country"]["implied"]["base"] == f"{GROUP}is/Country"
     assert f"{GROUP}child//{GROUP}is/Country" in doc["base"]
@@ -359,11 +360,11 @@ def _without_errors(doc: dict) -> dict:
 def test_two_calls_and_one_call_give_the_same_document(based):
     """The sample's order (base, then include) and one call with both (S3) give the same document."""
     _, _, child = based
-    own = render_manifest(child)
-    include = dependency_documents(child)
+    own = as_lt(render_manifest(child))
+    include = lt_dependencies(child)
 
-    two = adapter.copy(adapter.copy(own, "simple", **base_arguments(child)), "simple", include=include)
-    one = adapter.copy(own, "simple", include=include, **base_arguments(child))
+    two = adapter.copy(adapter.copy(own, "simple", **lt_arguments(child)), "simple", include=include)
+    one = adapter.copy(own, "simple", include=include, **lt_arguments(child))
 
     assert _without_errors(two) == _without_errors(one)
     assert adapter.check(two) == []
@@ -375,9 +376,9 @@ def test_include_after_base_keeps_the_base_model(based):
     _, _, child = based
 
     doc = adapter.copy(
-        adapter.copy(render_manifest(child), "simple", **base_arguments(child)),
+        adapter.copy(as_lt(render_manifest(child)), "simple", **lt_arguments(child)),
         "simple",
-        include=dependency_documents(child),
+        include=lt_dependencies(child),
     )
 
     assert f"{GROUP}is/Country" in doc["model"]
@@ -388,7 +389,7 @@ def test_include_after_base_keeps_the_base_model(based):
 @pytest.mark.xfail(strict=True, reason="check does not report a base that points to a missing model (spec 6.9, open)")
 def test_check_reports_a_base_element_that_points_to_a_missing_model(based):
     _, _, child = based
-    doc = adapter.copy(render_manifest(child), "simple", **base_arguments(child))
+    doc = adapter.copy(as_lt(render_manifest(child)), "simple", **lt_arguments(child))
     del doc["model"][f"{GROUP}is/Country"]
 
     assert adapter.check(doc) != []

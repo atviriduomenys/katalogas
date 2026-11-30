@@ -17,6 +17,7 @@ from tests.structure.test_golden_export import (  # noqa: F401 (the fixture seed
 )
 from django.contrib.contenttypes.models import ContentType
 
+from tests.structure.helpers import as_lt
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
 from vitrina.structure import services
 from vitrina.structure import spinta as adapter
@@ -130,7 +131,7 @@ def _assert_rows_match_render(doc: dict, name: str) -> None:
 def test_render_manifest_rows_match_golden_export(name, dataset_name, title, description):
     version = _version(name, dataset_name, title, description)
 
-    _assert_rows_match_render(render_manifest(version), name)
+    _assert_rows_match_render(as_lt(render_manifest(version)), name)
 
 
 @pytest.mark.django_db
@@ -139,14 +140,14 @@ def test_render_manifest_rows_match_golden_export(name, dataset_name, title, des
 def test_csv_of_render_manifest_equals_manifest_golden(name, dataset_name, title, description):
     version = _version(name, dataset_name, title, description)
 
-    assert adapter.copy(render_manifest(version), "csv") == _manifest_golden_bytes(name)
+    assert adapter.copy(as_lt(render_manifest(version)), "csv") == _manifest_golden_bytes(name)
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(("name", "dataset_name", "title", "description"), GOLDEN_CASES)
 def test_round_trip_of_csv_of_render_manifest(name, dataset_name, title, description):
     version = _version(name, dataset_name, title, description)
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     assert _content(adapter.copy(adapter.copy(doc, "csv"), "csv")) == _content(doc)
 
@@ -157,7 +158,7 @@ def test_render_manifest_rows_match_golden_export__cross_dataset_reference():
     consumer = _version("cross_dataset_consumer", "datasets/gov/golden/consumer", "Consumer", "Consumer description")
 
     # The provider's Region is a dependency: it is included, and it has no index (6.5).
-    doc = adapter.copy(render_manifest(consumer), "simple", include=[render_manifest(provider)])
+    doc = adapter.copy(as_lt(render_manifest(consumer)), "simple", include=[as_lt(render_manifest(provider))])
 
     _assert_rows_match_render(doc, "cross_dataset_consumer")
 
@@ -166,7 +167,7 @@ def test_render_manifest_rows_match_golden_export__cross_dataset_reference():
 def test_render_manifest__model_names_its_base_element():
     version = _version("base_model", "datasets/gov/golden/base", "Base", "Base description")
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     assert doc["model"]["datasets/gov/golden/base/City"]["base"] == "datasets/gov/golden/base/Location"
     assert "base" not in doc["model"]["datasets/gov/golden/base/Country"]
@@ -191,7 +192,7 @@ def test_render_manifest__prefix_without_name_is_not_rendered():
         order=99,
     )
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     assert any(path.split("/")[-1] == "locn" for path in doc["prefix"])
     assert [path for path in doc["prefix"] if path.split("/")[-1] == ""] == []
@@ -208,7 +209,7 @@ def test_render_manifest__distribution_without_metadata_is_not_rendered():
         format=FileFormat(title="Saugykla", extension="UAPI"),
     )
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     _assert_rows_match_render(doc, "uapi_data_service")
     assert len([1 for _type, _path, _element in _elements(doc) if _type == "resource"]) == 2
@@ -218,7 +219,7 @@ def test_render_manifest__distribution_without_metadata_is_not_rendered():
 def test_render_manifest__one_index_sequence_over_all_types_and_checks_clean():
     version = _version("resource_params", "datasets/gov/golden/params", "Params", "Params description")
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     indexes = sorted(element["index"] for _type, _path, element in _elements(doc))
     assert indexes == list(range(1, len(indexes) + 1))
@@ -229,7 +230,7 @@ def test_render_manifest__one_index_sequence_over_all_types_and_checks_clean():
 def test_render_manifest__element_shape():
     version = _version("models_properties_enums", "datasets/gov/golden/basic", "Basic", "Basic description")
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     assert doc["manifest"]["<memory>"]["columns"] == COLUMNS
     assert doc["manifest"]["<memory>"]["parent"] is None
@@ -244,7 +245,7 @@ def test_render_manifest__element_shape():
 def test_render_manifest__same_rows_give_the_same_document():
     version = _version("base_model", "datasets/gov/golden/base", "Base", "Base description")
 
-    assert render_manifest(version) == render_manifest(version)
+    assert as_lt(render_manifest(version)) == as_lt(render_manifest(version))
 
 
 @pytest.mark.django_db
@@ -254,13 +255,13 @@ def test_render_manifest__links_a_base_and_keeps_its_dependency():
     errors: list[str] = []
 
     linked = adapter.copy(
-        render_manifest(own),
+        as_lt(render_manifest(own)),
         "simple",
-        base=[render_manifest(base)],
+        base=[as_lt(render_manifest(base))],
         base_visibility=["public", "package"],
         on_error=lambda error, _raised: errors.append(error["code"]),
     )
-    doc = adapter.copy(linked, "simple", include=[render_manifest(base)])
+    doc = adapter.copy(linked, "simple", include=[as_lt(render_manifest(base))])
 
     assert errors == []
     assert linked["model"]["datasets/gov/golden/own/Country"]["implied"]["base"] == "datasets/gov/golden/base/Country"

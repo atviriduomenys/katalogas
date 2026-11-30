@@ -14,11 +14,11 @@ from django.urls import reverse
 from django.utils import timezone
 
 from tests.structure.test_manifest import _version
+from tests.structure.helpers import expected_manifest
 from vitrina.comments.models import Comment
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import ModelFactory, VersionFactory
 from vitrina.structure import spinta as adapter
-from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import build_manifest, run_manifest_job, start_manifest_job
 from vitrina.structure.models import Manifest, ManifestState, Metadata, Version
 from vitrina.structure.services import edit_element
@@ -92,7 +92,7 @@ def test_job__passes_resolving_then_checking_then_done():
     assert manifest.state == ManifestState.DONE
     assert manifest.error is None
     assert manifest.stale is False
-    assert manifest.document == adapter.copy(render_manifest(version), "simple")
+    assert manifest.document == expected_manifest(version)
 
 
 @pytest.mark.django_db
@@ -296,7 +296,7 @@ def test_eager_job_builds_the_manifest_on_commit(django_capture_on_commit_callba
     manifest = _manifest(version)
     assert manifest.state == ManifestState.DONE
     assert manifest.stale is False
-    assert manifest.document == adapter.copy(render_manifest(version), "simple")
+    assert manifest.document == expected_manifest(version)
 
 
 # Status page and retry
@@ -549,7 +549,7 @@ def test_rebuild_manifest__recomputes_the_document_from_the_rows():
     call_command("rebuild_manifest")
 
     manifest = _manifest(version)
-    assert manifest.document == adapter.copy(render_manifest(version), "simple")
+    assert manifest.document == expected_manifest(version)
     assert manifest.document["model"]["datasets/gov/golden/basic/Person"]["implied"] is not None
     assert manifest.spinta_version == adapter.version()
     assert manifest.stale is False
@@ -576,7 +576,7 @@ def test_rebuild_manifest__one_version_id_rebuilds_only_that_version():
     assert _manifest(version).document == {"model": {}}
 
     call_command("rebuild_manifest", str(version.pk))
-    assert _manifest(version).document == adapter.copy(render_manifest(version), "simple")
+    assert _manifest(version).document == expected_manifest(version)
 
 
 @pytest.mark.django_db

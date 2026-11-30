@@ -1119,6 +1119,8 @@ class Manifest(models.Model):
     state_at = models.DateTimeField(blank=True, null=True, help_text="When the current state was set.")
     task_id = models.CharField(max_length=255, blank=True, null=True)
     error = models.TextField(blank=True, null=True)
+    # Messages of the `lang` rows that the last import ignored. Kept on each run until the next import (spec 6.9).
+    import_errors = models.JSONField(default=list, blank=True)
 
 
 class ValidationStatus(models.TextChoices):

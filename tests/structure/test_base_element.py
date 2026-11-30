@@ -11,6 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from tests.structure.helpers import as_lt
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import Base, BaseElement, Metadata, Model, ModelElement, Version, VersionElement
 from vitrina.structure.services import base_element_uuid, create_draft, edit_element
@@ -138,7 +139,7 @@ def test_models_after_one_base_row_share_the_base_and_each_owns_a_base_row():
     assert other.uuid == base_element_uuid(other.current.model_uuid, legacy_uuid)
     assert holder.current.name == other.current.name
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = [key for key in doc["base"] if key.endswith("/Person")]
     assert doc["base"][path]["given"]["id"] == holder.uuid
@@ -206,7 +207,7 @@ def test_render_reads_the_base_from_the_base_row():
     row = _rows(version).get()
     edit_element(version, row.uuid, {"ref": "code"})
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = [key for key in doc["base"] if key.endswith("/Person")]
     assert doc["base"][path]["given"] == {"id": row.uuid, "ref": "code"}
@@ -219,7 +220,7 @@ def test_the_index_of_a_base_is_the_index_the_document_gives_it():
     dataset = _dataset(_name("base-index"))
     version = _import(dataset, _csv(_name("base-index"), prefixes=2, rows=[*_model("Person"), *_child("Child")]))
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = [key for key in doc["base"] if key.endswith("/Person")]
     [row] = _rows(version)

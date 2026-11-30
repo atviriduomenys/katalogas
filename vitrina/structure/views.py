@@ -19,14 +19,14 @@ from django.core.cache import cache
 from django.db import IntegrityError
 from django.db.models import Func, F, Value, TextField, Max
 from django.forms import BaseForm
-from django.http import Http404, HttpRequest, JsonResponse, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpRequest, JsonResponse, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.urls import reverse
 from django.views import View
-from django.utils.translation import gettext_lazy as _
+from django.utils.translation import get_language, gettext_lazy as _
 from django.views.generic import TemplateView, CreateView, UpdateView, DeleteView
 from pygments import highlight
 from pygments.formatters.html import HtmlFormatter
@@ -290,6 +290,8 @@ class DatasetStructureView(
             self.object,
         )
         context["can_manage_structure"] = self.can_manage_structure
+        context["export_languages"] = settings.LANGUAGES
+        context["export_language"] = get_language() or settings.LANGUAGE_CODE
         context["models"] = self.models
         context["version"] = dataset.dataset_version.filter(deployed__isnull=False).order_by("-deployed").first()
         context["version_id"] = self.metadata_version.pk if self.metadata_version else None
@@ -1773,26 +1775,40 @@ def _not_exportable(exc: ManifestNotExportable) -> HttpResponse:
     return HttpResponse(str(exc), status=409, content_type="text/plain; charset=utf-8")
 
 
+def _export_language(request: HttpRequest) -> str | None:
+    """The language of an export (spec 6.9): the `language` parameter, or the UI language. None when it is not one of
+    the application's languages."""
+    language = request.GET.get("language") or get_language() or settings.LANGUAGE_CODE
+    return language if language in spinta_adapter.languages() else None
+
+
+def _invalid_language() -> HttpResponse:
+    return HttpResponseBadRequest("Unknown language.", content_type="text/plain; charset=utf-8")
+
+
 class DatasetStructureExportView(DatasetStructureMixin, PermissionRequiredMixin, View):
     def has_permission(self):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     def get(self, request, *args, **kwargs):
+        language = _export_language(request)
+        if language is None:
+            return _invalid_language()
         version = self.metadata_version or self.dataset.latest_version()
         manifest = ready_manifest(version)
         if manifest is None:
             return _manifest_status_redirect(request, version)
 
         filename = (
-            "dsa_manifest_draft.csv"
+            f"dsa_manifest_draft_{language}.csv"
             if version.status == VersionStatus.DRAFT
-            else f"dsa_manifest_{version.external_version}.csv"
+            else f"dsa_manifest_{version.external_version}_{language}.csv"
             if version
-            else "dsa_manifest.csv"
+            else f"dsa_manifest_{language}.csv"
         )
 
         try:
-            content = export_csv(manifest.document)
+            content = export_csv(manifest.document, language)
         except ManifestNotExportable as exc:
             return _not_exportable(exc)
         response = HttpResponse(content, content_type="text/csv")
@@ -1805,13 +1821,16 @@ class DatasetStructureExportOpenAPIView(DatasetStructureMixin, PermissionRequire
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     def get(self, request, *args, **kwargs):
+        language = _export_language(request)
+        if language is None:
+            return _invalid_language()
         version = self.metadata_version or self.dataset.latest_version()
         manifest = ready_manifest(version)
         if manifest is None:
             return _manifest_status_redirect(request, version)
 
         try:
-            manifest_stream = StringIO(export_csv(manifest.document).decode("utf-8"))
+            manifest_stream = StringIO(export_csv(manifest.document, language).decode("utf-8"))
         except ManifestNotExportable as exc:
             return _not_exportable(exc)
         main_dataset_name = self._get_main_dataset_name(manifest_stream, self.dataset)

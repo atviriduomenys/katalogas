@@ -10,6 +10,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.utils import translation
 
 from tests.structure.test_manifest_dependencies import GROUP, _dataset, _import
+from tests.structure.helpers import as_lt
 from vitrina.classifiers.factories import ApplicableLegislationFactory, ConceptFactory
 from vitrina.datasets.models import Dataset, DCATResourceSubclass
 from vitrina.resources.factories import DatasetDistributionFactory
@@ -125,7 +126,7 @@ def test_header_index_is_the_structure_prefixes_plus_one_and_is_the_manifest_ind
     version = _import(dataset, _csv(_name("index"), prefixes=3))
 
     assert _header_row(version).index == 4
-    document = render_manifest(version)
+    document = as_lt(render_manifest(version))
     assert document["dataset"][_header(version).name]["index"] == 4
 
 
@@ -144,7 +145,10 @@ def test_title_and_description_are_the_catalogue_values_and_the_import_changes_n
     dataset.set_current_language("lt")
     assert dataset.title == "Katalogo pavadinimas"
     with translation.override("lt"):
-        assert render_manifest(version)["dataset"][_header(version).name]["given"]["title"] == "Katalogo pavadinimas"
+        assert (
+            as_lt(render_manifest(version))["dataset"][_header(version).name]["given"]["title"]
+            == "Katalogo pavadinimas"
+        )
 
 
 @pytest.mark.django_db

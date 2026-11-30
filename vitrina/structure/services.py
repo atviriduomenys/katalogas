@@ -23,7 +23,7 @@ import vitrina.datasets.structure as struct
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection, models, transaction
 from django.urls import reverse
-from django.utils.translation import gettext, gettext_lazy as _, get_language
+from django.utils.translation import gettext, gettext_lazy as _, get_language, override
 
 from vitrina import settings
 from vitrina.classifiers.models import Status
@@ -44,7 +44,7 @@ from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import ChangeKind, spinta as spinta_adapter
 from vitrina.structure.changes import NOT_COMPARED, TRANSLATED_FIELDS, diff, kind_of
 from vitrina.structure.header import header_index, implied_header
-from vitrina.structure.helpers import get_type_repr
+from vitrina.structure.helpers import get_type_repr, translation_map
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.models import (
     Metadata,
@@ -597,15 +597,10 @@ def _writable_fields(model: type[models.Model]) -> frozenset[str]:
     return frozenset(concrete) | frozenset(_translated_fields(model))
 
 
-def _translation_map(element: models.Model, name: str) -> dict[str, str]:
-    """The text of translated field `name` per language, without the empty texts (spec 6.9)."""
-    return {t.language_code: getattr(t, name) for t in element.translations.all() if getattr(t, name)}
-
-
 def _content(element: models.Model) -> dict[str, Any]:
     content = {f.attname: getattr(element, f.attname) for f in element._meta.concrete_fields if not f.primary_key}
     for name in _translated_fields(type(element)):
-        content[name] = _translation_map(element, name)
+        content[name] = translation_map(element, name)
     return content
 
 
@@ -770,6 +765,33 @@ def _mark_changed(version: Version) -> None:
 
     Manifest.objects.filter(version=version).update(stale=True)
     schedule_manifest_job(version.pk)
+
+
+def write_structure_errors(version: Version, messages: list[str]) -> None:
+    """Replaces the `STRUCTURE_ERROR` comments of `version` with one comment per message (spec 6.5)."""
+    ct = ContentType.objects.get_for_model(Version)
+    Comment.objects.filter(content_type=ct, object_id=version.pk, type=Comment.STRUCTURE_ERROR).delete()
+    sys_user = _get_sys_user()
+    for body in messages:
+        Comment.objects.create(
+            user=sys_user, content_type=ct, object_id=version.pk, type=Comment.STRUCTURE_ERROR, body=body
+        )
+
+
+def store_import_errors(version: Version, messages: list[str]) -> None:
+    """Keeps the messages of the `lang` rows that the import ignored, as the errors of `version` (spec 6.9).
+
+    They are written now, and kept on the Manifest, so every post-processing run keeps them. The next import replaces them.
+    The job that the import starts restores the errors of the check.
+    """
+    previous = Manifest.objects.filter(version=version).values_list("import_errors", flat=True).first() or []
+    if not messages and not previous:
+        return
+    manifest, _ = Manifest.objects.get_or_create(version=version)
+    manifest.import_errors = list(messages)
+    manifest.save(update_fields=["import_errors"])
+    write_structure_errors(version, list(messages))
+    _mark_changed(version)
 
 
 def add_element(
@@ -982,9 +1004,16 @@ def pin_relation(relation: DatasetRelation, target: Version | None) -> DatasetRe
     return relation
 
 
-def create_structure_objects(structure: DatasetStructure, metadata_version: Version = None) -> Version:
-    """Import the structure in one transaction, so the Manifest job of the version starts once (spec 6.5)."""
-    with transaction.atomic():
+def create_structure_objects(
+    structure: DatasetStructure, metadata_version: Version = None, language: str | None = None
+) -> Version:
+    """Import the structure in one transaction, so the Manifest job of the version starts once (spec 6.5).
+
+    The file is in `language`, the UI language by default. Its `title` and `description` cells are written in that language
+    only, and the other languages keep their texts (spec 6.9).
+    """
+    language = language or get_language() or settings.LANGUAGE_CODE
+    with transaction.atomic(), override(language):
         return _create_structure_objects(structure, metadata_version)
 
 
@@ -1034,6 +1063,7 @@ def _create_structure_objects(structure: DatasetStructure, metadata_version: Ver
                     )
                     _load_datasets(state, structure.dataset, metadata_version)
                     structure.dataset.update_level()
+                    store_import_errors(metadata_version, state.ignored)
 
         for error in errors:
             Comment.objects.create(
@@ -1257,8 +1287,8 @@ def _catalogue_patch(header: DatasetHeader | None, dataset: Dataset) -> dict[str
     """
     patch = {}
     for name in ("title", "description"):
-        current = _translation_map(header, name) if header is not None else {}
-        wanted = _translation_map(dataset, name)
+        current = translation_map(header, name) if header is not None else {}
+        wanted = translation_map(dataset, name)
         changed = {language: text for language, text in wanted.items() if current.get(language) != text}
         changed.update(dict.fromkeys(current.keys() - wanted.keys(), ""))
         if changed:
@@ -2413,6 +2443,11 @@ def _parse_prepare(prepare: str, meta: struct.Metadata) -> dict:
     return {}
 
 
+def _default_language() -> bool:
+    """True when the import runs in the default language. `Metadata` texts follow it only, until task 35-1 (spec 6.9)."""
+    return (get_language() or settings.LANGUAGE_CODE) == settings.LANGUAGE_CODE
+
+
 def _create_or_update_metadata(
     dataset: Dataset,
     obj_meta: struct.Metadata,
@@ -2536,9 +2571,10 @@ def _create_or_update_metadata(
         metadata.status = status
         metadata.uri = obj_meta.uri
         metadata.version = metadata.version + 1 if metadata.version else 1
-        metadata.title = obj_meta.title
+        if _default_language():
+            metadata.title = obj_meta.title
+            metadata.description = obj_meta.description
         metadata.count = obj_meta.count
-        metadata.description = obj_meta.description
         metadata.order = order
         metadata.required = obj_meta.required if hasattr(obj_meta, "required") else None
         metadata.unique = obj_meta.unique if hasattr(obj_meta, "unique") else None
@@ -2573,8 +2609,8 @@ def _create_or_update_metadata(
             status=_get_status(obj_meta.status),
             uri=obj_meta.uri,
             version=1,
-            title=obj_meta.title,
-            description=obj_meta.description,
+            title=obj_meta.title if _default_language() else "",
+            description=obj_meta.description if _default_language() else "",
             order=order,
             content_type=ct,
             object_id=obj.pk,
@@ -3386,16 +3422,17 @@ DATASET = [
 ]
 
 
-def datasets_to_tabular(dataset: Dataset, version: Version | None = None) -> Generator:
+def datasets_to_tabular(dataset: Dataset, version: Version | None = None, language: str | None = None) -> Generator:
+    """The table of `dataset` in `language`, the UI language by default (the oracle of the Manifest, spec 6.8)."""
     if dataset.current_structure:
         yield from _prefixes_to_tabular(dataset.current_structure, separator=True, version=version)
     dependent_models = dataset.get_dependent_models(version=version)
     if dependent_models:
-        yield from _dependent_models_to_tabular(dependent_models)
-    yield from _dataset_to_tabular(dataset, separator=True, version=version)
+        yield from _dependent_models_to_tabular(dependent_models, language)
+    yield from _dataset_to_tabular(dataset, separator=True, version=version, language=language)
 
 
-def _dependent_models_to_tabular(dependent_models: list) -> Generator:
+def _dependent_models_to_tabular(dependent_models: list, language: str | None = None) -> Generator:
     """
     Render dependent (child) models in tabular format.
     """
@@ -3529,7 +3566,7 @@ def _dependent_models_to_tabular(dependent_models: list) -> Generator:
         dataset_meta = dataset_entry["dataset_meta"]
 
         if dataset_meta:
-            if lang := get_language():
+            if lang := language or get_language():
                 dataset.set_current_language(lang)
             yield to_row(
                 DATASET,
@@ -3669,8 +3706,10 @@ def _prefixes_to_tabular(obj: models.Model, separator: bool = False, version: Ve
         yield to_row(DATASET, {})
 
 
-def _dataset_to_tabular(dataset: Dataset, separator: bool = False, version: Version | None = None) -> Generator:
-    if lang := get_language():
+def _dataset_to_tabular(
+    dataset: Dataset, separator: bool = False, version: Version | None = None, language: str | None = None
+) -> Generator:
+    if lang := language or get_language():
         dataset.set_current_language(lang)
     meta_query = dataset.metadata.all()
     if version is not None:
@@ -3693,11 +3732,13 @@ def _dataset_to_tabular(dataset: Dataset, separator: bool = False, version: Vers
     yield from _prefixes_to_tabular(dataset, separator=separator, version=version)
     yield from _enums_to_tabular(dataset, separator=separator, version=version)
     yield from _params_to_tabular(dataset, separator=separator, version=version)
-    yield from _dataset_resources_to_tabular(dataset, version=version)
-    yield from _models_to_tabular(dataset, separator=separator, version=version)
+    yield from _dataset_resources_to_tabular(dataset, version=version, language=language)
+    yield from _models_to_tabular(dataset, separator=separator, version=version, language=language)
 
 
-def _dataset_resources_to_tabular(dataset: Dataset, version: Version | None = None) -> Generator:
+def _dataset_resources_to_tabular(
+    dataset: Dataset, version: Version | None = None, language: str | None = None
+) -> Generator:
     distribution_filter = {"dataset": dataset, "model__isnull": True}
     model_filter = {"dataset": dataset, "distribution__isnull": False}
     metadata_queryset = Metadata.objects.all()
@@ -3713,7 +3754,7 @@ def _dataset_resources_to_tabular(dataset: Dataset, version: Version | None = No
     distributions_with_models = set(Model.objects.filter(**model_filter).values_list("distribution_id", flat=True))
     for distribution in distributions:
         if distribution.pk not in distributions_with_models:
-            yield from _resource_to_tabular(distribution, version=version)
+            yield from _resource_to_tabular(distribution, version=version, language=language)
 
 
 def _enums_to_tabular(obj: models.Model, separator: bool = False, version: Version | None = None) -> Generator:
@@ -3841,7 +3882,9 @@ def _scopes_to_tabular(model: Model, version: Version | None = None) -> Generato
         )
 
 
-def _models_to_tabular(dataset: Dataset, separator: bool = False, version: Version | None = None) -> Generator:
+def _models_to_tabular(
+    dataset: Dataset, separator: bool = False, version: Version | None = None, language: str | None = None
+) -> Generator:
     model_filter = {"dataset": dataset}
     model_metadata_filter = {}
     property_list_filter = {}
@@ -3884,7 +3927,7 @@ def _models_to_tabular(dataset: Dataset, separator: bool = False, version: Versi
             if resource:
                 yield from _end_marker("resource")
             if model.distribution:
-                yield from _resource_to_tabular(model.distribution, version=version)
+                yield from _resource_to_tabular(model.distribution, version=version, language=language)
             resource = model.distribution
 
         if model.base and not base:
@@ -4002,8 +4045,10 @@ def _resource_models_to_tabular(
                 yield to_row(DATASET, {})
 
 
-def _resource_to_tabular(resource: DatasetDistribution, version: Version | None = None) -> Generator:
-    if lang := get_language():
+def _resource_to_tabular(
+    resource: DatasetDistribution, version: Version | None = None, language: str | None = None
+) -> Generator:
+    if lang := language or get_language():
         resource.set_current_language(lang)
     meta = resource.metadata.first() if version is None else resource.metadata.filter(metadata_version=version).first()
     if meta:

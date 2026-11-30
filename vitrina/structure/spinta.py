@@ -6,14 +6,103 @@ The Spinta version is pinned and tested here. Only the public API of `spinta.lib
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from copy import deepcopy
 from typing import Any
 
 import lark
 import spinta.spyna as spyna
+from django.conf import settings
 from spinta.lib import ManifestError, Manifests, RawSource, ReadFormat, SimpleManifest, Spinta, WriteFormat
 
 # One per process. Its calls take its own lock, so they run one after another (exchange 3.4).
 _spinta = Spinta()
+
+# The keys whose value is a map of language to text in a Manifest document (spec 6.9). Spinta takes one text.
+TRANSLATED = ("title", "description")
+# The sections of a document that are not element types (exchange 4.1).
+SECTIONS = ("spinta", "manifest")
+
+
+def languages() -> list[str]:
+    """The languages of the application, in the order of `settings.LANGUAGES`."""
+    return [code for code, _name in settings.LANGUAGES]
+
+
+def flatten(document: Mapping[str, Any], language: str) -> dict[str, Any]:
+    """The document of one language, as Spinta takes it (spec 6.9).
+
+    Each map of a translated key is replaced by its text in `language`. An element with no text in `language` has no key.
+    The other values are kept, and the input is not changed.
+    """
+    flat: dict[str, Any] = {}
+    for type_, value in deepcopy(dict(document)).items():
+        if type_ in SECTIONS:
+            flat[type_] = value
+            continue
+        flat[type_] = {
+            path: {
+                **element,
+                "given": _flatten_values(element.get("given"), language),
+                "implied": _flatten_values(element.get("implied"), language),
+            }
+            for path, element in value.items()
+        }
+    return flat
+
+
+def _flatten_values(values: Mapping[str, Any] | None, language: str) -> dict[str, Any] | None:
+    if values is None:
+        return None
+    flat = {}
+    for key, value in values.items():
+        if key in TRANSLATED and isinstance(value, Mapping):
+            if text := value.get(language):
+                flat[key] = text
+        else:
+            flat[key] = value
+    return flat
+
+
+def unflatten(documents: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """The document with language maps, from one flattened document per language (spec 6.9).
+
+    The elements are matched by type and path. A translated key becomes a map of the languages that give it a text. The
+    other values are the same in every language, so the first one is kept. The errors of every language are kept once.
+    """
+    merged: dict[str, Any] = {}
+    for language, document in documents.items():
+        for type_, elements in document.items():
+            if type_ in SECTIONS:
+                merged.setdefault(type_, deepcopy(elements))
+                continue
+            target = merged.setdefault(type_, {})
+            for path, element in elements.items():
+                entry = target.get(path)
+                if entry is None:
+                    entry = {key: deepcopy(value) for key, value in element.items() if key not in _ELEMENT_VALUES}
+                    entry.update(given={}, implied=None, errors=[])
+                    target[path] = entry
+                entry["given"] = _merge_values(entry["given"], element.get("given"), language)
+                if element.get("implied") is not None:
+                    entry["implied"] = _merge_values(entry["implied"], element["implied"], language)
+                for error in element.get("errors") or []:
+                    if error not in entry["errors"]:
+                        entry["errors"].append(deepcopy(error))
+    return merged
+
+
+_ELEMENT_VALUES = ("given", "implied", "errors")
+
+
+def _merge_values(merged: Mapping[str, Any] | None, values: Mapping[str, Any] | None, language: str) -> dict[str, Any]:
+    result = dict(merged or {})
+    for key, value in (values or {}).items():
+        if key in TRANSLATED:
+            result[key] = {**result.get(key, {}), language: value}
+        elif key not in result:
+            result[key] = deepcopy(value)
+    return result
 
 
 def version() -> str:

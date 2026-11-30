@@ -5,10 +5,13 @@ with `Manifest.state` set at each one. A write only lands while the Manifest sti
 cancelled job writes nothing.
 
 The document is linked to the base first, then the dependency documents are included (spec 6.5, sample in the same order).
+Spinta takes one language at a time (spec 6.9), so each step runs once per language, and the results are merged back into
+the language maps of the document.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections import deque
@@ -16,16 +19,16 @@ from functools import partial
 from typing import Any
 
 from celery.result import AsyncResult
-from django.contrib.contenttypes.models import ContentType
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import get_language
 
-from vitrina.comments.models import Comment
 from vitrina.datasets.models import DatasetRelation
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import MANIFEST_ACTIVE_STATES, Manifest, ManifestState, Version
-from vitrina.structure.services import PINNED_RELATIONS, _get_sys_user, record_implied
+from vitrina.structure.services import PINNED_RELATIONS, record_implied, write_structure_errors
 from vitrina.structure.spinta import ManifestError
 
 # Only these models of the base must match a model of the dataset (spec 5.8).
@@ -40,7 +43,7 @@ def build_manifest(version: Version) -> Manifest:
     """Store the `simple` document of `version` now, and replace its structure errors with the new ones."""
     copied: list[ManifestError] = []
     doc = _copy(version, copied)
-    checked = spinta_adapter.check(doc)
+    checked = _check(doc)
     with transaction.atomic():
         Manifest.objects.get_or_create(version=version)
         manifest = _save_document(version.pk, doc, task_id=None, state=ManifestState.DONE)
@@ -64,15 +67,18 @@ class ManifestNotExportable(Exception):
     """Spinta cannot write the Manifest as CSV, because one of its elements has no table form."""
 
 
-def structure_csv(version: Version) -> bytes:
-    """The CSV of the Manifest of `version`. Builds the Manifest now if it is not current, for callers that cannot redirect."""
+def structure_csv(version: Version, language: str | None = None) -> bytes:
+    """The CSV of the Manifest of `version`, in `language`. Builds the Manifest now if it is not current, for callers that
+    cannot redirect."""
     manifest = ready_manifest(version) or build_manifest(version)
-    return export_csv(manifest.document)
+    return export_csv(manifest.document, language)
 
 
-def export_csv(document: dict[str, Any]) -> bytes:
-    """The CSV of a stored Manifest document. Raises `ManifestNotExportable` when Spinta cannot write it."""
-    text = spinta_adapter.export(document, "csv")
+def export_csv(document: dict[str, Any], language: str | None = None) -> bytes:
+    """The CSV of a stored Manifest document, in `language` (spec 6.9). Raises `ManifestNotExportable` when Spinta cannot
+    write it."""
+    language = language or get_language() or settings.LANGUAGE_CODE
+    text = spinta_adapter.export(spinta_adapter.flatten(document, language), "csv")
     if text is None:
         raise ManifestNotExportable(
             "Spinta cannot write this Manifest as CSV, because one of its elements has no table form."
@@ -131,7 +137,7 @@ def run_manifest_job(version_id: int, job_id: str) -> None:
         doc = _copy(version, copied)
         if _save_document(version_id, doc, task_id=job_id, state=ManifestState.CHECKING) is None:
             return
-        checked = spinta_adapter.check(doc)
+        checked = _check(doc)
         _finish(version, job_id, _merge_errors(copied, checked), doc)
     except Exception as exc:
         logger.exception("Manifest job %s of version %s failed", job_id, version_id)
@@ -155,18 +161,43 @@ def _claim(version_id: int, job_id: str, state: str) -> bool:
 
 
 def _copy(version: Version, copied: list[ManifestError]) -> dict[str, Any]:
-    """Link the own rows to the base, then include the dependency documents (spec 6.5). Two calls, in this order.
+    """Link the own rows to the base, then include the dependency documents (spec 6.5). Two calls, in this order, for
+    each language (spec 6.9). The result is the document with language maps.
 
     The first call reports as unresolved the references that the dependencies resolve, so only its base errors are kept.
     `check` reports the rest on the whole document.
     """
-    linked = spinta_adapter.copy(
-        render_manifest(version),
-        "simple",
-        on_error=partial(_keep_base_error, copied),
-        **base_arguments(version),
-    )
-    return spinta_adapter.copy(linked, "simple", include=dependency_documents(version))
+    own = render_manifest(version)
+    arguments = base_arguments(version)
+    dependencies = dependency_documents(version)
+    documents = {}
+    for language in spinta_adapter.languages():
+        linked = spinta_adapter.copy(
+            spinta_adapter.flatten(own, language),
+            "simple",
+            on_error=partial(_keep_base_error, copied),
+            **_in_language(arguments, language),
+        )
+        documents[language] = spinta_adapter.copy(
+            linked, "simple", include=[spinta_adapter.flatten(document, language) for document in dependencies]
+        )
+    return spinta_adapter.unflatten(documents)
+
+
+def _check(doc: dict[str, Any]) -> list[ManifestError]:
+    """`check` of each language's flattened copy of `doc` (spec 6.5, 6.9). The errors of the languages are kept once."""
+    return [
+        error
+        for language in spinta_adapter.languages()
+        for error in spinta_adapter.check(spinta_adapter.flatten(doc, language))
+    ]
+
+
+def _in_language(arguments: dict[str, Any], language: str) -> dict[str, Any]:
+    """The `base` argument of `copy` in `language`. The other arguments do not depend on the language."""
+    if "base" not in arguments:
+        return arguments
+    return {**arguments, "base": [spinta_adapter.flatten(document, language) for document in arguments["base"]]}
 
 
 def _keep_base_error(copied: list[ManifestError], error: ManifestError, _raised: bool) -> None:
@@ -182,7 +213,8 @@ def base_arguments(version: Version) -> dict[str, Any]:
 
 
 def dependency_documents(version: Version) -> list[dict[str, Any]]:
-    """The own rows of every version that `version` reaches through pins (spec 6.4, 5.8), in discovery order.
+    """The own rows, with language maps, of every version that `version` reaches through pins (spec 6.4, 5.8), in
+    discovery order.
 
     Pins may form cycles, so each version is read once. `version` itself is marked seen first.
     """
@@ -260,9 +292,14 @@ def _implied_by_index(doc: dict[str, Any]) -> dict[int, dict[str, Any]]:
 
 def _merge_errors(copied: list[ManifestError], checked: list[ManifestError]) -> list[ManifestError]:
     """`check` repeats the errors of `copy` on the same element, in strict form (an unresolved reference is a warning
-    in `copy` and an error in `check`). So a copied error that `check` reports again is dropped."""
+    in `copy` and an error in `check`). So a copied error that `check` reports again is dropped. An error that every
+    language reports is kept once."""
     reported = {_element_key(error) for error in checked}
-    return [error for error in copied if _element_key(error) not in reported] + checked
+    merged = [error for error in copied if _element_key(error) not in reported] + checked
+    unique: dict[str, ManifestError] = {}
+    for error in merged:
+        unique.setdefault(json.dumps(error, sort_keys=True, default=str), error)
+    return list(unique.values())
 
 
 def _element_key(error: ManifestError) -> tuple:
@@ -270,14 +307,8 @@ def _element_key(error: ManifestError) -> tuple:
 
 
 def _store_structure_errors(version: Version, errors: list[ManifestError]) -> None:
-    ct = ContentType.objects.get_for_model(Version)
-    Comment.objects.filter(content_type=ct, object_id=version.pk, type=Comment.STRUCTURE_ERROR).delete()
-    sys_user = _get_sys_user()
-    for error in errors:
-        Comment.objects.create(
-            user=sys_user,
-            content_type=ct,
-            object_id=version.pk,
-            type=Comment.STRUCTURE_ERROR,
-            body=error["message"],
-        )
+    """Replaces the structure errors of the run with `errors`, and keeps the messages of the ignored `lang` rows of the
+    last import (spec 6.5, 6.9)."""
+    manifest = Manifest.objects.filter(version=version).first()
+    ignored = list(manifest.import_errors) if manifest is not None else []
+    write_structure_errors(version, [error["message"] for error in errors] + ignored)

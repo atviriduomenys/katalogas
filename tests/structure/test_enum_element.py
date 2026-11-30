@@ -11,6 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from tests.structure.helpers import as_lt
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.manifest import render_manifest
@@ -201,7 +202,7 @@ def test_render_reads_the_item_content_from_the_item_row():
     version = _import(dataset, _csv(_name("enum-reader"), rows=[*_enum("Status", ACTIVE)]))
     edit_element(version, _item_row(version, '"ACTIVE"').uuid, {"title": {"lt": "Pakeistas"}})
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = [key for key in doc["enum"] if key.endswith("/Status/'ACTIVE'")]
     assert doc["enum"][path]["given"]["title"] == "Pakeistas"
@@ -312,7 +313,7 @@ def test_the_index_of_an_item_is_unique_in_the_version_and_is_the_document_index
     stored = [index for index in stored if index is not None]
     assert len(set(stored)) == len(stored)
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     small = _item_row(version, '"SMALL"')
     [path] = [key for key in doc["enum"] if key.endswith("/Person/size/'SMALL'")]
@@ -428,7 +429,7 @@ def test_the_header_is_the_owner_of_the_dataset_enum_and_resolves_in_the_documen
         ),
     )
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     header = VersionElement.objects.get(
         version=version, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False

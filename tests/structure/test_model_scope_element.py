@@ -11,6 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from tests.structure.helpers import as_lt
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import (
     ModelElement,
@@ -153,7 +154,7 @@ def test_render_keeps_the_scope_of_its_model():
     )
     [row] = _rows(version)
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = [key for key in doc["scope"] if key.endswith("/Country/ids")]
     scope = doc["scope"][path]
@@ -170,7 +171,7 @@ def test_render_reads_the_scope_from_the_scope_row():
     [row] = _rows(version)
     edit_element(version, row.uuid, {"prepare": "select(code)"})
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = [key for key in doc["scope"] if key.endswith("/Country/ids")]
     assert doc["scope"][path]["given"]["prepare"] == "select(code)"
@@ -188,7 +189,7 @@ def test_the_index_of_a_scope_is_the_index_the_document_gives_it():
         ),
     )
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     for ref in ("ids", "codes"):
         [path] = [key for key in doc["scope"] if key.endswith(f"/{ref}")]

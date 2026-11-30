@@ -36,14 +36,23 @@
             {% url "dataset-structure-export-no-version" view.kwargs.pk as export_url %}
             {% url "dataset-structure-export-openapi-no-version" view.kwargs.pk as export_openapi_url %}
         {% endif %}
-        <a class="button is-primary mb-5 ml-2" href="{{export_url}}">
-            {% translate "Eksportuoti" %}
-        </a>
-        {% if request.user.is_superuser %}
-            <a class="button is-primary mb-5 ml-2" href="{{ export_openapi_url }}">
-                {% translate "Eksportuoti OpenAPI" %}
-            </a>
-        {% endif %}
+        <form method="get" class="is-inline-block mb-5 ml-2">
+            <div class="select">
+                <select name="language" aria-label="{% translate 'Eksporto kalba' %}">
+                    {% for code, name in export_languages %}
+                        <option value="{{ code }}" {% if code == export_language %}selected{% endif %}>{{ name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <button class="button is-primary" type="submit" formaction="{{export_url}}">
+                {% translate "Eksportuoti" %}
+            </button>
+            {% if request.user.is_superuser %}
+                <button class="button is-primary" type="submit" formaction="{{ export_openapi_url }}">
+                    {% translate "Eksportuoti OpenAPI" %}
+                </button>
+            {% endif %}
+        </form>
         {% if selected_version %}
             <a class="button mb-5 ml-2 is-primary" href="{% url 'dataset-structure-import' view.kwargs.pk selected_version.pk %}">
                 {% translate "Importuoti" %}

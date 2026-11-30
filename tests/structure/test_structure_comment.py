@@ -11,6 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from tests.structure.helpers import as_lt
 from vitrina.comments.models import Comment
 from vitrina.structure import ChangeKind
 from vitrina.structure.changes import kind_of
@@ -376,7 +377,7 @@ def test_render_writes_the_comments_of_each_element_after_the_element():
         ),
     )
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     model_path = f"{_name('comment-render')}/{PERSON}"
     comments = {key: value for key, value in doc["comment"].items() if key.startswith(model_path + "/#")}
@@ -398,7 +399,7 @@ def test_render_does_not_write_a_dataset_comment():
     dataset = _dataset(_name("comment-no-dataset"))
     version = _import(dataset, _csv(_name("comment-no-dataset"), rows=[_comment(ref="about", title="D")]))
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     assert not doc.get("comment")
     assert [row.current.ref for row in _rows(version)] == ["about"]
@@ -411,7 +412,7 @@ def test_the_render_reads_the_comment_from_the_comment_row():
     [row] = _rows(version)
     edit_element(version, row.uuid, {"ref": "code"})
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = [key for key in doc["comment"] if key.endswith("/#1")]
     assert doc["comment"][path]["given"]["id"] == row.uuid

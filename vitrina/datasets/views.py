@@ -1570,7 +1570,7 @@ class DatasetStructureImportView(
         self.object.dataset.current_structure = self.object
         self.object.dataset.save()
 
-        self.metadata_version = create_structure_objects(self.object, draft)
+        self.metadata_version = create_structure_objects(self.object, draft, language=form.cleaned_data["language"])
         self.object.dataset.save()
         return HttpResponseRedirect(self.get_success_url())
 

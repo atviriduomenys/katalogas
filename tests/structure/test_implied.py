@@ -26,6 +26,7 @@ from tests.structure.test_manifest_dependencies import (
     _import,
     _pin,
 )
+from tests.structure.helpers import as_lt
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset, DCATResourceSubclass
 from vitrina.structure import ChangeKind, VersionStatus
@@ -101,7 +102,7 @@ def _row(version: Version, type_: str, path: str) -> VersionElement:
 
 def _built_rows(version: Version, kind: str | None = None) -> Version:
     """Stand-in rows for the own elements of `version`, then its Manifest. The write-back fills `implied`."""
-    _own_rows(version, render_manifest(version), kind=kind)
+    _own_rows(version, as_lt(render_manifest(version)), kind=kind)
     build_manifest(version)
     return version
 
@@ -208,7 +209,7 @@ def test_build_writes_each_own_rows_implied_from_the_document():
 @pytest.mark.django_db
 def test_deleted_row_has_null_implied_and_a_dependency_has_no_row():
     version = _version(*BASIC)
-    _own_rows(version, render_manifest(version))
+    _own_rows(version, as_lt(render_manifest(version)))
     # The header, prefix, model, property, enum and resource rows are real (tasks 26-29, 32, 34); the other own rows
     # are stand-ins.
     real = [

@@ -11,6 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_dataset_header import _csv, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from tests.structure.helpers import as_lt
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import VersionFactory
@@ -229,7 +230,7 @@ def test_render_reads_the_item_content_from_the_item_row():
     version = _import(dataset, _csv(_name("param-reader"), rows=[*_param("lookup", ACTIVE)]))
     edit_element(version, _item_row(version, '"ACTIVE"').uuid, {"title": {"lt": "Pakeistas"}})
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = [key for key in doc["param"] if key.endswith("/lookup")]
     assert doc["param"][path]["given"]["title"] == "Pakeistas"
@@ -321,7 +322,7 @@ def test_the_index_of_an_item_is_unique_in_the_version_and_is_the_document_index
     stored = [index for index in stored if index is not None]
     assert len(set(stored)) == len(stored)
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     small = _item_row(version, '"SMALL"')
     [path] = [key for key in doc["param"] if key.endswith("/Person/other")]
@@ -334,7 +335,7 @@ def test_the_items_of_a_param_are_one_head_and_its_continuations_in_order():
     dataset = _dataset(_name("param-order"))
     version = _import(dataset, _csv(_name("param-order"), rows=[*_param("lookup", ACTIVE, INACTIVE)]))
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [head] = [key for key in doc["param"] if key.endswith("/lookup")]
     assert doc["param"][head]["given"]["prepare"] == "'ACTIVE'"

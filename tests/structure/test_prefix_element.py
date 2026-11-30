@@ -10,6 +10,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from tests.structure.helpers import as_lt
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import DatasetHeader, Metadata, Prefix, PrefixElement, Version, VersionElement
 from vitrina.structure.services import create_draft, edit_element
@@ -111,7 +112,7 @@ def test_prefix_indexes_are_unique_in_the_version_and_match_the_document():
     dataset = _dataset(_name("prefix-index"))
     version = _import(dataset, _file("prefix-index", prefixes=2, rows=[DATASET_PREFIX, *_model("Person")]))
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     own = list(VersionElement.objects.filter(version=version, current_id__isnull=False).exclude(index=None))
     assert len({row.index for row in own}) == len(own)
@@ -172,7 +173,7 @@ def test_render_reads_the_prefix_from_the_prefix_row():
     version = _import(dataset, _file("prefix-reader", prefixes=0, rows=[DATASET_PREFIX]))
     edit_element(version, PREFIX_ID, {"uri": "http://example.com/other/"})
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     entry = doc["prefix"][f"{_name('prefix-reader')}/dp"]
     assert entry["given"] == {
@@ -191,7 +192,7 @@ def test_a_property_with_a_prefix_keeps_the_prefix_in_the_document():
     prop = {"property": "name", "type": "string", "uri": "p0:name"}
     version = _import(dataset, _file("prefix-property", rows=[*_model("Person"), prop]))
 
-    doc = render_manifest(version)
+    doc = as_lt(render_manifest(version))
 
     [path] = [key for key in doc["property"] if key.endswith("/Person/name")]
     assert doc["property"][path]["given"]["uri"] == "p0:name"

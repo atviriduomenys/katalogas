@@ -399,10 +399,12 @@ class State:
 
     stack: list[Metadata]
     errors: list[str]
+    ignored: list[str]
 
     def __init__(self):
         self.stack = []
         self.errors = []
+        self.ignored = []
 
     def push(self, metadata: Metadata) -> None:
         self.stack.append(metadata)
@@ -558,6 +560,9 @@ def read(reader: Iterable[Row]) -> State:
 
         elif dim == "scope":
             meta = _read_scope(state, row, name)
+
+        elif dim == "lang":
+            _read_lang(state, row, name)
 
         # Push read metadata to stack
         if meta:
@@ -935,6 +940,19 @@ def _read_scope(
     if state.model is not None:
         state.model.scopes.append(scope)
     return scope
+
+
+def _read_lang(state: State, row: Row, name: str) -> None:
+    """A `lang` row is not stored (spec 6.9). It is ignored, and its parent and text are kept as an error of the import."""
+    parent = state.last
+    state.ignored.append(
+        _("Kalbos eilutė ignoruojama, nes kalbos eilutės nesaugomos: %(parent)s, kalba „%(language)s“: %(text)s")
+        % {
+            "parent": f'{parent.dim} "{parent.name}"' if getattr(parent, "name", "") else parent.dim,
+            "language": name,
+            "text": row["title"],
+        }
+    )
 
 
 def _split_dim(

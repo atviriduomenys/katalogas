@@ -1,4 +1,5 @@
 import re
+from typing import Any
 
 _time_unit_re = re.compile(r"^\d*[YMQWDHTSLUN]$")
 
@@ -160,3 +161,8 @@ def get_type_repr(meta):
 
 def is_quoted(value: str) -> bool:
     return len(value) > 1 and value[0] == value[-1] and value[0] in ('"', "'")
+
+
+def translation_map(obj: Any, name: str) -> dict[str, str]:
+    """The text of translated field `name` per language, without the empty texts (spec 6.9)."""
+    return {t.language_code: getattr(t, name) for t in obj.translations.all() if getattr(t, name)}

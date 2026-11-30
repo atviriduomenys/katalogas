@@ -12,11 +12,11 @@ from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import F
-from django.utils.translation import get_language
 
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import spinta as spinta_adapter
-from vitrina.structure.helpers import get_type_repr
+from vitrina.structure.spinta import TRANSLATED
+from vitrina.structure.helpers import get_type_repr, translation_map
 from vitrina.structure.models import (
     BaseElement,
     DatasetHeader,
@@ -150,15 +150,13 @@ class _Renderer:
         taken[path] = {
             "index": self.index,
             "parent": {"type": parent[0], "path": parent[1]},
-            "given": {key: str(value) for key, value in cells.items() if value not in (None, "")},
+            "given": _given(cells),
             "implied": None,
             "errors": [],
         }
         return (type_, path)
 
     def _dataset(self) -> Ref:
-        if lang := get_language():
-            self.dataset.set_current_language(lang)
         row = self._header_row()
         header = row.current
         self.header_uuid = row.uuid
@@ -173,9 +171,7 @@ class _Renderer:
                 "id": header.uuid,
                 "level": header.level,
                 "access": header.access,
-                "title": header.safe_translation_getter("title", any_language=True) or self.dataset.title,
-                "description": header.safe_translation_getter("description", any_language=True)
-                or self.dataset.description,
+                **_texts(header),
             },
         )
         self.indexed.append((row, self.index))
@@ -208,8 +204,7 @@ class _Renderer:
                 {
                     "id": element.uuid,
                     "uri": element.uri,
-                    "title": element.safe_translation_getter("title", any_language=True) or "",
-                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                    **_texts(element),
                 },
             )
             self.indexed.append((row, self.index))
@@ -240,8 +235,7 @@ class _Renderer:
                     "prepare": element.prepare,
                     "level": element.level_given,
                     "access": element.access,
-                    "title": element.safe_translation_getter("title", any_language=True) or "",
-                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                    **_texts(element),
                     "status": element.status,
                     "visibility": element.visibility,
                     "eli": element.eli,
@@ -279,8 +273,7 @@ class _Renderer:
                 "source": element.source,
                 "prepare": element.prepare,
                 "access": element.access,
-                "title": element.safe_translation_getter("title", any_language=True) or "",
-                "description": element.safe_translation_getter("description", any_language=True) or "",
+                **_texts(element),
                 "status": element.status,
                 "visibility": element.visibility,
                 "eli": element.eli,
@@ -326,8 +319,7 @@ class _Renderer:
                     "ref": element.ref,
                     "level": element.level_given,
                     "access": element.access,
-                    "title": element.safe_translation_getter("title", any_language=True) or "",
-                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                    **_texts(element),
                 }
             else:
                 name = meta.name
@@ -339,8 +331,7 @@ class _Renderer:
                     "ref": meta.ref,
                     "level": meta.level_given,
                     "access": _access(meta.access),
-                    "title": distribution.title,
-                    "description": distribution.description,
+                    **_texts(distribution),
                 }
             ref = self._add("resource", _child(dataset, name), dataset, cells)
             if row is not None:
@@ -417,8 +408,7 @@ class _Renderer:
                     "id": element.uuid,
                     "level": element.level_given,
                     "access": element.access,
-                    "title": element.safe_translation_getter("title", any_language=True) or "",
-                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                    **_texts(element),
                     "uri": element.uri,
                     "source": element.source,
                     "status": element.status,
@@ -459,8 +449,7 @@ class _Renderer:
                 {
                     "id": element.uuid,
                     "prepare": element.prepare,
-                    "title": element.safe_translation_getter("title", any_language=True) or "",
-                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                    **_texts(element),
                 },
             )
             self.indexed.append((row, self.index))
@@ -493,8 +482,7 @@ class _Renderer:
                     "level": element.level_given,
                     "access": element.access,
                     "uri": element.uri,
-                    "title": element.safe_translation_getter("title", any_language=True) or "",
-                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                    **_texts(element),
                     "source": element.source,
                     "prepare": element.prepare,
                     "ref": self._prop_ref(prop, element),
@@ -537,8 +525,7 @@ class _Renderer:
                     "status": element.status,
                     "access": element.access,
                     "uri": element.uri,
-                    "title": element.safe_translation_getter("title", any_language=True) or "",
-                    "description": element.safe_translation_getter("description", any_language=True) or "",
+                    **_texts(element),
                 },
             )
             self.indexed.append((row, self.index))
@@ -567,6 +554,23 @@ class _Renderer:
         if ref_props:
             return f"{ref_model}[{', '.join(ref_props)}]"
         return ref_model
+
+
+def _texts(obj: Any) -> dict[str, dict[str, str]]:
+    """The `title` and `description` maps of an element: the text of each language it has (spec 6.9)."""
+    return {name: translation_map(obj, name) for name in TRANSLATED}
+
+
+def _given(cells: dict[str, Any]) -> dict[str, Any]:
+    """The `given` cells of an element: a map for a translated key with a text, a string for the others."""
+    given: dict[str, Any] = {}
+    for key, value in cells.items():
+        if key in TRANSLATED:
+            if value:
+                given[key] = dict(value)
+        elif value not in (None, ""):
+            given[key] = str(value)
+    return given
 
 
 def _ct(obj: Any) -> ContentType:

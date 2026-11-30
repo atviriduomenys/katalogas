@@ -11,6 +11,7 @@ from django_select2.forms import ModelSelect2Widget, Select2MultipleWidget, Sele
 from parler.forms import TranslatableModelForm, TranslatedField
 from parler.views import TranslatableModelFormMixin
 from django import forms
+from django.conf import settings
 from django.forms import (
     TextInput,
     CharField,
@@ -21,7 +22,7 @@ from django.forms import (
     CheckboxSelectMultiple,
     HiddenInput,
 )
-from django.utils.translation import gettext_lazy as _
+from django.utils.translation import get_language, gettext_lazy as _
 
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Field, Submit, Layout, HTML
@@ -732,6 +733,12 @@ class VersionNumberChoiceField(forms.ModelChoiceField):
 
 class DatasetStructureImportForm(forms.ModelForm):
     file = FilerFileField(label=_("Failas"), required=True, upload_to=DatasetStructure.UPLOAD_TO)
+    language = forms.ChoiceField(
+        label=_("Kalba"),
+        help_text=_("Failo kalba. Pavadinimas ir aprašymas įrašomi tik šia kalba."),
+        choices=settings.LANGUAGES,
+        required=True,
+    )
     parent = VersionNumberChoiceField(
         label=_("Tėvinė versija"),
         help_text=_("Struktūra bus importuota į pasirinktos versijos juodraštį."),
@@ -747,6 +754,7 @@ class DatasetStructureImportForm(forms.ModelForm):
     def __init__(self, *args, parent_versions=None, selected_parent=None, **kwargs):
         """`parent_versions=None` or an empty queryset hides the parent field."""
         super().__init__(*args, **kwargs)
+        self.fields["language"].initial = get_language() or settings.LANGUAGE_CODE
         if parent_versions:
             self.fields["parent"].queryset = parent_versions
             self.fields["parent"].initial = selected_parent or parent_versions.first()
@@ -757,6 +765,7 @@ class DatasetStructureImportForm(forms.ModelForm):
         self.helper.form_id = "dataset-structure-form"
         self.helper.layout = Layout(
             *([Field("parent")] if "parent" in self.fields else []),
+            Field("language"),
             Field("file"),
             Submit("submit", _("Patvirtinti"), css_class="button is-primary"),
         )

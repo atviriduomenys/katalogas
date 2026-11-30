@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 
 from tests.structure.test_manifest import _version
+from tests.structure.helpers import expected_manifest
 from vitrina.comments.models import Comment
 from vitrina.structure import spinta as adapter
-from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import ManifestNotExportable, build_manifest, structure_csv
 from vitrina.structure.models import Manifest, Metadata
 from vitrina.structure.services import edit_element
@@ -45,7 +45,7 @@ def test_build_manifest__stores_the_document_of_the_own_rows():
     manifest = build_manifest(version)
 
     assert manifest.version == version
-    assert manifest.document == adapter.copy(render_manifest(version), "simple")
+    assert manifest.document == expected_manifest(version)
     assert manifest.spinta_version == adapter.version()
     assert manifest.built_at is not None
     assert manifest.stale is False

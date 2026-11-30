@@ -520,3 +520,138 @@ class TestScopeRoutes:
         assert row.current.model_uuid == person.uuid
         assert legacy.uuid == row.uuid
         assert _scope_url(version, "Person", "ids") in html
+
+
+def _create_scope(app: DjangoTestApp, version: Version, ref: str, prepare: str = "select(id)"):
+    """Posts the scope create form of `Person` (the legacy and the scope row are written, D-012)."""
+    form = app.get(reverse("model-scope-create", args=[version.dataset_id, version.pk, "Person"])).forms[
+        "property-form"
+    ]
+    form["ref"] = ref
+    form["prepare"] = prepare
+    return form.submit()
+
+
+def _current_scope_uuid(version: Version, ref: str) -> str | None:
+    """The uuid of the current scope row of `version` named `ref`, None when there is none."""
+    for row in VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(ModelScopeElement), current_id__isnull=False
+    ):
+        if row.current.name == ref:
+            return row.uuid
+    return None
+
+
+def _model_uuid(version: Version) -> str:
+    return VersionElement.objects.get(
+        version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
+    ).uuid
+
+
+def _model_page_url(version: Version) -> str:
+    return reverse("model-structure", args=[version.dataset_id, version.pk, "Person"])
+
+
+class TestElementWrites:
+    """The change and delete views write the element row beside the legacy row, in the same draft (spec 6.9, D-013)."""
+
+    def test_scope_change_writes_the_scope_row_and_the_list_shows_it(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _version("url-scope-change-row")
+        _create_scope(app, version, "ids")
+        scope_uuid = _current_scope_uuid(version, "ids")
+        form = app.get(_scope_url(version, "Person", "ids", "change/")).forms["property-form"]
+        form["ref"] = "codes"
+        form["prepare"] = "select(code)"
+        form["title"] = "Kodai"
+
+        resp = form.submit()
+
+        row = VersionElement.objects.get(version=version, uuid=scope_uuid, current_id__isnull=False).current
+        legacy = Metadata.objects.get(
+            metadata_version=version, content_type=ContentType.objects.get_for_model(ModelScope), uuid=scope_uuid
+        )
+        html = app.get(_model_page_url(version)).text
+        assert resp.location == _model_page_url(version)
+        assert (row.name, row.ref, row.prepare, row.title) == ("codes", "codes", "select(code)", "Kodai")
+        assert (legacy.ref, legacy.prepare) == ("codes", "select(code)")
+        assert _current_scope_uuid(version, "ids") is None
+        assert _scope_url(version, "Person", "codes") in html
+        assert _scope_url(version, "Person", "ids") not in html
+        assert app.get(_scope_url(version, "Person", "ids"), expect_errors=True).status_code == 404
+        assert app.get(_scope_url(version, "Person", "codes")).status_code == 200
+
+    def test_scope_change_to_a_name_another_scope_of_the_model_has_is_refused(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _version("url-scope-change-taken")
+        _create_scope(app, version, "ids")
+        _create_scope(app, version, "codes")
+        scope_uuid = _current_scope_uuid(version, "codes")
+        form = app.get(_scope_url(version, "Person", "codes", "change/")).forms["property-form"]
+        form["ref"] = "ids"
+
+        resp = form.submit()
+
+        assert "ref" in resp.context["form"].errors
+        assert VersionElement.objects.get(version=version, uuid=scope_uuid).current.name == "codes"
+        legacy = Metadata.objects.get(
+            metadata_version=version, content_type=ContentType.objects.get_for_model(ModelScope), uuid=scope_uuid
+        )
+        assert legacy.ref == "codes"
+
+    def test_scope_create_refuses_a_name_the_model_has(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _version("url-scope-create-taken")
+        _create_scope(app, version, "ids")
+
+        resp = _create_scope(app, version, "ids")
+
+        assert "ref" in resp.context["form"].errors
+        assert ModelScopeElement.objects.filter(model_uuid=_model_uuid(version)).count() == 1
+
+    def test_scope_delete_removes_the_scope_row_and_the_list_drops_it(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _version("url-scope-delete-row")
+        _create_scope(app, version, "ids")
+        scope_uuid = _current_scope_uuid(version, "ids")
+
+        resp = app.post(_scope_url(version, "Person", "ids", "delete/"))
+
+        assert resp.status_code == 302
+        assert not VersionElement.objects.filter(version=version, uuid=scope_uuid, current_id__isnull=False).exists()
+        assert not ModelScope.objects.filter(metadata_version=version).exists()
+        assert _scope_url(version, "Person", "ids") not in app.get(_model_page_url(version)).text
+
+    def test_enum_item_change_writes_the_item_row_and_the_page_shows_it(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _version("url-enum-item-row")
+        item_uuid = _item_uuid(version, '"ACTIVE"')
+        form = app.get(
+            reverse("enum-update", args=[version.dataset_id, version.pk, "Person", "size", item_uuid])
+        ).forms["enum-form"]
+        form["title"] = "Įjungta"
+        form["access"] = str(Metadata.PUBLIC)
+
+        form.submit()
+
+        row = VersionElement.objects.get(version=version, uuid=item_uuid, current_id__isnull=False).current
+        legacy = Metadata.objects.get(
+            metadata_version=version, content_type=ContentType.objects.get_for_model(EnumItem), uuid=item_uuid
+        )
+        page = app.get(reverse("property-structure", args=[version.dataset_id, version.pk, "Person", "size"])).text
+        assert (row.prepare, row.title, row.access) == ('"ACTIVE"', "Įjungta", "public")
+        assert (legacy.title, legacy.access) == ("Įjungta", Metadata.PUBLIC)
+        assert "Įjungta" in page
+
+    def test_enum_item_delete_removes_the_item_row_and_the_page_drops_it(self, app: DjangoTestApp):
+        app.set_user(UserFactory(is_staff=True))
+        version = _version("url-enum-item-delete-row")
+        item_uuid = _item_uuid(version, '"INACTIVE"')
+        change = reverse("enum-update", args=[version.dataset_id, version.pk, "Person", "size", item_uuid])
+
+        app.post(reverse("enum-delete", args=[version.dataset_id, version.pk, "Person", "size", item_uuid]))
+
+        assert not VersionElement.objects.filter(version=version, uuid=item_uuid, current_id__isnull=False).exists()
+        assert not Metadata.objects.filter(metadata_version=version, uuid=item_uuid).exists()
+        page = app.get(reverse("property-structure", args=[version.dataset_id, version.pk, "Person", "size"])).text
+        assert change not in page

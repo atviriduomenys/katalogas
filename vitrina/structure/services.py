@@ -46,6 +46,7 @@ from vitrina.structure.changes import NOT_COMPARED, TRANSLATED_FIELDS, diff, kin
 from vitrina.structure.header import header_index, implied_header
 from vitrina.structure.helpers import get_type_repr, translation_map
 from vitrina.structure.semver import VersionNumber
+from vitrina.structure.element_reads import element_of  # noqa: F401 (re-exported)
 from vitrina.structure.models import (
     Metadata,
     Model,
@@ -439,11 +440,6 @@ def _leave_service_drafts(version: Version, keep: Version) -> None:
 
 def _version_row(version: Version, uuid: str) -> QuerySet:
     return VersionElement.objects.filter(version=version, uuid=uuid)
-
-
-def element_of(version: Version, uuid: str) -> VersionElement | None:
-    """The row of `uuid` if it is an element of `version`."""
-    return _version_row(version, uuid).filter(current_id__isnull=False).first()
 
 
 def added_in(version: Version, uuid: str) -> VersionElement | None:

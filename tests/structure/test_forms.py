@@ -15,13 +15,23 @@ from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_base_element import BASE as BASE_CELLS
 from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
 from tests.structure.test_manifest_dependencies import _dataset, _import
-from vitrina.structure.forms import EnumForm, ModelChoiceTypeField, ModelCreateForm, ModelUpdateForm, PropertyForm
+from tests.structure.test_param_element import _resource_with_param
+from vitrina.structure.forms import (
+    EnumForm,
+    ModelChoiceTypeField,
+    ModelCreateForm,
+    ModelUpdateForm,
+    ParamForm,
+    PropertyForm,
+)
 from vitrina.structure.models import (
     EnumItem,
     EnumItemElement,
     Metadata,
     Model,
     ModelElement,
+    ParamElement,
+    ParamItemElement,
     Prefix,
     Property,
     PropertyElement,
@@ -546,3 +556,33 @@ class TestPropertyFormReadsElementRows:
         data = {"name": "other", "type": "integer", "uri": "p0:thing", "ref_props": [], "visibility": "None"}
 
         assert "uri" not in _property_form(version, _model_uuid(version), data=data).errors
+
+
+class TestParamFormReadsElementRows:
+    """The param form shows the lines of the param, in order (spec 6.9, one param with lines; task 35-1-02c)."""
+
+    def _param(self, *lines: dict):
+        version = _import(
+            _dataset(_name("param-lines")),
+            _csv(_name("param-lines"), rows=_resource_with_param("case", "result", *lines)),
+        )
+        Metadata.objects.filter(metadata_version=version).delete()
+        return version
+
+    def test_a_param_with_three_lines_shows_the_lines_in_order(self):
+        version = self._param({"prepare": '"ONE"'}, {"prepare": '"TWO"'}, {"prepare": '"THREE"'})
+
+        form = ParamForm(metadata_version=version, param_uuid=_uuid_of(version, ParamElement, name="result"))
+
+        assert form.initial["name"] == "result"
+        assert form.initial["prepare"] == '"ONE"\n"TWO"\n"THREE"'
+
+    def test_the_lines_follow_their_index_in_the_version(self):
+        version = self._param({"prepare": '"ONE"'}, {"prepare": '"TWO"'}, {"prepare": '"THREE"'})
+        one, three = (_uuid_of(version, ParamItemElement, prepare=prepare) for prepare in ('"ONE"', '"THREE"'))
+        VersionElement.objects.filter(version=version, uuid=one).update(index=9)
+        VersionElement.objects.filter(version=version, uuid=three).update(index=0)
+
+        form = ParamForm(metadata_version=version, param_uuid=_uuid_of(version, ParamElement, name="result"))
+
+        assert form.initial["prepare"].split("\n") == ['"THREE"', '"TWO"', '"ONE"']

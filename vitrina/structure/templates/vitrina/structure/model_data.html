@@ -54,13 +54,14 @@
         $(function () {
             // Reading through a scope shows only the rows and columns the scope allows.
             $('#scope-select').on('change', function () {
-                let url = new URL(location.href);
+                // Only `_scope` changes: the other parameters are RQL, which the table controls read as written.
+                let parts = location.search.replace(/^\?/, '').split('&').filter(function (part) {
+                    return part && !part.startsWith('_scope=');
+                });
                 if (this.value) {
-                    url.searchParams.set('_scope', this.value);
-                } else {
-                    url.searchParams.delete('_scope');
+                    parts.push('_scope=' + encodeURIComponent(this.value));
                 }
-                location.href = url.href;
+                location.href = location.pathname + (parts.length ? '?' + parts.join('&') : '');
             });
             let datasetId = {{ dataset.pk }};
             let modelFullName = "{{model.full_name}}";

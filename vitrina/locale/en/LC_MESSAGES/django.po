@@ -4255,6 +4255,9 @@ msgstr ""
 msgid "Netinkamas leidimo pavadinimas."
 msgstr "Invalid permission name."
 
+msgid "Pasirinkto leidimo nėra, todėl duomenys neatsisiųsti."
+msgstr "The selected permission does not exist, so the data was not downloaded."
+
 msgid "Pasirinkite leidimą"
 msgstr "Select a scope"
 

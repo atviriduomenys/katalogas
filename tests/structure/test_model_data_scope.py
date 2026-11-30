@@ -8,8 +8,8 @@ from django.urls import reverse
 from django_webtest import DjangoTestApp
 
 from tests.structure.test_views import _setup_download_model
-from vitrina.structure.factories import MetadataFactory, ModelScopeFactory, VersionFactory
-from vitrina.structure.models import ModelScope
+from vitrina.structure.factories import MetadataFactory, ModelScopeFactory, PropertyFactory, VersionFactory
+from vitrina.structure.models import ModelScope, Property
 from vitrina.users.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -117,3 +117,41 @@ def test_selected_scope_is_not_shown_as_a_filter(app: DjangoTestApp):
     )
 
     assert resp.context["tags"] == ['prop="x"']
+
+
+@pytest.mark.parametrize("scope", ["gone", "../x"])
+@patch("vitrina.structure.views.SPINTA_SERVER_URL", "https://get.data.gov.lt")
+def test_download_with_an_unknown_scope_is_refused(app: DjangoTestApp, scope: str):
+    # Dropping the scope would download the whole model instead.
+    version, dataset, model = _model_with_scope()
+    url = reverse("model-data", args=[dataset.pk, version.pk, model.name])
+
+    resp = app.get(f"{url}?format=csv&_scope={scope}")
+
+    assert resp.status_code == 302
+    assert "get.data.gov.lt" not in resp.location
+
+
+@patch("vitrina.structure.services.SPINTA_SERVER_URL", SPINTA)
+def test_empty_scoped_table_takes_its_headers_from_the_scope(app: DjangoTestApp):
+    version, dataset, model = _model_with_scope()
+    _scope(model, version, "names", prepare="select(prop)")
+    other = PropertyFactory(model=model, metadata_version=version)
+    MetadataFactory(
+        content_type=ContentType.objects.get_for_model(Property),
+        object_id=other.pk,
+        dataset=dataset,
+        name="other",
+        type="string",
+        metadata_version=version,
+    )
+
+    with requests_mock.Mocker() as spinta:
+        spinta.get(requests_mock.ANY, json={"_data": []})
+        resp = app.post(
+            reverse("model-data-table", args=[dataset.pk, version.pk, model.name]),
+            {"data": json.dumps({"_data": []}), "query": "?_scope=names"},
+        )
+
+    assert "/@names/" in spinta.last_request.url
+    assert resp.context["headers"] == ["_id", "prop"]

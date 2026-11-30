@@ -138,7 +138,7 @@ def test_scope_cannot_have_a_property_name(app: DjangoTestApp):
     assert model.model_scopes.count() == 0
 
 
-def _import(dataset: Dataset, manifest: str) -> None:
+def _import(dataset: Dataset, manifest: str, metadata_version=None) -> None:
     out = io.StringIO()
     writer = csv.DictWriter(out, fieldnames=HEADER, restval="", lineterminator="\n")
     writer.writeheader()
@@ -148,7 +148,7 @@ def _import(dataset: Dataset, manifest: str) -> None:
     )
     dataset.current_structure = structure
     dataset.save()
-    create_structure_objects(structure)
+    create_structure_objects(structure, metadata_version)
 
 
 def test_import_skips_a_scope_named_like_a_property_with_an_error_note():
@@ -170,3 +170,30 @@ def test_import_skips_a_scope_named_like_a_property_with_an_error_note():
         content_type=ContentType.objects.get_for_model(Model), object_id=model.pk, type=Comment.STRUCTURE_ERROR
     )
     assert any("code" in error.body for error in errors)
+
+
+def test_import_into_the_same_version_removes_a_scope_now_named_like_a_property():
+    dataset = DatasetFactory(metadata="test/dataset")
+    _import(
+        dataset,
+        "dataset,model,property,type,ref,prepare\n"
+        "test/dataset,,,,,\n"
+        ",City,,,,\n"
+        ",,,scope,code,name='x'\n"
+        ",,name,string,,\n",
+    )
+    version = Model.objects.get(dataset=dataset).metadata_version
+
+    # The same version is imported again, now with a property named like the only scope.
+    _import(
+        dataset,
+        "dataset,model,property,type,ref,prepare\n"
+        "test/dataset,,,,,\n"
+        ",City,,,,\n"
+        ",,,scope,code,code='lt'\n"
+        ",,name,string,,\n"
+        ",,code,string,,\n",
+        metadata_version=version,
+    )
+
+    assert not ModelScope.objects.filter(model__dataset=dataset, metadata_version=version).exists()

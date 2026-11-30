@@ -10,6 +10,7 @@ from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import (
+    BaseElement,
     DatasetHeader,
     DistributionElement,
     EnumElement,
@@ -23,14 +24,19 @@ from vitrina.structure.models import (
 )
 from vitrina.structure.element_reads import (
     access_level,
+    base_chain,
+    base_model_element,
     distribution_element,
     element_child,
     element_of,
     enum_element,
     enum_item_element,
     implied_of,
+    model_access,
     model_element,
+    model_levels,
     param_element,
+    props_excluding_base,
     property_element,
     scope_element,
     visibility_level,
@@ -291,3 +297,101 @@ def test_distribution_element_is_none_when_deleted_or_in_another_version(version
     other = VersionFactory(dataset=version.dataset, draft=False, status=VersionStatus.STABLE)
     assert distribution_element(version, "data.csv") is None
     assert distribution_element(other, "data.csv") is None
+
+
+BASE_UUID = "base-1"
+OTHER_UUID = "m-2"
+
+
+def _model(version, uuid, name, *, level=None):
+    element = ModelElement.objects.create(uuid=uuid, name=name, level_given=level)
+    _add(version, element, uuid)
+    return element
+
+
+def _prop(version, model_uuid, uuid, name, *, access="", level=None):
+    element = PropertyElement.objects.create(
+        uuid=uuid, name=name, model_uuid=model_uuid, access=access, level_given=level
+    )
+    _add(version, element, uuid)
+    return element
+
+
+def _base(version, model_uuid, name, *, level=None):
+    element = BaseElement.objects.create(uuid=BASE_UUID, name=name, model_uuid=model_uuid, level_given=level)
+    _add(version, element, BASE_UUID)
+    return element
+
+
+@pytest.mark.django_db
+def test_base_model_element_is_the_model_the_base_names(version):
+    _model(version, MODEL_UUID, "ds/Child")
+    parent = _model(version, OTHER_UUID, "ds/Parent")
+    _base(version, MODEL_UUID, "Parent")
+    assert base_model_element(version, MODEL_UUID) == (version, OTHER_UUID, parent)
+
+
+@pytest.mark.django_db
+def test_base_model_element_is_none_without_a_base(version):
+    _model(version, MODEL_UUID, "ds/Child")
+    assert base_model_element(version, MODEL_UUID) is None
+
+
+@pytest.mark.django_db
+def test_base_model_element_is_read_from_the_latest_release_when_absent(version):
+    _model(version, MODEL_UUID, "ds/Child")
+    _base(version, MODEL_UUID, "Parent")
+    released = VersionFactory(dataset=version.dataset, status=VersionStatus.STABLE, draft=False)
+    parent = _model(released, "released-parent", "ds/Parent")
+    assert base_model_element(version, MODEL_UUID) == (released, "released-parent", parent)
+
+
+@pytest.mark.django_db
+def test_base_chain_follows_the_bases_to_the_top(version):
+    _model(version, MODEL_UUID, "ds/Child")
+    _model(version, OTHER_UUID, "ds/Parent")
+    _base(version, MODEL_UUID, "Parent")
+    grand = _model(version, "m-3", "ds/Grand")
+    base_row = BaseElement.objects.create(uuid="base-2", name="Grand", model_uuid=OTHER_UUID)
+    _add(version, base_row, "base-2")
+    parent = base_model_element(version, MODEL_UUID)[2]
+    assert [(uuid, row) for _, uuid, row in base_chain(version, MODEL_UUID)] == [
+        (OTHER_UUID, parent),
+        ("m-3", grand),
+    ]
+
+
+@pytest.mark.django_db
+def test_props_excluding_base_leaves_the_names_the_base_chain_has(version):
+    _model(version, MODEL_UUID, "ds/Child")
+    _model(version, OTHER_UUID, "ds/Parent")
+    _base(version, MODEL_UUID, "Parent")
+    _prop(version, OTHER_UUID, "p-1", "id")
+    _prop(version, MODEL_UUID, "p-2", "id")
+    _prop(version, MODEL_UUID, "p-3", "own")
+    assert [p.name for p in props_excluding_base(version, MODEL_UUID)] == ["own"]
+
+
+@pytest.mark.django_db
+def test_model_access_is_the_highest_access_of_its_properties(version):
+    _model(version, MODEL_UUID, "ds/Child")
+    _prop(version, MODEL_UUID, "p-1", "a", access="protected")
+    _prop(version, MODEL_UUID, "p-2", "b", access="public")
+    _prop(version, MODEL_UUID, "p-3", "c")
+    assert model_access(version, MODEL_UUID) == access_level("public")
+
+
+@pytest.mark.django_db
+def test_model_access_is_none_without_properties(version):
+    _model(version, MODEL_UUID, "ds/Child")
+    assert model_access(version, MODEL_UUID) is None
+
+
+@pytest.mark.django_db
+def test_levels_are_the_given_levels_of_the_model_its_properties_and_its_base(version):
+    _model(version, MODEL_UUID, "ds/Child", level=3)
+    _model(version, OTHER_UUID, "ds/Parent", level=9)
+    _base(version, MODEL_UUID, "Parent", level=5)
+    _prop(version, MODEL_UUID, "p-1", "a", level=4)
+    _prop(version, MODEL_UUID, "p-2", "b")
+    assert sorted(model_levels(version, MODEL_UUID)) == [3, 4, 5]

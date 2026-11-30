@@ -65,6 +65,7 @@ from vitrina.structure.models import (
     PropertyList,
     Base,
     ParamItem,
+    ParamItemElement,
     Param,
     VersionStatus,
     UMLDiagram,
@@ -74,6 +75,7 @@ from vitrina.structure.models import (
     ManifestState,
 )
 from vitrina.structure.models import Version as _Version
+from vitrina.structure.element_reads import element_child
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest_build import ManifestNotExportable, export_csv, ready_manifest, start_manifest_job
 from vitrina.structure.services import (
@@ -3088,6 +3090,14 @@ class ParamUpdateView(PermissionRequiredMixin, UpdateView):
         if not metadata:
             raise Http404("No Property matches the given query.")
         return metadata
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        version = self.param_item.metadata_version
+        item = element_child(version, ParamItemElement, self.object.uuid) if version else None
+        kwargs["metadata_version"] = version
+        kwargs["param_uuid"] = item.param_uuid if item else None
+        return kwargs
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

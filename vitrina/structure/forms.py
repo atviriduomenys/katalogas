@@ -33,6 +33,7 @@ from vitrina.structure.element_reads import (
     header_element,
     implied_of,
     model_elements,
+    param_lines,
     prefix_is_known,
     property_elements,
     visibility_level,
@@ -60,6 +61,7 @@ from vitrina.structure.models import (
     VersionStatus,
     EnumItemElement,
     ModelElement,
+    ParamElement,
     PropertyElement,
 )
 from vitrina.users.models import User
@@ -1372,13 +1374,19 @@ class PropertyForm(forms.ModelForm):
 
 class ParamForm(forms.ModelForm):
     name = forms.CharField(label=_("Kodinis pavadinimas"))
-    prepare = forms.CharField(label=_("Formulė"))
+    prepare = forms.CharField(label=_("Formulė"), widget=forms.Textarea(attrs={"rows": 4}))
 
     class Meta:
         model = Metadata
         fields = ("name", "source", "prepare", "title", "description")
 
-    def __init__(self, *args, **kwargs):
+    def __init__(
+        self,
+        *args,
+        metadata_version: Version | None = None,
+        param_uuid: str | None = None,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.helper = FormHelper()
@@ -1396,6 +1404,23 @@ class ParamForm(forms.ModelForm):
                 css_class="button is-primary",
             ),
         )
+        if metadata_version is not None and param_uuid:
+            self._read_lines(metadata_version, param_uuid)
+
+    def _read_lines(self, metadata_version: Version, param_uuid: str) -> None:
+        """The param's name, and its lines joined by newlines, in order (spec 6.9). The source, title and description
+        are those of the first line: the form has one set of them for the param.
+        """
+        row = element_child(metadata_version, ParamElement, param_uuid)
+        lines = param_lines(metadata_version, param_uuid)
+        if row is not None:
+            self.initial["name"] = row.name
+        self.initial["prepare"] = "\n".join(line.prepare for line in lines)
+        if lines:
+            first = lines[0]
+            self.initial["source"] = first.source
+            self.initial["title"] = first.safe_translation_getter("title", any_language=False) or ""
+            self.initial["description"] = first.safe_translation_getter("description", any_language=False) or ""
 
     def clean_name(self):
         name = self.cleaned_data.get("name")

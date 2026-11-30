@@ -15,13 +15,15 @@ from vitrina.classifiers.models import Status
 from vitrina.structure import AccessType
 from vitrina.structure.element_reads import (
     ACCESS_PUBLIC,
+    access_level,
     base_model_element,
     element_of,
     model_access,
     prefix_element,
+    property_elements,
     visibility_level,
 )
-from vitrina.structure.models import ModelElement, Version, VersionElement
+from vitrina.structure.models import ModelElement, PropertyElement, Version, VersionElement
 
 
 @dataclass(eq=False)
@@ -185,3 +187,30 @@ def shown_model_rows(version: Version, allowed_visibilities: set[int], *, public
             continue
         shown.append(model)
     return shown
+
+
+def shown_property_row_ids(
+    version: Version, model_uuids: list[str], allowed_visibilities: set[int], *, public_only: bool
+) -> list[int]:
+    """The `VersionElement` pks of the properties of `model_uuids` a user sees (the rows of the dataset history, spec 6.9).
+
+    The visibility rule is the one of the model rows: none, or one the user may view. With `public_only` the access must be
+    public or open.
+    """
+    shown = []
+    for model_uuid in model_uuids:
+        for prop in property_elements(version, model_uuid):
+            visibility = visibility_level(prop.visibility)
+            if visibility is not None and visibility not in allowed_visibilities:
+                continue
+            access = access_level(prop.access)
+            if public_only and (access is None or access < ACCESS_PUBLIC):
+                continue
+            shown.append(prop.pk)
+    return list(
+        VersionElement.objects.filter(
+            version=version,
+            element_type=ContentType.objects.get_for_model(PropertyElement),
+            current_id__in=shown,
+        ).values_list("pk", flat=True)
+    )

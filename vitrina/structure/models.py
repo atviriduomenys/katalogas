@@ -999,6 +999,43 @@ class VersionElement(models.Model):
     index = models.IntegerField(_("Eilės numeris"), null=True, blank=True)
     implied = models.JSONField(_("Numatytos reikšmės"), null=True, blank=True)
 
+    def __str__(self) -> str:
+        return self.name
+
+    def get_absolute_url(self) -> str | None:
+        """The legacy page of a model or property row, which the dataset history links to. None for other kinds."""
+        element = self.current
+        if not self.name or element is None:
+            return None
+        if isinstance(element, ModelElement):
+            return reverse(
+                "model-structure",
+                kwargs={
+                    "pk": self.version.dataset_id,
+                    "model": self.name.split("/")[-1],
+                    "version_id": self.version_id,
+                },
+            )
+        if isinstance(element, PropertyElement):
+            model = VersionElement.objects.filter(
+                version_id=self.version_id,
+                element_type=ContentType.objects.get_for_model(ModelElement),
+                uuid=element.model_uuid,
+                current_id__isnull=False,
+            ).first()
+            if model is None or not model.name:
+                return None
+            return reverse(
+                "property-structure",
+                kwargs={
+                    "pk": self.version.dataset_id,
+                    "model": model.name.split("/")[-1],
+                    "prop": self.name,
+                    "version_id": self.version_id,
+                },
+            )
+        return None
+
     class Meta:
         db_table = "version_element"
         verbose_name = _("Versijos elementas")

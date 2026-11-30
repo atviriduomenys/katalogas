@@ -234,6 +234,32 @@ def test_model_data_page_contains_correct_table_url(client):
 
 
 @pytest.mark.django_db
+def test_object_data_page_posts_the_table_to_the_versioned_route(client):
+    user = UserFactory(is_staff=True)
+    client.force_login(user)
+
+    version = VersionFactory()
+    dataset = version.dataset
+    _data_model(version, [("prop", "string")])
+    object_id = "c7d66fa2-a880-443d-8ab5-2ab7f9c79886"
+
+    resp = client.get(
+        reverse(
+            "object-data", kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "TestModel", "uuid": object_id}
+        )
+    )
+
+    assert resp.status_code == 200
+
+    expected_url = reverse(
+        "object-data-table",
+        kwargs={"pk": dataset.pk, "version_id": version.pk, "model": "TestModel", "uuid": object_id},
+    )
+
+    assert expected_url in resp.content.decode()
+
+
+@pytest.mark.django_db
 def test_object_data(app: DjangoTestApp):
     version = VersionFactory()
     _data_model(version, [("prop_1", "string"), ("prop_2", "integer")])

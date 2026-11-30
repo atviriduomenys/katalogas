@@ -65,7 +65,7 @@
                 url: `/datasets/${datasetId}/data/${modelFullName}/${uuid}/table-data/`,
             }).then(response => {
                 $.ajax({
-                    url: `/datasets/${datasetId}/data/${model}/${uuid}/table/`,
+                    url: "{% url 'object-data-table' pk=dataset.pk version_id=model.version.pk model=model.name uuid=object_id %}",
                     type: "POST",
                     data: {
                         'csrfmiddlewaretoken': '{{csrf_token }}',

@@ -24,6 +24,7 @@ from tests.structure.helpers import import_structure
 from tests.structure.test_dataset_header import _csv, _model
 from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from tests.structure.test_param_element import _resource_with_param
 from vitrina.cms.factories import FilerFileFactory
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetStructureFactory, DatasetFactory
@@ -54,6 +55,7 @@ from vitrina.structure.models import (
     Model,
     Property,
     PropertyList,
+    ParamItem,
     UMLDiagram,
     Manifest,
 )
@@ -2352,6 +2354,26 @@ def test_param_delete(app: DjangoTestApp, role: str):
     resp = app.post(reverse("param-delete", args=[dataset.pk, param_item.pk]))
     assert resp.url == distribution.get_absolute_url()
     assert distribution.params.first().paramitem_set.count() == 0
+
+
+@pytest.mark.django_db
+def test_param_update_shows_the_lines_of_the_param_in_order(app: DjangoTestApp):
+    dataset = _dataset("test/param-lines")
+    rows = _resource_with_param("case", "result", {"prepare": '"ONE"'}, {"prepare": '"TWO"'}, {"prepare": '"THREE"'})
+    version = _import(dataset, _csv("test/param-lines", rows=rows))
+    representative = RepresentativeFactory(
+        content_type=ContentType.objects.get_for_model(dataset),
+        object_id=dataset.pk,
+        role=Representative.OPEN_DATA_MANAGER,
+    )
+    app.set_user(representative.user)
+    meta = Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(ParamItem), metadata_version=version, prepare='"TWO"'
+    )
+
+    form = app.get(reverse("param-update", args=[dataset.pk, meta.object_id])).forms["param-form"]
+
+    assert form["prepare"].value == '"ONE"\n"TWO"\n"THREE"'
 
 
 @pytest.mark.parametrize("status", [s for s in VersionStatus.values if s != VersionStatus.DRAFT])

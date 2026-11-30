@@ -2632,7 +2632,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
         kwargs["dataset"] = self.dataset
         kwargs["metadata_version"] = self.metadata_version
         kwargs["user"] = self.request.user
-        kwargs["model_uuid"] = _element_uuid(self.model_obj)
+        kwargs["model_uuid"] = self.object.uuid
         return kwargs
 
     @staticmethod
@@ -2756,7 +2756,8 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
-        kwargs["model"] = self.model_obj
+        kwargs["metadata_version"] = self.metadata_version
+        kwargs["model_uuid"] = _element_uuid(self.model_obj)
         kwargs["user"] = self.request.user
         return kwargs
 
@@ -2929,7 +2930,9 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
-        kwargs["model"] = self.model_obj
+        kwargs["metadata_version"] = self.metadata_version
+        kwargs["model_uuid"] = _element_uuid(self.model_obj)
+        kwargs["property_uuid"] = self.object.uuid
         kwargs["user"] = self.request.user
         return kwargs
 

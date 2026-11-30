@@ -521,16 +521,20 @@ class TestPropertyFormReadsElementRows:
         version = _property_import("prop-vis", model_cells={"visibility": "protected"})
         model_uuid = _model_uuid(version)
 
-        too_high = _property_form(version, model_uuid, data={"name": "size", "type": "integer", "visibility": "3"})
+        too_high = _property_form(
+            version, model_uuid, data={"name": "size", "type": "integer", "visibility": "3", "ref_props": []}
+        )
         assert "visibility" in too_high.errors
 
-        same = _property_form(version, model_uuid, data={"name": "size", "type": "integer", "visibility": "1"})
+        same = _property_form(
+            version, model_uuid, data={"name": "size", "type": "integer", "visibility": "1", "ref_props": []}
+        )
         assert "visibility" not in same.errors
 
     def test_prepare_checks_the_properties_of_the_model_row(self):
         version = _property_import("prop-prepare")
         model_uuid = _model_uuid(version)
-        data = {"name": "other", "type": "integer", "prepare": "bind(size)"}
+        data = {"name": "other", "type": "integer", "prepare": "bind(size)", "ref_props": [], "visibility": "None"}
 
         assert "prepare" not in _property_form(version, model_uuid, data=data).errors
 
@@ -539,6 +543,6 @@ class TestPropertyFormReadsElementRows:
 
     def test_uri_prefix_is_known_when_the_version_has_it(self):
         version = _property_import("prop-prefix", prefixes=1)
-        data = {"name": "other", "type": "integer", "uri": "p0:thing"}
+        data = {"name": "other", "type": "integer", "uri": "p0:thing", "ref_props": [], "visibility": "None"}
 
         assert "uri" not in _property_form(version, _model_uuid(version), data=data).errors

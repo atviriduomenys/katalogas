@@ -1177,11 +1177,22 @@ class PropertyForm(forms.ModelForm):
         help_text=_("Savybės iš susieto modelio, kurios naudojamos kaip ryšio raktas."),
     )
 
-    def __init__(self, user: User | AnonymousUser, model: Model, *args, **kwargs):
+    def __init__(
+        self,
+        user: User | AnonymousUser,
+        metadata_version: Version,
+        model_uuid: str,
+        *args,
+        property_uuid: str | None = None,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
-        self.model = model
+        self.metadata_version = metadata_version
+        self.model_uuid = model_uuid
+        self.model_row = element_child(metadata_version, ModelElement, model_uuid)
+        self.prop_row = element_child(metadata_version, PropertyElement, property_uuid) if property_uuid else None
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "property-form"
@@ -1210,30 +1221,49 @@ class PropertyForm(forms.ModelForm):
             ),
         )
 
-        self.initial["dataset_id"] = self.model.dataset.pk
+        self.initial["dataset_id"] = metadata_version.dataset.pk
         self.initial["level"] = "None"
         self.initial["visibility"] = "None"
         self.initial["status"] = Status.objects.filter(is_default=True).first()
-        if instance:
-            self.initial["level"] = instance.level_given if instance.level_given is not None else "None"
-            self.initial["access"] = instance.access
-            self.initial["eli"] = instance.eli
-            self.initial["visibility"] = instance.visibility if instance.visibility is not None else "None"
-            self.initial["status"] = instance.status
-            if instance.object.ref_model:
-                self.initial["ref"] = instance.object.ref_model
-                self.initial["ref_props"] = instance.object.property_list.order_by("order").values_list(
-                    "property", flat=True
-                )
+        row = self.prop_row
+        # Deferred to 35-1-10: the model link, the key list and the given flag have no element column (spec 6.9).
+        legacy = instance.object if instance else None
+        if row is not None:
+            level = row.level_given
+            visibility = visibility_level(row.visibility)
+            given = {
+                "name": row.name,
+                "type": row.type,
+                "type_args": row.type_args,
+                "source": row.source,
+                "prepare": row.prepare,
+                "uri": row.uri,
+                "level": level if level is not None else "None",
+                "visibility": visibility if visibility is not None else "None",
+                "access": access_level(row.access),
+                "status": Status.objects.filter(codename=row.status).first(),
+                "eli": row.eli,
+                "title": row.safe_translation_getter("title", any_language=False) or "",
+                "description": row.safe_translation_getter("description", any_language=False) or "",
+            }
+            self.initial.update(given)
+            implied = implied_of(metadata_version, property_uuid)
+            for name, value in given.items():
+                if _is_empty(value) and not _is_empty(implied.get(name)):
+                    _set_placeholder(self.fields[name], implied[name])
+            self.initial["ref_others"] = row.ref
+            self.initial["ref"] = None
+        if legacy is not None:
+            if legacy.ref_model:
+                self.initial["ref"] = legacy.ref_model
+                self.initial["ref_props"] = legacy.property_list.order_by("order").values_list("property", flat=True)
                 self.initial["ref_others"] = None
-            else:
-                self.initial["ref_others"] = instance.ref
-                self.initial["ref"] = None
-
-            if self.instance.object not in self.model.get_props_excluding_base():
+            if legacy not in legacy.model.get_props_excluding_base():
                 self.fields["name"].widget.attrs["readonly"] = True
 
-        is_open_data_representative = self.user and (self.user.is_open_data_representative_for(self.model.dataset))
+        is_open_data_representative = self.user and (
+            self.user.is_open_data_representative_for(metadata_version.dataset)
+        )
 
         if is_open_data_representative:
             self.fields["visibility"].choices = [
@@ -1272,7 +1302,7 @@ class PropertyForm(forms.ModelForm):
 
     def clean_prepare(self):
         prepare = self.cleaned_data.get("prepare")
-        props = self.model.model_properties.values_list("metadata__name", flat=True)
+        props = property_elements(self.metadata_version, self.model_uuid).values_list("name", flat=True)
         if prepare:
             try:
                 prepare_ast = spinta_adapter.parse_expression(prepare)
@@ -1284,19 +1314,7 @@ class PropertyForm(forms.ModelForm):
     def clean_uri(self):
         uri = self.cleaned_data.get("uri")
         if uri:
-            if "://" not in uri and ":" not in uri:
-                raise ValidationError(_(f'Nevalidus uri "{uri}" formatas.'))
-            if "://" not in uri and ":" in uri:
-                parts = uri.split(":")
-                if len(parts) != 2:
-                    raise ValidationError(_(f'Nevalidus uri "{uri}" formatas.'))
-                else:
-                    prefix = parts[0]
-                    if not Prefix.objects.filter(
-                        Q(content_type=None, object_id=None, name=prefix)
-                        | Q(metadata__dataset=self.model.dataset, name=prefix)
-                    ).exists():
-                        raise ValidationError(_(f'Neatpažintas "{prefix}" prefiksas.'))
+            _check_uri(uri, self.metadata_version)
         return uri
 
     def clean_description(self):
@@ -1341,17 +1359,15 @@ class PropertyForm(forms.ModelForm):
         visibility = int(visibility)
         visibility_str = _get_visibility(visibility)
 
-        if metadata := self.model.metadata.first():
-            if metadata.visibility is None:
-                return visibility
-            if int(visibility) > metadata.visibility:
-                model_visibility_str = _get_visibility(metadata.visibility)
-                raise ValidationError(
-                    _("Metaduomenų matomumas '{0}' negali būti didesnis nei duomenų modelio matomumas '{1}'.").format(
-                        visibility_str, model_visibility_str
-                    )
+        model_visibility = visibility_level(self.model_row.visibility) if self.model_row else None
+        if model_visibility is not None and visibility > model_visibility:
+            model_visibility_str = _get_visibility(model_visibility)
+            raise ValidationError(
+                _("Metaduomenų matomumas '{0}' negali būti didesnis nei duomenų modelio matomumas '{1}'.").format(
+                    visibility_str, model_visibility_str
                 )
-        return int(visibility)
+            )
+        return visibility
 
 
 class ParamForm(forms.ModelForm):

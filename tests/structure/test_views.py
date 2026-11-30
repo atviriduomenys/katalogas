@@ -3576,17 +3576,9 @@ def test_property_create__higher_visibility_with_error(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
     app.set_user(user)
 
-    version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    version = _import(_dataset("test/dataset"), _csv("test/dataset", rows=_model("TestModel", visibility="private")))
+    model = Model.objects.get(metadata_version=version, metadata__name="test/dataset/TestModel")
     dataset = version.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        visibility=Metadata.PRIVATE,
-        metadata_version=version,
-    )
     form = app.get(reverse("property-create", args=[dataset.pk, version.pk, model.name])).forms["property-form"]
     form["name"] = "property"
     form["access"] = Metadata.OPEN

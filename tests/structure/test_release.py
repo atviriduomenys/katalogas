@@ -13,8 +13,9 @@ from django.utils import timezone
 from django_webtest import DjangoTestApp
 
 from tests.structure.test_manifest import _version
+from tests.structure.test_release_checks import _row_of_kind
 from vitrina.datasets.factories import DatasetFactory
-from vitrina.structure import VersionStatus
+from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure.factories import MetadataFactory, VersionFactory
 from vitrina.structure.release_checks import ReleaseBlocked
 from vitrina.structure.models import Manifest, ManifestState, Metadata, Model, Property, Version
@@ -279,6 +280,7 @@ def test_publish_released_date_earlier_than_last_version(app: DjangoTestApp):
         content_type=ContentType.objects.get_for_model(dataset),
         object_id=dataset.pk,
     )
+    _row_of_kind(draft, ChangeKind.PATCH)
 
     form = app.get(reverse("version-create", args=[dataset.pk, draft.pk])).forms["version-form"]
     form["number"] = "2.0.0"

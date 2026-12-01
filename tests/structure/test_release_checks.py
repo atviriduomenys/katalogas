@@ -46,7 +46,7 @@ def _released(dataset, major: int, minor: int = 0, patch: int = 0) -> Version:
 
 
 def _draft_with_rows(dataset, parent: Version | None = None) -> Version:
-    """A draft that holds one own row, so that only the checks under test can fail."""
+    """A draft that holds one own row of kind PATCH, so that only the checks under test can fail."""
     draft = create_draft(dataset, parent=parent)
     MetadataFactory(
         dataset=dataset,
@@ -54,6 +54,7 @@ def _draft_with_rows(dataset, parent: Version | None = None) -> Version:
         content_type=ContentType.objects.get_for_model(dataset),
         object_id=dataset.pk,
     )
+    _row_of_kind(draft, ChangeKind.PATCH, uuid="draft")
     return draft
 
 
@@ -85,9 +86,10 @@ def _structure_error(draft: Version) -> None:
 def test_taken_number_is_a_problem_on_the_number_field():
     dataset = DatasetFactory()
     released = _released(dataset, 1, 0, 0)
+    _released(dataset, 1, 1, 0)
     draft = _draft_with_rows(dataset, released)
 
-    problems = release_problems(draft, VersionNumber(1, 0, 0))
+    problems = release_problems(draft, VersionNumber(1, 1, 0))
 
     assert [(problem.field, str(problem.message)) for problem in problems] == [
         ("number", "Tokia versija jau išleista.")

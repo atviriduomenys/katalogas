@@ -14,7 +14,7 @@ from django.utils.translation import gettext_lazy as _
 from vitrina.comments.models import Comment
 from vitrina.datasets.models import DatasetRelation
 from vitrina.structure import ChangeKind
-from vitrina.structure.models import Manifest, ManifestState, Metadata, Version, VersionElement
+from vitrina.structure.models import Manifest, ManifestState, Version, VersionElement
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.services import PINNED_RELATIONS
 
@@ -77,11 +77,8 @@ def minimum_number(version: Version) -> VersionNumber | None:
 
 
 def has_changes(version: Version) -> bool:
-    """True when a row of the draft has a `kind` (spec 6.7). A draft with no element rows yet counts its Metadata rows."""
-    rows = VersionElement.objects.filter(version=version)
-    if rows.exists():
-        return rows.filter(kind__isnull=False).exists()
-    return Metadata.objects.filter(metadata_version=version).exists()
+    """True when a row of the draft has a `kind` (spec 6.7). A draft with no element rows has no changes."""
+    return VersionElement.objects.filter(version=version, kind__isnull=False).exists()
 
 
 def has_structure_errors(version: Version) -> bool:

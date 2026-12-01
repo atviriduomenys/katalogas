@@ -236,6 +236,35 @@ class TestDcatDatasetCreateView:
         assert header.title == "Dataset Header Test"
         assert header.description == "Header description"
 
+    def test_post_dataset_writes_no_metadata_row_for_the_dataset(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.DATASET)
+        frequency = FrequencyFactory()
+        user = UserFactory(is_staff=True)
+        app.set_user(user)
+
+        url = reverse("dcat-dataset-create", kwargs={"organization_id": org.pk, "subclass_uuid": subclass.pk})
+        form = app.get(url).forms["wizard-fragment-form"]
+        form["title"] = "No Metadata Header"
+        form["description"] = "No metadata header description"
+        form["name"] = "nometaheader"
+        form["organization"].force_value(str(org.pk))
+        form["frequency"] = frequency.pk
+        form["version_notes"] = "v1"
+        form.submit()
+
+        dataset = Dataset.objects.filter(translations__title="No Metadata Header").first()
+        assert (
+            Metadata.objects.filter(
+                content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk
+            ).count()
+            == 0
+        )
+        header = header_element(dataset.latest_version())
+        assert header is not None
+        assert header.title == "No Metadata Header"
+        assert header.description == "No metadata header description"
+
     def test_post_information_system_saves_all_fields(self, app: DjangoTestApp):
         org = OrganizationFactory()
         publisher_org = OrganizationFactory()
@@ -1253,6 +1282,55 @@ class TestDcatDatasetUpdateView:
         assert metadata.description == "New description"
         assert metadata.name == f"{org.name}newname"
         assert metadata.draft is True
+
+    def test_post_writes_no_metadata_row_for_the_dataset(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.INFORMATION_SYSTEM)
+        importance_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_IMPORTANCE_SCHEMA_URI)
+        importance = ConceptFactory(concept_schemas=[importance_schema])
+        is_type_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_TYPE_SCHEMA_URI)
+        is_type = ConceptFactory(concept_schemas=[is_type_schema])
+        dataset = DatasetFactory(
+            organization=org,
+            subclass=subclass,
+            is_public=False,
+            information_system_importance=importance,
+            information_system_type=is_type,
+            information_system_publishers=[org],
+        )
+        DatasetAttributionFactory(
+            dataset=dataset,
+            attribution=Attribution.objects.get(name=Attribution.CREATOR),
+            organization=org,
+        )
+        # A dataset created after 35-1-15 has no Metadata row; the edit must not create one.
+        Metadata.objects.filter(content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk).delete()
+        draft = create_draft(dataset)
+        ensure_dataset_header(draft)
+        user = UserFactory(is_staff=True)
+        app.set_user(user)
+
+        url = reverse(
+            "dcat-dataset-update",
+            kwargs={"organization_id": org.pk, "dataset_id": dataset.pk},
+        )
+        form = app.get(url).forms["wizard-fragment-form"]
+        form["title"] = "Catalogue Without Metadata"
+        form["description"] = "Catalogue without metadata description"
+        form["name"] = "nometaupdate"
+        form["identifier"] = "1234"
+        form["information_system_importance"] = importance.pk
+        form["information_system_type"] = is_type.pk
+        form["information_system_publishers"] = [str(org.pk)]
+        form["creator"].force_value(str(org.pk))
+        form["information_system_assessment_url"] = "https://example.com/assessment"
+        form.submit()
+
+        metadata = Metadata.objects.filter(
+            content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk
+        )
+        assert metadata.count() == 0
+        assert header_element(draft).title == "Catalogue Without Metadata"
 
     def test_post_updates_the_draft_header(self, app: DjangoTestApp):
         org = OrganizationFactory()

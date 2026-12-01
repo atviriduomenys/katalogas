@@ -14,6 +14,7 @@ from reversion.models import Version
 from vitrina.structure import VersionStatus
 from vitrina.structure.element_reads import header_element
 from vitrina.structure.factories import get_or_create_root_draft
+from vitrina.structure.models import Metadata
 from tests.structure.helpers import add_distribution_element
 from vitrina.testing.templates import strip_empty_lines
 from vitrina.api.exceptions import DuplicateAPIKeyException
@@ -580,6 +581,27 @@ def test_create_dataset_writes_the_dataset_header(app: DjangoTestApp):
     assert header.name == dataset.name != ""
     assert header.title == dataset.title == "Test dataset"
     assert header.description == dataset.description == "Test dataset"
+
+
+@pytest.mark.django_db
+def test_create_dataset_writes_no_metadata_row_for_the_dataset(app: DjangoTestApp):
+    organization = OrganizationFactory()
+    representative = RepresentativeFactory(
+        content_type=ContentType.objects.get_for_model(organization),
+        object_id=organization.pk,
+    )
+    APIKeyFactory(representative=representative)
+    app.extra_environ.update({"HTTP_AUTHORIZATION": "ApiKey test"})
+
+    app.post(reverse("api-dataset"), {"title": "No metadata dataset", "description": "No metadata dataset"})
+
+    dataset = Dataset.objects.exclude(id=1).get()
+    metadata = Metadata.objects.filter(content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk)
+    assert metadata.count() == 0
+    header = header_element(dataset.latest_version())
+    assert header is not None
+    assert header.name != ""
+    assert header.title == "No metadata dataset"
 
 
 @pytest.mark.django_db

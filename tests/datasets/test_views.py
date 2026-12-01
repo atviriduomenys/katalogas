@@ -75,7 +75,7 @@ from vitrina.structure.factories import ModelFactory, VersionFactory
 from vitrina.structure import VersionStatus
 from vitrina.structure.models import Metadata, Model
 from vitrina.structure.models import Version as StructureVersion
-from vitrina.structure.services import create_draft
+from vitrina.structure.services import create_draft, ensure_dataset_header
 from vitrina.testing.templates import strip_empty_lines
 from vitrina.users.factories import UserFactory, ManagerFactory
 from vitrina.users.models import User
@@ -1235,6 +1235,27 @@ class TestDatasetUpdateView:
         assert dataset.metadata.first().description == "edited dataset description"
         assert dataset.get_parent() == parent_dataset
 
+    def test_change_form_writes_no_metadata_row_for_the_dataset(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        dataset: Dataset = DatasetFactory(organization=org, description="test description")
+        # A dataset created after 35-1-15 has no Metadata row; the edit must not create one.
+        Metadata.objects.filter(content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk).delete()
+        draft = create_draft(dataset)
+        ensure_dataset_header(draft)
+        user = UserFactory(is_staff=True)
+        app.set_user(user)
+        form = app.get(reverse("dataset-change", kwargs={"pk": dataset.id})).forms["dataset-form"]
+        form["title"] = "Edited without metadata"
+        form["description"] = "edited without metadata description"
+        form["name"] = f"{org.name}nometa"
+        form.submit()
+        metadata = Metadata.objects.filter(
+            content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk
+        )
+
+        assert metadata.count() == 0
+        assert header_element(draft).title == "Edited without metadata"
+
     def test_change_parent(self, app: DjangoTestApp):
         old_parent_dataset = DatasetFactory()
         new_parent_dataset = DatasetFactory()
@@ -1842,6 +1863,29 @@ class TestDatasetCreateView:
         assert added_dataset.metadata.first().description == "Added new dataset description"
         assert added_dataset.get_parent() == parent_dataset
         assert added_dataset.uuid is not None
+
+    def test_add_form_writes_no_metadata_row_for_the_dataset(self, app: DjangoTestApp):
+        FrequencyFactory(is_default=True)
+        subclass = DCATResourceSubclassFactory()
+        org = OrganizationFactory()
+        user = UserFactory(is_staff=True)
+        app.set_user(user)
+        form = app.get(reverse("dataset-add", kwargs={"pk": org.id, "subclass_uuid": subclass.pk})).forms[
+            "dataset-form"
+        ]
+        form["title"] = "No metadata added"
+        form["description"] = "No metadata added description"
+        form["access_rights"] = Dataset.PUBLIC
+        form.submit()
+        added_dataset = Dataset.objects.filter(translations__title="No metadata added").first()
+        metadata = Metadata.objects.filter(
+            content_type=ContentType.objects.get_for_model(added_dataset), object_id=added_dataset.pk
+        )
+
+        assert metadata.count() == 0
+        header = header_element(added_dataset.latest_version())
+        assert header is not None
+        assert header.title == "No metadata added"
 
     def test_dataset_add_form_initial_values(self, app: DjangoTestApp):
         default_frequency = FrequencyFactory(is_default=True)

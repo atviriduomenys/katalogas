@@ -3867,6 +3867,7 @@ def test_a_re_import_keeps_the_header_uuid_when_the_metadata_rows_are_gone():
 LOADER_MODEL_ID = "5c1e0a8e-4444-4a6b-8f7a-000000000001"
 LOADER_PROPERTY_ID = "5c1e0a8e-4444-4a6b-8f7a-000000000002"
 LOADER_RESOURCE_ID = "5c1e0a8e-4444-4a6b-8f7a-000000000003"
+LOADER_STATUS_ID = "5c1e0a8e-4444-4a6b-8f7a-000000000004"
 
 
 def _loader_rows() -> list[dict]:
@@ -3878,6 +3879,7 @@ def _loader_rows() -> list[dict]:
         {"type": "comment", "ref": "note", "title": "Komentaras"},
         {"type": "scope", "ref": "ids", "prepare": "select(id)", "title": "Identifikatoriai"},
         {"property": "id", "type": "integer", "count": "5", "id": LOADER_PROPERTY_ID},
+        {"property": "status", "type": "string", "id": LOADER_STATUS_ID},
         {"type": "enum", "prepare": "'ACTIVE'", "title": "Aktyvus"},
         {
             "resource": "case",
@@ -3898,8 +3900,11 @@ def _element_rows(version: Version) -> set[tuple]:
 
 @pytest.mark.django_db
 def test_a_re_import_keeps_the_uuids_of_prefixes_enums_params_scopes_and_comments_without_metadata_rows():
+    # A released version keeps `Dataset.name`, the first `Metadata` row of the dataset, when the draft's rows are gone.
     dataset = _dataset(_name("loader-identity"))
     csv = _csv(_name("loader-identity"), rows=_loader_rows())
+    released = _import(dataset, csv)
+    Version.objects.filter(pk=released.pk).update(draft=False, major=1, minor=0, patch=0)
     version = _import(dataset, csv)
     before = _element_rows(version)
     kinds = {row.element_type.model for row in VersionElement.objects.filter(version=version, current_id__isnull=False)}
@@ -3916,4 +3921,5 @@ def test_a_re_import_keeps_the_uuids_of_prefixes_enums_params_scopes_and_comment
     Metadata.objects.filter(metadata_version=version).delete()
     _import(dataset, csv, version)
 
+    assert not Comment.objects.filter(object_id=version.pk, type=Comment.STRUCTURE_ERROR).exists()
     assert _element_rows(version) == before

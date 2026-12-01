@@ -4794,7 +4794,7 @@ def test_dataset_rdf_download__dataset_with_spinta_data(app: DjangoTestApp):
         licence=LicenceFactory(url=f"{po}/licence/CC_BY_4_0"),
         conditions="platinimo sąlygos",
     )
-    # `_get_distribution` (api/helpers.py, task 35-1-13) still hides the UAPI distribution on a legacy model.
+    # `_get_distribution` hides the UAPI distribution when the current version has a model (D-030).
     ModelFactory(dataset=dataset, metadata_version=dataset.metadata.first().metadata_version)
     add_model_element(dataset.metadata.first().metadata_version, "test/dataset/TestModel")
     (

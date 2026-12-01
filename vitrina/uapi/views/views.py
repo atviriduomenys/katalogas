@@ -5,7 +5,7 @@ from typing import Any
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import QuerySet, Q
+from django.db.models import Exists, OuterRef, QuerySet, Q, Subquery
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -24,7 +24,7 @@ from vitrina.exceptions import UAPIException
 from vitrina.resources.models import DatasetDistribution
 from vitrina.smart_contracts import AgreementStatuses
 from vitrina.smart_contracts.models import Agreement
-from vitrina.structure.models import Metadata, Version
+from vitrina.structure.models import DatasetHeader, DistributionElement, Metadata, Version, VersionElement
 from vitrina.structure.manifest_build import ManifestNotExportable, structure_csv
 from vitrina.structure.services import create_draft, create_structure_objects, ensure_dataset_header
 from vitrina.uapi import HTTPMethods, PossibleResults
@@ -80,10 +80,6 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
     }
 
     @cached_property
-    def dataset_metadata_id(self) -> int:
-        return ContentType.objects.get_for_model(Dataset).id
-
-    @cached_property
     def dcat_resource_subclass(self) -> DCATResourceSubclass:
         subclass_name = self.request.data.get("subclass", DCATResourceSubclass.DATASET)
         return get_object_or_404(DCATResourceSubclass, name=subclass_name)
@@ -101,7 +97,7 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
             )
             .filter(
                 ~Q(deleted=True),
-                metadata__content_type_id=self.dataset_metadata_id,
+                Exists(self._current_header_rows()),
                 organization=self.request.organization,
             )
         )
@@ -110,6 +106,7 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
             query_parameter_serializer = DatasetQueryParameterSerializer(data=request_params)
             query_parameter_serializer.is_valid(raise_exception=True)
 
+            # The catalogue name stays on `Metadata` (D-040).
             if name := query_parameter_serializer.validated_data.get("name"):
                 queryset = queryset.filter(metadata__name=name)
 
@@ -117,6 +114,20 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
                 queryset = queryset.filter(id=parent_id).first().get_children()
 
         return queryset
+
+    @staticmethod
+    def _current_header_rows() -> QuerySet[VersionElement]:
+        """The header rows of the current version of the dataset (`latest_version`, D-030, D-059)."""
+        current_version = (
+            Version.objects.filter(dataset_id=OuterRef(OuterRef("pk")))
+            .order_by("-major", "-minor", "-patch", "-id")
+            .values("pk")[:1]
+        )
+        return VersionElement.objects.filter(
+            version_id=Subquery(current_version),
+            element_type=ContentType.objects.get_for_model(DatasetHeader),
+            current_id__isnull=False,
+        )
 
     def get_serializer_class(self) -> Serializer:
         action_to_serializer_mapper = {
@@ -281,11 +292,14 @@ class DistributionViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, Mode
         "list": ["uapi:/datasets/gov/vssa/dcat/Distribution/:getall"],
     }
 
-    @cached_property
-    def distribution_metadata_id(self) -> int:
-        return ContentType.objects.get_for_model(DatasetDistribution).id
-
     def get_queryset(self) -> QuerySet[DatasetDistribution]:
+        # The resource row of the distribution's own version (D-059).
+        own_rows = VersionElement.objects.filter(
+            version_id=OuterRef("metadata_version"),
+            uuid=OuterRef("element_uuid"),
+            element_type=ContentType.objects.get_for_model(DistributionElement),
+            current_id__isnull=False,
+        )
         queryset = DatasetDistribution.objects.select_related(
             "dataset__organization",
             "data_service",
@@ -295,7 +309,7 @@ class DistributionViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, Mode
         ).filter(
             ~Q(deleted=True),
             ~Q(dataset__deleted=True),
-            metadata__content_type_id=self.distribution_metadata_id,
+            Exists(own_rows),
             dataset__organization=self.request.organization,
         )
 
@@ -304,7 +318,7 @@ class DistributionViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, Mode
             query_parameter_serializer.is_valid(raise_exception=True)
             validated_data = query_parameter_serializer.validated_data
             if name := validated_data.get("name"):
-                queryset = queryset.filter(metadata__name=name)
+                queryset = queryset.filter(Exists(own_rows.filter(name=name)))
             if dataset_id := validated_data.get("dataset_id"):
                 queryset = queryset.filter(dataset_id=dataset_id)
 

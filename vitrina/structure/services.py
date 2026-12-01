@@ -48,7 +48,7 @@ from vitrina.structure.header import header_index, implied_header
 from vitrina.structure.helpers import get_type_repr, translation_map
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.element_reads import element_of  # noqa: F401 (re-exported)
-from vitrina.structure.element_reads import base_element, param_line_rows
+from vitrina.structure.element_reads import base_element, model_elements, param_line_rows
 from vitrina.structure.models import (
     Metadata,
     Model,
@@ -4519,38 +4519,30 @@ def generate_mermaid_diagram(dataset: Dataset, version: Version) -> str:
     return mermaid + "\n" + mermaid_click_links
 
 
+def _model_click_line(full_name: str, dataset_id: int, version_id: int, base_url: str) -> str:
+    path = reverse(
+        "model-structure",
+        kwargs={"pk": dataset_id, "version_id": version_id, "model": full_name.split("/")[-1]},
+    )
+    return f'click `{_mermaid_id(full_name)}` href "{base_url}{path}"'
+
+
 def _generate_mermaid_model_click_links(dataset: Dataset, version: Version) -> str:
-    model_ids: set[int] = set(
-        Model.objects.filter(dataset=dataset, metadata_version=version).values_list("pk", flat=True)
-    )
-    for dependent_model in dataset.get_dependent_models(version=version):
-        child_id = dependent_model.get("child_model_id")
-        if child_id is not None:
-            model_ids.add(child_id)
-
-    if not model_ids:
-        return ""
-
-    models = (
-        Model.objects.filter(pk__in=model_ids)
-        .select_related("dataset", "metadata_version")
-        .prefetch_related("metadata")
-    )
-
     base_url = f"{settings.META_SITE_PROTOCOL}://{settings.META_SITE_DOMAIN}"
+    click_lines = [_model_click_line(model.name, dataset.pk, version.pk, base_url) for model in model_elements(version)]
 
-    click_lines: list[str] = []
-    for model in models:
-        full_name = model.full_name
-        basename = model.name
-        path = reverse(
-            "model-structure",
-            kwargs={
-                "pk": model.dataset_id,
-                "version_id": model.metadata_version_id,
-                "model": basename,
-            },
+    # Dependent models: the legacy view `dsa_model_dependencies` gives legacy ids only, until task 36 (D-060).
+    child_ids = {dependent["child_model_id"] for dependent in dataset.get_dependent_models(version=version)}
+    child_ids.discard(None)
+    if child_ids:
+        children = (
+            Model.objects.filter(pk__in=child_ids)
+            .select_related("dataset", "metadata_version")
+            .prefetch_related("metadata")
         )
-        click_lines.append(f'click `{_mermaid_id(full_name)}` href "{base_url}{path}"')
+        click_lines.extend(
+            _model_click_line(child.full_name, child.dataset_id, child.metadata_version_id, base_url)
+            for child in children
+        )
 
     return "\n".join(click_lines)

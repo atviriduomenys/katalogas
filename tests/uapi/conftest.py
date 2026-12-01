@@ -20,7 +20,8 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.settings import OAUTH_AGENT_DEFAULT_SCOPES
 from vitrina.smart_contracts.factories import AgreementFactory
 from vitrina.smart_contracts.models import Agreement
-from vitrina.structure.factories import MetadataFactory
+from tests.structure.helpers import add_distribution_element, add_header_element
+from vitrina.structure.factories import MetadataFactory, get_or_create_root_draft
 from vitrina.uapi.factories import AgentFactory, AgentEnvironmentFactory
 from vitrina.uapi.models import Agent, AgentEnvironment
 from vitrina.users.factories import UserFactory
@@ -124,6 +125,7 @@ def dataset(organization: Organization, agent: Agent) -> Dataset:
         metadata=f"{organization.name}test/dataset",
         agent=agent,
     )
+    add_header_element(get_or_create_root_draft(dataset), f"{organization.name}test/dataset")
     return dataset
 
 
@@ -153,11 +155,16 @@ def distribution(organization: Organization, dataset: Dataset) -> DatasetDistrib
         distribution = DatasetDistributionFactory(
             dataset=dataset, title="Title of the Distribution", description="Description of the Distribution."
         )
+    name = f"{organization.name}test/dataset/TestModel/TestDistribution"
     MetadataFactory(
         content_type=ContentType.objects.get_for_model(DatasetDistribution),
         object_id=distribution.pk,
-        name=f"{organization.name}test/dataset/TestModel/TestDistribution",
+        name=name,
     )
+    distribution.element_uuid = str(uuid.uuid4())
+    distribution.metadata_version = get_or_create_root_draft(dataset)
+    distribution.save(update_fields=["element_uuid", "metadata_version"])
+    add_distribution_element(distribution.metadata_version, name, uuid_=distribution.element_uuid)
     return distribution
 
 

@@ -13,6 +13,7 @@ from rest_framework import status
 from rest_framework.exceptions import ErrorDetail
 
 from tests.conftest import _normalize_csv
+from tests.structure.helpers import add_header_element
 from tests.uapi.conftest import _generate_test_token, _build_reverse_uapi_url
 from vitrina import settings
 from vitrina.cms.factories import FilerFileFactory
@@ -21,7 +22,7 @@ from vitrina.datasets.models import Dataset, DatasetStructure, DCATResourceSubcl
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.orgs.models import Organization
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import MetadataFactory
+from vitrina.structure.factories import MetadataFactory, get_or_create_root_draft
 from vitrina.structure.manifest_build import build_manifest
 from vitrina.structure.element_reads import header_element
 from vitrina.structure.models import DatasetHeader, Manifest, Metadata, Version, VersionElement
@@ -708,6 +709,8 @@ class TestList:
         dataset_3 = DatasetFactory(organization=organization)
         dataset_orphan = DatasetFactory(organization=organization)
         dataset_other_organization = DatasetFactory(organization=OrganizationFactory())
+        for listed in (dataset_2, dataset_3):
+            add_header_element(get_or_create_root_draft(listed), "test/child")
 
         # Attach children to the Data Service (saved instances).
         dataset_2.move(dataset, pos="sorted-child")

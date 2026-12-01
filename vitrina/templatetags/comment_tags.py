@@ -21,7 +21,6 @@ from vitrina.structure.models import (
     BaseElement,
     Model,
     ModelElement,
-    Property,
     PropertyElement,
     StructureComment,
     VersionElement,
@@ -197,6 +196,26 @@ def has_comment_view_perm(comment, obj, user):
         return has_perm(user, Action.COMMENT, obj)
 
 
+def _own_element_link(comment) -> int | None:
+    """The `VersionElement` pk of a comment: its element link, or the row of a form comment (D-056, D-058)."""
+    element_ct = ContentType.objects.get_for_model(VersionElement)
+    if comment.element_type_id == element_ct.pk and comment.element_id is not None:
+        return comment.element_id
+    if comment.content_type_id == element_ct.pk:
+        return comment.object_id
+    return None
+
+
+def _element_link_id(comment) -> int | None:
+    """The element row a comment is shown under. A reply has none of its own: it takes its thread's top comment (D-061)."""
+    if (link_id := _own_element_link(comment)) is not None or comment.parent_id is None:
+        return link_id
+    top = comment
+    while top.parent_id is not None:
+        top = top.parent
+    return _own_element_link(top)
+
+
 @register.simple_tag
 def get_author_name(comment, user):
     if isinstance(user, AnonymousUser):
@@ -241,29 +260,25 @@ def get_author_name(comment, user):
         ).exists():
             return f"{comment.user.first_name} {comment.user.last_name}"
 
-    # vitrina_structure
-    if comment.content_type.model == "model":
-        dataset_id = Model.objects.filter(pk=comment.object_id).values_list("dataset_id", flat=True).first()
-        organization_id = Dataset.objects.filter(pk=dataset_id).values_list("organization_id", flat=True).first()
-        if Representative.objects.filter(
-            user=user,
-            role__in=Representative.COORDINATOR_ROLES + Representative.MANAGER_ROLES,
-            content_type=ContentType.objects.get_for_model(Organization),
-            object_id=organization_id,
-        ).exists():
-            return f"{comment.user.first_name} {comment.user.last_name}"
-
-    # vitrina_structure
-    if comment.content_type.model == "property":
-        model_id = Property.objects.values_list("model_id", flat=True).get(pk=comment.object_id)
-        dataset_id = Model.objects.values_list("dataset_id", flat=True).get(pk=model_id)
-        organization_id = Dataset.objects.values_list("organization_id", flat=True).get(pk=dataset_id)
-        if Representative.objects.filter(
-            user=user,
-            role__in=Representative.COORDINATOR_ROLES + Representative.MANAGER_ROLES,
-            content_type=ContentType.objects.get_for_model(Organization),
-            object_id=organization_id,
-        ).exists():
+    # vitrina_structure: a model or property, through the element row its comment links to (D-061)
+    if comment.content_type.model in ("model", "property", "versionelement"):
+        link_id = _element_link_id(comment)
+        organization_id = (
+            VersionElement.objects.filter(pk=link_id)
+            .values_list("version__dataset__organization_id", flat=True)
+            .first()
+            if link_id is not None
+            else None
+        )
+        if (
+            organization_id is not None
+            and Representative.objects.filter(
+                user=user,
+                role__in=Representative.COORDINATOR_ROLES + Representative.MANAGER_ROLES,
+                content_type=ContentType.objects.get_for_model(Organization),
+                object_id=organization_id,
+            ).exists()
+        ):
             return f"{comment.user.first_name} {comment.user.last_name}"
 
     # vitrina_requests

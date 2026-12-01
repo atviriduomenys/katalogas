@@ -14,6 +14,7 @@ from vitrina.classifiers.models import Category
 from vitrina.classifiers.models import Frequency
 from vitrina.classifiers.models import Licence
 from vitrina.orgs.models import Organization
+from vitrina.structure.element_reads import datasets_with_models
 
 
 DCAT_AP_RDF_TEMPLATE_NAME = "vitrina/api/edp/dcat_ap_rdf.html"
@@ -128,7 +129,7 @@ def _get_distribution(dataset: Dataset, dist: Distribution):
     dist_type = None
     if dist.format:
         if dist.format.extension in (FormatName.API, FormatName.UAPI):
-            if dataset.model_set.all():
+            if dataset.pk in datasets_with_models([dataset.pk]):
                 return None
             dist_type = "WEB_SERVICE"
         else:

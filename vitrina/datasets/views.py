@@ -3,7 +3,6 @@ import itertools
 import secrets
 import json
 import logging
-import uuid
 from collections import Counter, defaultdict
 from datetime import datetime
 from functools import cached_property
@@ -166,7 +165,7 @@ from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.statistics.helpers import get_start_date_based_on_frequency
 from vitrina.statistics.models import DatasetStats, ModelDownloadStats
 from vitrina.statistics.views import StatsMixin
-from vitrina.structure.models import Metadata, Model
+from vitrina.structure.models import Model
 from vitrina.structure.services import (
     create_draft,
     create_structure_objects,
@@ -1038,18 +1037,6 @@ class DatasetCreateView(
         self.object.name = dataset_name
         self.object.save()
         draft_metadata_version = create_draft(self.object)
-        Metadata.objects.create(
-            uuid=str(uuid.uuid4()),
-            dataset=self.object,
-            content_type=ContentType.objects.get_for_model(self.object),
-            object_id=self.object.pk,
-            name=dataset_name,
-            title=self.object.title,
-            description=self.object.description,
-            prepare_ast={},
-            version=1,
-            metadata_version=draft_metadata_version,
-        )
         ensure_dataset_header(draft_metadata_version)
         create_tasks_and_notify_subscribers_about_dataset_creation(self.request, self.object)
 
@@ -1316,30 +1303,12 @@ class DatasetUpdateView(
                     file=file,
                 )
 
-        if metadata := self.object.metadata.first():
-            metadata.title = self.object.title
-            metadata.description = self.object.description
-            metadata.save()
-        else:
-            metadata = Metadata.objects.create(
-                uuid=str(uuid.uuid4()),
-                dataset=self.object,
-                content_type=ContentType.objects.get_for_model(self.object),
-                object_id=self.object.pk,
-                title=self.object.title,
-                description=self.object.description,
-                prepare_ast={},
-                version=1,
-            )
         dataset_name = form.cleaned_data.get("name", "") or generate_unique_dataset_name(
             self.object.organization, self.object
         )
+        name_changed = not self.object.name or self.object.name != dataset_name
         self.object.name = dataset_name
-        if not metadata.name or metadata.name != dataset_name:
-            metadata.name = dataset_name
-            metadata.draft = True
-            metadata.save()
-
+        if name_changed:
             # Update model names
             for row in dataset_model_rows(self.object):
                 if model_meta := _legacy_metadata(row.version, Model, row.uuid):

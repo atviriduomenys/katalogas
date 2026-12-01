@@ -1,4 +1,3 @@
-import uuid
 from http import HTTPStatus
 from typing import Any
 
@@ -24,7 +23,7 @@ from vitrina.exceptions import UAPIException
 from vitrina.resources.models import DatasetDistribution
 from vitrina.smart_contracts import AgreementStatuses
 from vitrina.smart_contracts.models import Agreement
-from vitrina.structure.models import DatasetHeader, DistributionElement, Metadata, Version, VersionElement
+from vitrina.structure.models import DatasetHeader, DistributionElement, Version, VersionElement
 from vitrina.structure.manifest_build import ManifestNotExportable, structure_csv
 from vitrina.structure.services import create_draft, create_structure_objects, ensure_dataset_header
 from vitrina.uapi import HTTPMethods, PossibleResults
@@ -175,18 +174,6 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
         instance.save()
 
         draft_metadata_version = create_draft(instance)
-        Metadata.objects.create(
-            uuid=str(uuid.uuid4()),
-            dataset=instance,
-            content_type=ContentType.objects.get_for_model(serializer.Meta.model),
-            object_id=instance.pk,
-            name=instance.name,
-            title=title,
-            description=description,
-            prepare_ast={},
-            version=1,
-            metadata_version=draft_metadata_version,
-        )
         ensure_dataset_header(draft_metadata_version)
 
         response_serializer = UAPIDatasetSerializer(

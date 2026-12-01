@@ -1,6 +1,3 @@
-import uuid
-
-from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -9,7 +6,6 @@ from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
 
 from vitrina.datasets.helpers import generate_unique_dataset_name
-from vitrina.structure.models import Metadata
 from vitrina.structure.services import create_draft, ensure_dataset_header
 
 from django.utils.translation import gettext_lazy as _
@@ -258,18 +254,6 @@ class PostDatasetSerializer(DatasetSerializer):
         instance.name = dataset_name
         instance.save()
         draft_metadata_version = create_draft(instance)
-        Metadata.objects.create(
-            uuid=str(uuid.uuid4()),
-            dataset=instance,
-            content_type=ContentType.objects.get_for_model(instance),
-            object_id=instance.pk,
-            name=dataset_name,
-            title=instance.title,
-            description=instance.description,
-            prepare_ast={},
-            version=1,
-            metadata_version=draft_metadata_version,
-        )
         ensure_dataset_header(draft_metadata_version)
 
         instance.save()

@@ -1,9 +1,7 @@
 import json
-import uuid
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
-from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ImproperlyConfigured
 from django.core.handlers.wsgi import WSGIRequest
 from django.db.models import QuerySet
@@ -55,7 +53,7 @@ from vitrina.identifiers.models import Agency, Identifier
 from vitrina.orgs.models import Organization
 from vitrina.orgs.services import Action, has_perm
 from vitrina.structure.element_reads import dataset_model_rows
-from vitrina.structure.models import Metadata, Model
+from vitrina.structure.models import Model
 from vitrina.structure.views import _legacy_metadata
 from vitrina.structure.services import create_draft, ensure_dataset_header, get_model_name, sync_draft_headers
 
@@ -301,18 +299,6 @@ class DcatDatasetCreateView(
             self.object.name = dataset_name
             self.object.save()
             draft_metadata_version = create_draft(self.object)
-            Metadata.objects.create(
-                uuid=str(uuid.uuid4()),
-                dataset=self.object,
-                content_type=ContentType.objects.get_for_model(self.object),
-                object_id=self.object.pk,
-                name=dataset_name,
-                title=self.object.title,
-                description=self.object.description,
-                prepare_ast={},
-                version=1,
-                metadata_version=draft_metadata_version,
-            )
             ensure_dataset_header(draft_metadata_version)
 
             create_tasks_and_notify_subscribers_about_dataset_creation(self.request, self.object)
@@ -541,28 +527,10 @@ class DcatDatasetUpdateView(
 
         self.object.save()
 
-        if metadata := self.object.metadata.first():
-            metadata.title = self.object.title
-            metadata.description = self.object.description
-            metadata.save()
-        else:
-            metadata = Metadata.objects.create(
-                uuid=str(uuid.uuid4()),
-                dataset=self.object,
-                content_type=ContentType.objects.get_for_model(self.object),
-                object_id=self.object.pk,
-                title=self.object.title,
-                description=self.object.description,
-                prepare_ast={},
-                version=1,
-            )
         dataset_name = form.get_dataset_name()
+        name_changed = not self.object.name or self.object.name != dataset_name
         self.object.name = dataset_name
-        if not metadata.name or metadata.name != dataset_name:
-            metadata.name = dataset_name
-            metadata.draft = True
-            metadata.save()
-
+        if name_changed:
             # Update model names
             for row in dataset_model_rows(self.object):
                 if model_meta := _legacy_metadata(row.version, Model, row.uuid):

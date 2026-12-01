@@ -1179,11 +1179,6 @@ def create_or_get_uapi_format():
 def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Version) -> None:
     ct = ContentType.objects.get_for_model(dataset)
     header_type = ContentType.objects.get_for_model(DatasetHeader)
-    # The mirror rows of the headers, removed when a header is no longer imported (waits for 35-1-15).
-    existing_metadata = list(
-        Metadata.objects.filter(content_type=ct, object_id=dataset.pk, metadata_version=metadata_version)
-    )
-    loaded_metadata = []
     loaded_headers: set[str] = set()
     has_errors = False
     _clean_errors(dataset.current_structure)
@@ -1249,15 +1244,10 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
         else:
             if not meta.id and (uid := dataset_meta_uuid_by_name.get(meta.name)):
                 meta.id = uid
-
-            dataset, metadata = _create_or_update_metadata(
-                dataset,
-                meta,
-                dataset,
-                order,
-                metadata_version=metadata_version,
-                metadata_cache=metadata_cache,
-            )
+            # The header is the dataset's only row (spec 6.9): its uuid is the owner of the rows below.
+            if not meta.id:
+                meta.id = uuid.uuid4()
+            owner_uuid = _metadata_uuid_key(meta.id)
             index = _ProvisionalIndex(_enum_start_index(meta, metadata_version, dataset))
             _load_prefixes(
                 dataset,
@@ -1265,7 +1255,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 dataset,
                 metadata_version,
                 metadata_cache=metadata_cache,
-                owner_uuid=metadata.uuid,
+                owner_uuid=owner_uuid,
                 index=_ProvisionalIndex(header_index(metadata_version, dataset.current_structure_id)),
             )
             _load_enums(
@@ -1274,7 +1264,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 dataset,
                 metadata_version,
                 metadata_cache=metadata_cache,
-                owner_uuid=metadata.uuid,
+                owner_uuid=owner_uuid,
                 index=index,
             )
             _load_comments(
@@ -1284,7 +1274,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 metadata_version,
                 existing_comments=existing_dataset_comments,
                 metadata_cache=metadata_cache,
-                parent_uuid=metadata.uuid,
+                parent_uuid=owner_uuid,
                 parent_model=DatasetHeader,
             )
             legacy_models, legacy_props = _load_models(
@@ -1292,7 +1282,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 dataset,
                 metadata_version,
                 metadata_cache=metadata_cache,
-                owner_uuid=metadata.uuid,
+                owner_uuid=owner_uuid,
                 index=index,
             )
             _link_distributions(
@@ -1307,7 +1297,6 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 legacy_props=legacy_props,
                 index=index,
             )
-            loaded_metadata.append(metadata)
             loaded_headers.add(_load_dataset_header(metadata_version, dataset, meta))
 
         if errors := meta.errors:
@@ -1315,10 +1304,6 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
             has_errors = True
 
     if not has_errors:
-        removed_metadata = list(set(existing_metadata) - set(loaded_metadata))
-        for meta in removed_metadata:
-            meta.delete()
-        header_type = ContentType.objects.get_for_model(DatasetHeader)
         stale = VersionElement.objects.filter(
             version=metadata_version, element_type=header_type, current_id__isnull=False
         )
@@ -2589,8 +2574,6 @@ def _changed_from(row: VersionElement, obj_meta: struct.Metadata, obj: models.Mo
     status = _get_status(obj_meta.status)
     status_code = status.codename if status else ""
     access = _get_access(_parse_access(obj_meta.access))
-    if isinstance(obj, Dataset):
-        return child.name != obj_meta.name
     if isinstance(obj, Model):
         base = base_element(version, row.uuid)
         base_name = obj_meta.base.name if getattr(obj_meta, "base", None) else ""
@@ -3693,15 +3676,15 @@ def _dependent_models_to_tabular(dependent_models: list, language: str | None = 
         dependent_model_ids.add(model.id)
 
         dataset = model.dataset
-        dataset_meta = _pick_metadata(dataset.metadata.all(), model.metadata_version)
-        dataset_name = dataset_meta.name if dataset_meta else ""
+        dataset_meta = _dataset_header_row(dataset, model.metadata_version)
+        dataset_name = dataset_meta.current.name if dataset_meta else ""
         if (
             dataset_meta
             and model.metadata_version
             and model.metadata_version.status != VersionStatus.DRAFT
             and model.metadata_version.major is not None
         ):
-            dataset_name = f"{dataset_meta.name}/{model.metadata_version.major}"
+            dataset_name = f"{dataset_meta.current.name}/{model.metadata_version.major}"
 
         prop_names = set()
         prop_list_qs = model.property_list.all()
@@ -3800,8 +3783,8 @@ def _dependent_models_to_tabular(dependent_models: list, language: str | None = 
                 {
                     "id": dataset_meta.uuid,
                     "dataset": dataset_entry["dataset_name"],
-                    "level": dataset_meta.level_given,
-                    "access": _get_access(dataset_meta.access),
+                    "level": dataset_meta.current.level,
+                    "access": dataset_meta.current.access,
                     "title": dataset.title,
                     "description": dataset.description,
                 },
@@ -3933,25 +3916,33 @@ def _prefixes_to_tabular(obj: models.Model, separator: bool = False, version: Ve
         yield to_row(DATASET, {})
 
 
+def _dataset_header_row(dataset: Dataset, version: Version | None) -> VersionElement | None:
+    """The current header row of `version`, or None when the version is missing or has no header."""
+    if version is None:
+        return None
+    return VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
+    ).first()
+
+
 def _dataset_to_tabular(
     dataset: Dataset, separator: bool = False, version: Version | None = None, language: str | None = None
 ) -> Generator:
     if lang := language or get_language():
         dataset.set_current_language(lang)
-    meta_query = dataset.metadata.all()
-    if version is not None:
-        meta_query = meta_query.filter(metadata_version=version)
-    if meta := meta_query.first():
-        dataset_name = meta.name
+    # The header row, not `Metadata`, holds the dataset row (spec 6.9): the import stops writing the `Metadata` row.
+    if header_row := _dataset_header_row(dataset, version or dataset.latest_version()):
+        header = header_row.current
+        dataset_name = header.name
         if version is not None and version.status != VersionStatus.DRAFT and version.major is not None:
-            dataset_name = f"{meta.name}/{version.major}"
+            dataset_name = f"{header.name}/{version.major}"
         yield to_row(
             DATASET,
             {
-                "id": meta.uuid,
+                "id": header_row.uuid,
                 "dataset": dataset_name,
-                "level": meta.level_given,
-                "access": _get_access(meta.access),
+                "level": header.level,
+                "access": header.access,
                 "title": dataset.title,
                 "description": dataset.description,
             },

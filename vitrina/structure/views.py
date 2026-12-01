@@ -129,6 +129,7 @@ from vitrina.structure.services import (
     model_element_values,
     property_element_values,
     release_draft,
+    rename_references,
     version_changes,
     write_model_base,
     write_param,
@@ -2470,6 +2471,8 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
             write_model_base(self.metadata_version, self.model_obj.uuid, None, None)
 
         # if name was changed, need to change related object metadata where updated model is base or ref model
+        if "name" in form.changed_data:
+            rename_references(self.metadata_version, self.model_obj.element.name, self.object.name)
         if model is not None and "name" in form.changed_data:
             if ref_model_base := model.ref_model_base.all():
                 for item in ref_model_base:

@@ -3267,6 +3267,17 @@ def write_model_base(
         add_element(version, BaseElement, values, element_uuid=element_uuid)
 
 
+def rename_references(version: Version, old_name: str, new_name: str) -> None:
+    """Renames the base rows and the reference properties of `version` that name the model `old_name` (spec 6.2).
+
+    Found by name in the draft's element rows, so a copy with no legacy rows is renamed too.
+    """
+    for row in _current_rows(version, BaseElement, BaseElement.objects.filter(name=old_name)):
+        edit_element(version, row.uuid, {"name": new_name})
+    for row in _current_rows(version, PropertyElement, PropertyElement.objects.filter(ref=old_name)):
+        edit_element(version, row.uuid, {"ref": new_name})
+
+
 def _write_ref_props(version: Version, uuid_: str, names: list[str]) -> None:
     """Writes the keys a reference resolved to, as the `PropertyList` rows have them (spec 6.2)."""
     if VersionElement.objects.filter(version=version, uuid=uuid_).exists():

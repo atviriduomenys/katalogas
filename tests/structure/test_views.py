@@ -2535,7 +2535,6 @@ def test_model_create_with_public_visibility_without_uri_with_error(app: DjangoT
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="view writes legacy PropertyList only; element rows come with 35-1-10 (D-007)")
 @pytest.mark.django_db
 def test_property_create__ref_with_composite_key(app: DjangoTestApp):
     # Arrange
@@ -2553,6 +2552,7 @@ def test_property_create__ref_with_composite_key(app: DjangoTestApp):
         name="test/dataset/TestModel",
         metadata_version=version,
     )
+    add_model(version, str(model.metadata.get().uuid), "test/dataset/TestModel")
 
     # The model being referenced via `ref`
     ref_model = ModelFactory(dataset=dataset, metadata_version=version)
@@ -3602,7 +3602,6 @@ def test_props_metadata_rendering(app: DjangoTestApp) -> None:
     assert 'href="https://example.com/prop_2"' in response.content.decode()
 
 
-@pytest.mark.xfail(strict=True, reason="view writes legacy PropertyList only; element rows come with 35-1-10 (D-007)")
 @pytest.mark.django_db
 def test_property_update__ref_with_composite_key(app: DjangoTestApp):
     # Arrange
@@ -3620,6 +3619,7 @@ def test_property_update__ref_with_composite_key(app: DjangoTestApp):
         name="test/dataset/TestModel",
         metadata_version=version,
     )
+    add_model(version, str(model.metadata.get().uuid), "test/dataset/TestModel")
 
     # The model being referenced via ref
     ref_model = ModelFactory(dataset=dataset, metadata_version=version)
@@ -3659,6 +3659,7 @@ def test_property_update__ref_with_composite_key(app: DjangoTestApp):
         type="string",
         metadata_version=version,
     )
+    add_property(version, str(existing_metadata.uuid), str(model.metadata.get().uuid), "ref_field", type="string")
 
     # Act
     form = app.get(

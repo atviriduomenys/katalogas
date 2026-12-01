@@ -508,6 +508,9 @@
             {% include "vitrina/structure/mark.html" with shown=description %}
             {% endif %}
         {% endwith %}
+        <div class="mt-6">
+            {% comments obj=model user=request.user is_structure=True %}
+        </div>
     </span>
 </div>
 {% endblock %}

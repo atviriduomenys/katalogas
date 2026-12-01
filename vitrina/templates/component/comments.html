@@ -9,7 +9,7 @@
     {% endif %}
 {% endfor %}
 
-{% if user.is_authenticated %}
+{% if comment_form and user.is_authenticated %}
     <article class="media">
         <figure class="media-left">
             <p class="image is-64x64">
@@ -39,7 +39,7 @@
             </div>
         </form>
     </article>
-{% else %}
+{% elif comment_form %}
     <article class="message is-warning">
         <div class="message-body">
             <strong>{% translate "Komentuoti gali tik prisijungę naudotojai" %}</strong>

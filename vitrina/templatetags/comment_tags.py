@@ -15,7 +15,17 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.orgs.models import Representative, Organization
 from vitrina.orgs.services import has_perm, Action
 from vitrina.requests.models import Request, RequestAssignment
-from vitrina.structure.models import Model, Property, StructureComment, VersionElement
+from vitrina.structure.element_reads import base_element
+from vitrina.structure.element_rows import ModelRow, PropertyRow
+from vitrina.structure.models import (
+    BaseElement,
+    Model,
+    ModelElement,
+    Property,
+    PropertyElement,
+    StructureComment,
+    VersionElement,
+)
 
 
 register = template.Library()
@@ -24,6 +34,8 @@ assignment_tag = getattr(register, "assignment_tag", register.simple_tag)
 
 @register.inclusion_tag("component/comments.html", takes_context=True)
 def comments(context, obj: "Model", user: SimpleLazyObject, is_structure: bool = False) -> dict[str, Any]:
+    if isinstance(obj, (ModelRow, PropertyRow)):
+        return _element_comments(context, obj, user)
     object_content_type = ContentType.objects.get_for_model(obj)
 
     query_filters = Q(content_type=object_content_type, object_id=obj.pk)
@@ -68,6 +80,68 @@ def comments(context, obj: "Model", user: SimpleLazyObject, is_structure: bool =
         "object": obj,
         "comment_form": comment_form_class(obj, is_opened=is_opened),
         "submit_button_id": "id_submit_button_request" if isinstance(obj, Request) else "id_submit_button",
+        "request": context["request"],
+    }
+
+
+def _element_comments(context, row: ModelRow | PropertyRow, user: SimpleLazyObject) -> dict[str, Any]:
+    """The `STRUCTURE` comments of a model or property element row, through the element link (D-056).
+
+    They are the comments whose element row has the element's uuid as `parent_uuid`, and for a model with a base the
+    ones under its base row. No comment form is shown: its request key comes with 35-1-13 subtask 07.
+    """
+    version = row.version
+    dataset = version.dataset
+    parents = [(row.uuid, ModelElement if isinstance(row, ModelRow) else PropertyElement)]
+    if isinstance(row, ModelRow) and (base := base_element(version, row.uuid)) is not None:
+        base_row = VersionElement.objects.filter(
+            version=version,
+            element_type=ContentType.objects.get_for_model(BaseElement),
+            current_id=base.pk,
+        ).first()
+        if base_row is not None:
+            parents.append((base_row.uuid, BaseElement))
+
+    parent_filters = Q()
+    for parent_uuid, parent_model in parents:
+        parent_filters |= Q(
+            parent_uuid=parent_uuid, parent_element_type=ContentType.objects.get_for_model(parent_model)
+        )
+    comment_elements = StructureComment.objects.filter(parent_filters).values("pk")
+    element_rows = VersionElement.objects.filter(
+        version=version,
+        element_type=ContentType.objects.get_for_model(StructureComment),
+        current_id__in=comment_elements,
+    ).values("pk")
+    object_comments = Comment.objects.filter(
+        type=Comment.STRUCTURE,
+        element_type=ContentType.objects.get_for_model(VersionElement),
+        element_id__in=element_rows,
+        parent_id__isnull=True,
+    ).order_by("-created")
+
+    if not has_perm(user, Action.STRUCTURE, Dataset, dataset):
+        hidden_rows = VersionElement.objects.filter(
+            version=version,
+            element_type=ContentType.objects.get_for_model(StructureComment),
+            current_id__in=StructureComment.objects.filter(access__in=["private", "protected"]).values("pk"),
+        ).values("pk")
+        object_comments = object_comments.exclude(element_id__in=hidden_rows)
+
+    comments_array = []
+    for comment in object_comments:
+        if has_comment_view_perm(comment, dataset, user):
+            for reply in comment.descendants(include_self=True, permission=True):
+                if has_comment_view_perm(reply, dataset, user):
+                    comments_array.append((reply, CommentForm(reply), reply.parent is not None))
+
+    return {
+        "comments": comments_array,
+        "user": user,
+        "content_type": None,
+        "object": row,
+        "comment_form": None,
+        "submit_button_id": "id_submit_button",
         "request": context["request"],
     }
 

@@ -18,7 +18,8 @@ from vitrina.resources.factories import (
 )
 from vitrina.resources.models import DatasetDistribution
 from vitrina.settings import SPINTA_SERVER_URL
-from vitrina.structure.factories import MetadataFactory, ModelFactory, VersionFactory
+from vitrina.structure.factories import ModelFactory, VersionFactory
+from tests.structure.helpers import add_model_element
 from vitrina.structure import VersionStatus
 from vitrina.users.factories import UserFactory
 from vitrina.users.models import User
@@ -491,14 +492,7 @@ def test_distribution_detail_dynamic_resource_json(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
     metadata_version = dataset.metadata.first().metadata_version
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
-    model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        name="TestModel",
-        metadata_version=metadata_version,
-    )
+    add_model_element(metadata_version, "TestModel")
 
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -509,7 +503,7 @@ def test_distribution_detail_dynamic_resource_json(app: DjangoTestApp):
     assert response.status_code == 200
     assert response.context["resource"]["title"] == "TestModel"
     assert response.context["resource"]["get_download_url"] == f"{SPINTA_SERVER_URL}/TestModel/:all/:format/json"
-    assert list(response.context["resource"]["models"]) == list(dataset.model_set.all())
+    assert [model.full_name for model in response.context["resource"]["models"]] == ["TestModel"]
     assert response.context["format"] == "JSON"
     assert response.context["resource"]["dataset"] == dataset
 
@@ -519,14 +513,7 @@ def test_distribution_detail_dynamic_resource_jsonl(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
     metadata_version = dataset.metadata.first().metadata_version
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
-    model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        name="TestModel",
-        metadata_version=metadata_version,
-    )
+    add_model_element(metadata_version, "TestModel")
 
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -537,7 +524,7 @@ def test_distribution_detail_dynamic_resource_jsonl(app: DjangoTestApp):
     assert response.status_code == 200
     assert response.context["resource"]["title"] == "TestModel"
     assert response.context["resource"]["get_download_url"] == f"{SPINTA_SERVER_URL}/TestModel/:all/:format/jsonl"
-    assert list(response.context["resource"]["models"]) == list(dataset.model_set.all())
+    assert [model.full_name for model in response.context["resource"]["models"]] == ["TestModel"]
     assert response.context["format"] == "JSONL"
     assert response.context["resource"]["dataset"] == dataset
 
@@ -547,14 +534,7 @@ def test_distribution_detail_dynamic_resource_csv(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
     metadata_version = dataset.metadata.first().metadata_version
     resource = DatasetDistributionFactory(uapi_format=True)
-    model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        name="TestModel",
-        metadata_version=metadata_version,
-    )
+    add_model_element(metadata_version, "TestModel")
 
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -565,7 +545,7 @@ def test_distribution_detail_dynamic_resource_csv(app: DjangoTestApp):
     assert response.status_code == 200
     assert response.context["resource"]["title"] == "TestModel"
     assert response.context["resource"]["get_download_url"] == f"{SPINTA_SERVER_URL}/TestModel/:format/csv"
-    assert list(response.context["resource"]["models"]) == list(dataset.model_set.all())
+    assert [model.full_name for model in response.context["resource"]["models"]] == ["TestModel"]
     assert response.context["format"] == "CSV"
     assert response.context["resource"]["dataset"] == dataset
 
@@ -575,30 +555,9 @@ def test_distribution_detail_dynamic_resource_json_multiple_models(app: DjangoTe
     dataset = DatasetFactory(is_public=True)
     metadata_version = dataset.metadata.first().metadata_version
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
-    model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        name="TestModel",
-        metadata_version=metadata_version,
-    )
-    model2 = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model2),
-        object_id=model2.pk,
-        name="TestModel2",
-        metadata_version=metadata_version,
-    )
-    model3 = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model3),
-        object_id=model3.pk,
-        name="TestModel3",
-        metadata_version=metadata_version,
-    )
+    add_model_element(metadata_version, "TestModel")
+    add_model_element(metadata_version, "TestModel2")
+    add_model_element(metadata_version, "TestModel3")
 
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -609,7 +568,11 @@ def test_distribution_detail_dynamic_resource_json_multiple_models(app: DjangoTe
     assert response.status_code == 200
     assert response.context["resource"]["title"] == "TestModel"
     assert response.context["resource"]["get_download_url"] == f"{SPINTA_SERVER_URL}/TestModel/:all/:format/json"
-    assert list(response.context["resource"]["models"]) == list(dataset.model_set.all())
+    assert [model.full_name for model in response.context["resource"]["models"]] == [
+        "TestModel",
+        "TestModel2",
+        "TestModel3",
+    ]
     assert response.context["format"] == "JSON"
     assert response.context["resource"]["dataset"] == resource.dataset
 
@@ -619,30 +582,9 @@ def test_distribution_detail_dynamic_resource_jsonl_multiple_models(app: DjangoT
     dataset = DatasetFactory(is_public=True)
     metadata_version = dataset.metadata.first().metadata_version
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
-    model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        name="TestModel",
-        metadata_version=metadata_version,
-    )
-    model2 = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model2),
-        object_id=model2.pk,
-        name="TestModel2",
-        metadata_version=metadata_version,
-    )
-    model3 = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model3),
-        object_id=model3.pk,
-        name="TestModel3",
-        metadata_version=metadata_version,
-    )
+    add_model_element(metadata_version, "TestModel")
+    add_model_element(metadata_version, "TestModel2")
+    add_model_element(metadata_version, "TestModel3")
 
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -653,7 +595,11 @@ def test_distribution_detail_dynamic_resource_jsonl_multiple_models(app: DjangoT
     assert response.status_code == 200
     assert response.context["resource"]["title"] == "TestModel"
     assert response.context["resource"]["get_download_url"] == f"{SPINTA_SERVER_URL}/TestModel/:all/:format/jsonl"
-    assert list(response.context["resource"]["models"]) == list(dataset.model_set.all())
+    assert [model.full_name for model in response.context["resource"]["models"]] == [
+        "TestModel",
+        "TestModel2",
+        "TestModel3",
+    ]
     assert response.context["format"] == "JSONL"
     assert response.context["resource"]["dataset"] == resource.dataset
 
@@ -663,30 +609,9 @@ def test_distribution_detail_dynamic_resource_csv_multiple_models(app: DjangoTes
     dataset = DatasetFactory(is_public=True)
     metadata_version = dataset.metadata.first().metadata_version
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
-    model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        name="TestModel",
-        metadata_version=metadata_version,
-    )
-    model2 = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model2),
-        object_id=model2.pk,
-        name="TestModel2",
-        metadata_version=metadata_version,
-    )
-    model3 = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model3),
-        object_id=model3.pk,
-        name="TestModel3",
-        metadata_version=metadata_version,
-    )
+    add_model_element(metadata_version, "TestModel")
+    add_model_element(metadata_version, "TestModel2")
+    add_model_element(metadata_version, "TestModel3")
 
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -896,14 +821,7 @@ def test_distribution_detail_dynamic_resource_rdf(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
     metadata_version = dataset.metadata.first().metadata_version
-    model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        name="TestModel",
-        metadata_version=metadata_version,
-    )
+    add_model_element(metadata_version, "TestModel")
     user = UserFactory(is_staff=True)
     app.set_user(user)
     response = app.get(
@@ -912,7 +830,7 @@ def test_distribution_detail_dynamic_resource_rdf(app: DjangoTestApp):
     assert response.status_code == 200
     assert response.context["resource"]["title"] == "TestModel"
     assert response.context["resource"]["get_download_url"] == f"{SPINTA_SERVER_URL}/TestModel/:all/:format/rdf"
-    assert list(response.context["resource"]["models"]) == list(dataset.model_set.all())
+    assert [model.full_name for model in response.context["resource"]["models"]] == ["TestModel"]
     assert response.context["format"] == "RDF"
     assert response.context["resource"]["dataset"] == dataset
 

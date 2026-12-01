@@ -1,6 +1,5 @@
 import pytest
 from django import forms
-from django.contrib.contenttypes.models import ContentType
 from django.utils.translation import override as translation_override
 
 from vitrina.classifiers.factories import ConceptFactory, DocumentationFactory, FormFieldTextFactory, LicenceFactory
@@ -10,7 +9,9 @@ from vitrina.dcat.forms.distribution_forms import DatasetDistributionForm
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.resources.models import DatasetDistribution, DISTRIBUTION_STANDARD_URI, MediaType
-from vitrina.structure.factories import MetadataFactory
+from vitrina.structure.factories import VersionFactory
+from vitrina.structure.models import DistributionElement
+from tests.structure.helpers import add_element_row
 
 pytestmark = pytest.mark.django_db
 
@@ -60,15 +61,12 @@ class TestDatasetDistributionForm:
 
         assert not form.initial.get("licence")
 
-    def test_name_initial_set_from_metadata_when_editing(self):
+    def test_name_initial_set_from_element_when_editing(self):
         dataset = DatasetFactory()
-        distribution = DatasetDistributionFactory(dataset=dataset)
-        MetadataFactory.create(
-            dataset=dataset,
-            content_type=ContentType.objects.get_for_model(distribution),
-            object_id=distribution.pk,
-            name="my-resource-name",
-        )
+        version = VersionFactory(dataset=dataset)
+        distribution = DatasetDistributionFactory(dataset=dataset, metadata_version=version, element_uuid="d-1")
+        element = DistributionElement.objects.create(uuid="d-1", name="my-resource-name")
+        add_element_row(version, element, "d-1", "my-resource-name")
 
         form = DatasetDistributionForm(dataset, instance=distribution)
 

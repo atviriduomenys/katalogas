@@ -132,15 +132,16 @@ def test_a_dataset_rename_renames_the_legacy_model_rows_of_the_element_rows(app:
         name="old/Person",
         metadata_version=version,
     )
+    new_name = f"{dataset.organization.name}renamed"
     user = UserFactory(is_staff=True)
     app.set_user(user)
 
     form = app.get(reverse("dataset-change", kwargs={"pk": dataset.id})).forms["dataset-form"]
-    form["name"] = "renamed/dataset"
+    form["name"] = new_name
     form.submit()
 
     meta.refresh_from_db()
-    assert meta.name == "renamed/dataset/Person"
+    assert meta.name == f"{new_name}/Person"
 
 
 @pytest.mark.django_db
@@ -155,16 +156,16 @@ def test_a_dataset_rename_does_not_rename_a_model_without_an_element_row(app: Dj
         name="old/Orphan",
         metadata_version=version,
     )
+    new_name = f"{dataset.organization.name}renamed"
     user = UserFactory(is_staff=True)
     app.set_user(user)
 
     form = app.get(reverse("dataset-change", kwargs={"pk": dataset.id})).forms["dataset-form"]
-    form["name"] = "renamed/dataset"
+    form["name"] = new_name
     form.submit()
 
     meta.refresh_from_db()
     assert meta.name == "old/Orphan"
-    assert not meta.name.startswith("renamed/")
 
 
 @pytest.mark.django_db

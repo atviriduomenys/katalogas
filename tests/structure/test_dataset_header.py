@@ -212,6 +212,8 @@ def test_a_catalogue_edit_gives_a_draft_with_no_header_the_catalogue_header():
     dataset.title = "Katalogo pavadinimas"
     dataset.description = "Katalogo aprašymas"
     dataset.save()
+    # `Dataset.save` refills an empty English text from Lithuanian, so the text is cleared without saving.
+    dataset.translations.filter(language_code="en").update(title="", description="")
     draft = create_draft(dataset)
     assert VersionElement.objects.filter(version=draft, current_id__isnull=False).count() == 0
 

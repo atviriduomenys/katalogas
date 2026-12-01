@@ -13,7 +13,6 @@ from typing import Any
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import F
 
-from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.spinta import TRANSLATED
 from vitrina.structure.helpers import get_type_repr, translation_map
@@ -23,16 +22,12 @@ from vitrina.structure.models import (
     DistributionElement,
     EnumElement,
     EnumItemElement,
-    Metadata,
-    Model,
     ModelElement,
     ModelScopeElement,
     ParamElement,
     ParamItemElement,
     PrefixElement,
-    Property,
     PropertyElement,
-    PropertyList,
     StructureComment,
     Version,
     VersionElement,
@@ -81,7 +76,8 @@ def render_manifest(version: Version) -> dict[str, Any]:
 class _Renderer:
     def __init__(self, version: Version) -> None:
         self.version = version
-        self.dataset = version.dataset
+        # The dataset's name, as its header row has it: the path of the dataset element is built from it.
+        self.dataset_name = ""
         self.elements: dict[str, dict[str, dict[str, Any]]] = {}
         self.header_uuid = ""
         self.index = 0
@@ -160,6 +156,7 @@ class _Renderer:
         row = self._header_row()
         header = row.current
         self.header_uuid = row.uuid
+        self.dataset_name = header.name
         name = header.name
         if self.version.status != VersionStatus.DRAFT and self.version.major is not None:
             name = f"{header.name}/{self.version.major}"
@@ -291,54 +288,42 @@ class _Renderer:
             self.indexed.append((row, self.index))
 
     def _resources_without_models(self, dataset: Ref) -> None:
-        with_models = Model.objects.filter(
-            dataset=self.dataset, metadata_version=self.version, distribution__isnull=False
-        ).values_list("distribution_id", flat=True)
-        distributions = DatasetDistribution.objects.filter(dataset=self.dataset, metadata_version=self.version)
-        for distribution in sorted(distributions.exclude(pk__in=with_models), key=self._distribution_key):
-            self._resource(distribution, dataset)
+        """The resource rows that no model of the version is in, in index order (spec 6.5, 6.9)."""
+        with_models = {row.current.distribution_uuid for row in self._version_rows(ModelElement)}
+        for row in self._version_rows(DistributionElement):
+            if row.uuid not in with_models:
+                self._resource(row, dataset)
 
-    def _distribution_key(self, distribution: DatasetDistribution) -> tuple:
-        return _order_key(self._first(distribution.metadata), distribution.pk)
+    def _version_rows(self, model: type) -> list[VersionElement]:
+        """The current rows of the version whose element kind is `model`, in index order (spec 6.5)."""
+        return list(
+            VersionElement.objects.filter(
+                version=self.version, element_type=_ct(model), current_id__isnull=False
+            ).order_by(F("index").asc(nulls_last=True), "pk")
+        )
 
-    def _resource(self, distribution: DatasetDistribution, dataset: Ref) -> Ref | None:
-        """The resource row of `distribution`, in index order (spec 6.2, task 34). The content is read from
-        `DistributionElement` when the row exists; a distribution created outside the import has its `Metadata` row
-        but no element, so its cells fall back to the legacy read (spec 6.9)."""
-        ref = None
-        if meta := self._first(distribution.metadata):
-            row = self._resource_row(meta.uuid)
-            if row is not None:
-                element = row.current
-                name = element.name
-                cells = {
-                    "id": element.uuid,
-                    "source": element.source,
-                    "prepare": element.prepare,
-                    "type": element.type,
-                    "ref": element.ref,
-                    "level": element.level_given,
-                    "access": element.access,
-                    **_texts(element),
-                }
-            else:
-                name = meta.name
-                cells = {
-                    "id": meta.uuid,
-                    "source": meta.source,
-                    "prepare": meta.prepare,
-                    "type": meta.type,
-                    "ref": meta.ref,
-                    "level": meta.level_given,
-                    "access": _access(meta.access),
-                    **_texts(distribution),
-                }
-            ref = self._add("resource", _child(dataset, name), dataset, cells)
-            if row is not None:
-                self.indexed.append((row, self.index))
-            self._params(meta.uuid, ref)
-            # Comments need an element to hang on, so a resource without its own metadata has none.
-            self._comments(meta.uuid, DistributionElement, ref)
+    def _resource(self, row: VersionElement, dataset: Ref) -> Ref:
+        """The resource row, with its params and comments (spec 6.2, task 34)."""
+        element = row.current
+        ref = self._add(
+            "resource",
+            _child(dataset, element.name),
+            dataset,
+            {
+                "id": element.uuid,
+                "source": element.source,
+                "prepare": element.prepare,
+                "type": element.type,
+                "ref": element.ref,
+                "level": element.level_given,
+                "access": element.access,
+                **_texts(element),
+            },
+        )
+        self.indexed.append((row, self.index))
+        self._params(row.uuid, ref)
+        # Comments hang on the resource's element row.
+        self._comments(row.uuid, DistributionElement, ref)
         return ref
 
     def _resource_row(self, uuid: str) -> VersionElement | None:
@@ -363,7 +348,7 @@ class _Renderer:
         element = row.current
         ref = self._add(
             "base",
-            _child(dataset, _relative(element.name, self.dataset.name)),
+            _child(dataset, _relative(element.name, self.dataset_name)),
             dataset,
             {"id": element.uuid, "ref": element.ref},
         )
@@ -372,27 +357,18 @@ class _Renderer:
         return ref
 
     def _models(self, dataset: Ref) -> None:
-        """The model rows of the version, in index order. The model's content is read from `ModelElement` and its base
-        from `BaseElement`. Its links and children (resource, properties, params, scopes) still come from the legacy
-        `Model` row of the same uuid, until their tasks move them (spec 6.9)."""
-        legacy = self._legacy_models()
-        rows = VersionElement.objects.filter(
-            version=self.version,
-            element_type=ContentType.objects.get_for_model(ModelElement),
-            current_id__isnull=False,
-        ).order_by(F("index").asc(nulls_last=True), "pk")
-        resource_id = None
+        """The model rows of the version, in index order. The content is read from `ModelElement`, the base from
+        `BaseElement`, the properties from `PropertyElement`, and the resource is the row of `distribution_uuid`."""
+        resource_uuid = ""
         resource_ref = None
         base_key = None
         base_ref = None
-        for row in rows:
+        for row in self._version_rows(ModelElement):
             element = row.current
-            model = legacy.get(row.uuid)
-            if model is None:
-                raise ValueError(f"Model {row.uuid} of version {self.version.pk} has no legacy row.")
-            if model.distribution_id != resource_id:
-                resource_ref = self._resource(model.distribution, dataset) if model.distribution is not None else None
-                resource_id = model.distribution_id
+            if element.distribution_uuid != resource_uuid:
+                resource_uuid = element.distribution_uuid
+                resource_row = self._resource_row(resource_uuid) if resource_uuid else None
+                resource_ref = self._resource(resource_row, dataset) if resource_row is not None else None
             base_row = self._base_row(row.uuid)
             key = (base_row.current.name, base_row.current.ref) if base_row is not None else None
             # Consecutive models with the same base share one base row, as the table writes it (spec 6.5).
@@ -402,7 +378,7 @@ class _Renderer:
 
             ref = self._add(
                 "model",
-                _child(dataset, _relative(element.name, self.dataset.name)),
+                _child(dataset, _relative(element.name, self.dataset_name)),
                 dataset,
                 {
                     "id": element.uuid,
@@ -415,7 +391,7 @@ class _Renderer:
                     "visibility": element.visibility,
                     "eli": element.eli,
                     "prepare": element.prepare,
-                    "ref": ", ".join(sorted(self._property_names(model))) or (element.ref or ""),
+                    "ref": self._model_key(element, row.uuid),
                 },
             )
             self.indexed.append((row, self.index))
@@ -428,15 +404,7 @@ class _Renderer:
             self._comments(row.uuid, ModelElement, ref)
             self._params(row.uuid, ref)
             self._scopes(row.uuid, ref)
-            self._properties(model, ref, row.uuid)
-
-    def _legacy_models(self) -> dict[str, Model]:
-        """The legacy `Model` rows of the version, by uuid."""
-        found = {}
-        for model in Model.objects.filter(dataset=self.dataset, metadata_version=self.version):
-            if meta := self._first(model.metadata):
-                found[meta.uuid] = model
-        return found
+            self._properties(ref, row.uuid)
 
     def _scopes(self, model_uuid: str, model_ref: Ref) -> None:
         """The scope rows of a model, in index order (spec 6.2, task 33). They are read from `ModelScopeElement`."""
@@ -454,22 +422,12 @@ class _Renderer:
             )
             self.indexed.append((row, self.index))
 
-    def _properties(self, model: Model, model_ref: Ref, model_uuid: str) -> None:
-        """The property rows of the model, in index order. The content is read from `PropertyElement`; the enums and the
-        property list of a reference still come from the legacy `Property` row of the same uuid (spec 6.9)."""
-        legacy = self._legacy_properties(model)
-        variations = PropertyElement.objects.filter(model_uuid=model_uuid).values("pk")
-        rows = VersionElement.objects.filter(
-            version=self.version,
-            element_type=ContentType.objects.get_for_model(PropertyElement),
-            current_id__in=variations,
-        ).order_by(F("index").asc(nulls_last=True), "pk")
+    def _properties(self, model_ref: Ref, model_uuid: str) -> None:
+        """The property rows of the model, in index order. The content and the keys of a reference are read from
+        `PropertyElement`, and the enums from their element rows (spec 6.9)."""
         refs: dict[str, Ref] = {}
-        for row in rows:
+        for row in self._rows(PropertyElement, PropertyElement.objects.filter(model_uuid=model_uuid)):
             element = row.current
-            prop = legacy.get(row.uuid)
-            if prop is None:
-                raise ValueError(f"Property {row.uuid} of version {self.version.pk} has no legacy row.")
             # A nested property (`contact.name`) is under its parent property (`contact`), as the reader reads it.
             owner = refs.get(element.name.rpartition(".")[0], model_ref) if "." in element.name else model_ref
             ref = self._add(
@@ -485,7 +443,7 @@ class _Renderer:
                     **_texts(element),
                     "source": element.source,
                     "prepare": element.prepare,
-                    "ref": self._prop_ref(prop, element),
+                    "ref": self._prop_ref(element),
                     "status": element.status,
                     "visibility": element.visibility,
                     "eli": element.eli,
@@ -495,14 +453,6 @@ class _Renderer:
             refs[element.name] = ref
             self._comments(row.uuid, PropertyElement, ref)
             self._enums(row.uuid, ref, named=False)
-
-    def _legacy_properties(self, model: Model) -> dict[str, Property]:
-        """The legacy `Property` rows of the model in the version, by uuid."""
-        found = {}
-        for prop in Property.objects.filter(model=model, given=True, metadata_version=self.version):
-            if meta := self._first(prop.metadata):
-                found[meta.uuid] = prop
-        return found
 
     def _comments(self, owner_uuid: str, owner_model: type, owner: Ref) -> None:
         """The comments under an element, in index order (spec 6.2, task 35-0-1). They are read from `StructureComment`.
@@ -532,25 +482,24 @@ class _Renderer:
 
     # Helpers
 
-    def _first(self, rows: Any) -> Metadata | None:
-        """The first Metadata row of the version, by `order` (nulls last), as the table reads it."""
-        return rows.filter(metadata_version=self.version).order_by(F("order").asc(nulls_last=True), "pk").first()
+    def _model_key(self, element: ModelElement, model_uuid: str) -> str:
+        """The `ref` cell of a model: the names in its `ref` that are properties of the model, sorted (spec 6.9).
 
-    def _property_names(self, obj: Any) -> list[str]:
-        """Names of the properties that the object lists in `PropertyList` (the key of a model)."""
-        links = PropertyList.objects.filter(content_type=_ct(obj), object_id=obj.pk, metadata_version=self.version)
-        names = []
-        for link in links.select_related("property").order_by("order", "pk"):
-            if meta := self._first(link.property.metadata):
-                names.append(meta.name)
-        return names
+        The cell as written is kept when none of them is a property of the model.
+        """
+        props = {
+            row.current.name
+            for row in self._rows(PropertyElement, PropertyElement.objects.filter(model_uuid=model_uuid))
+        }
+        keys = [name.strip() for name in element.ref.split(",") if name.strip()]
+        return ", ".join(sorted(name for name in keys if name in props)) or (element.ref or "")
 
-    def _prop_ref(self, prop: Property, element: PropertyElement) -> str:
-        """The `ref` cell of a property: a reference is `Model[key, ...]`, as the table writes it."""
+    def _prop_ref(self, element: PropertyElement) -> str:
+        """The `ref` cell of a property: a reference is `Model[key, ...]`, as the table writes it (spec 6.9)."""
         if element.type != "ref":
             return element.ref
-        ref_model = _relative(element.ref, self.dataset.name)
-        ref_props = self._property_names(prop)
+        ref_model = _relative(element.ref, self.dataset_name)
+        ref_props = [name.strip() for name in element.ref_props.split(",") if name.strip()]
         if ref_props:
             return f"{ref_model}[{', '.join(ref_props)}]"
         return ref_model
@@ -602,18 +551,3 @@ def _unique(path: str, taken: dict[str, Any]) -> str:
 def _escape(value: str) -> str:
     """A value in a path: `%`, `/` and `#` are escaped, so the path has one segment per name (exchange 4.3)."""
     return value.replace("%", "%25").replace("/", "%2F").replace("#", "%23")
-
-
-def _order_key(meta: Metadata | None, pk: int) -> tuple[bool, int, int]:
-    """Metadata `order`, nulls last, then the primary key."""
-    order = meta.order if meta is not None else None
-    return (order is None, order or 0, pk)
-
-
-def _access(value: int | None) -> str:
-    return {
-        Metadata.PRIVATE: "private",
-        Metadata.PROTECTED: "protected",
-        Metadata.PUBLIC: "public",
-        Metadata.OPEN: "open",
-    }.get(value, "")

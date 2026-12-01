@@ -18,7 +18,7 @@ from vitrina.structure import VersionStatus
 from vitrina.structure.header import model_visibility
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import build_manifest
-from vitrina.structure.models import DatasetHeader, Metadata, Model, Version, VersionElement
+from vitrina.structure.models import DatasetHeader, Metadata, Version, VersionElement
 from vitrina.structure.services import edit_element, sync_draft_headers
 
 COLUMNS = [
@@ -327,9 +327,9 @@ def test_a_model_without_a_visibility_takes_the_visibility_of_its_base():
     dataset = _dataset(_name("based"))
     rows = _model("Country", visibility="protected") + [{"base": "Country"}] + _model("Town")
     version = _import(dataset, _csv(_name("based"), rows=rows))
-    town = Model.objects.get(dataset=dataset, metadata_version=version, base__isnull=False)
+    town = VersionElement.objects.get(version=version, name__endswith="Town")
 
-    assert model_visibility(town) == "protected"
+    assert model_visibility(version, town.uuid) == "protected"
     assert _implied(version)["visibility"] == "protected"
 
 

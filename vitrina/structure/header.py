@@ -7,12 +7,12 @@ models, and are stored on `VersionElement.implied` by the post-processing job (`
 from __future__ import annotations
 
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import F
 
-from vitrina.datasets.models import Dataset, DatasetStructure, DCATResourceSubclass
+from vitrina.datasets.models import Dataset, DCATResourceSubclass
 from vitrina.resources.forms import CODE_ORDER
 from vitrina.resources.models import DatasetDistribution
-from vitrina.structure.models import Metadata, Model, Prefix, Version
+from vitrina.structure.element_reads import base_chain, element_child
+from vitrina.structure.models import ModelElement, PrefixElement, Version, VersionElement
 
 # Catalogue access rights to the manifest `access` (6.9). No value (null) gives "".
 ACCESS_IMPLIED = {
@@ -30,15 +30,8 @@ STATUS_IMPLIED = {
     "WITHDRAWN": "withdrawn",
 }
 
-# Lowest first. The position is the number of the visibility (`Metadata.visibility`).
+# Lowest first.
 VISIBILITY_ORDER = ["private", "protected", "package", "public"]
-
-_VISIBILITY_NAMES = {
-    Metadata.PRIVATE: "private",
-    Metadata.PROTECTED: "protected",
-    Metadata.PACKAGE: "package",
-    Metadata.VISIBILITY_PUBLIC: "public",
-}
 
 # The visibility of a dataset with no model that has one (owner, 6.9).
 LOWEST_VISIBILITY = "private"
@@ -49,22 +42,14 @@ INFORMATION_SYSTEM_VISIBILITY = "package"
 def header_index(version: Version, structure_id: int | None) -> int:
     """The index of the header: one more than the structure prefixes the manifest writes before it (6.9).
 
-    `structure_id` is the current structure of the dataset, as the manifest reads it. It is passed, not read, because the
-    import may run before the view saves the dataset.
+    The prefixes are the `PrefixElement` rows of the version with no owner (the structure's). `structure_id` is not read:
+    it stays in the signature until the import callers stop passing it (35-1-05).
     """
-    if structure_id is None:
-        return 1
-    prefixes = Prefix.objects.filter(
-        content_type=ContentType.objects.get_for_model(DatasetStructure),
-        object_id=structure_id,
-        metadata_version=version,
-    )
-    written = 0
-    for prefix in prefixes:
-        meta = _first(prefix.metadata, version)
-        if meta is not None and (meta.name or "").strip():
-            written += 1
-    return written + 1
+    current = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(PrefixElement), current_id__isnull=False
+    ).values("current_id")
+    names = PrefixElement.objects.filter(pk__in=current, owner_uuid="").values_list("name", flat=True)
+    return sum(1 for name in names if (name or "").strip()) + 1
 
 
 def implied_header(version: Version) -> dict[str, str]:
@@ -100,34 +85,30 @@ def implied_visibility(dataset: Dataset, version: Version) -> str:
         return INFORMATION_SYSTEM_VISIBILITY
     if subclass != DCATResourceSubclass.DATASET:
         return ""
+    model_uuids = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
+    ).values_list("uuid", flat=True)
     levels = [
-        VISIBILITY_ORDER.index(name)
-        for model in Model.objects.filter(dataset=dataset, metadata_version=version)
-        if (name := model_visibility(model)) is not None
+        VISIBILITY_ORDER.index(name) for uuid in model_uuids if (name := model_visibility(version, uuid)) is not None
     ]
     return VISIBILITY_ORDER[max(levels)] if levels else LOWEST_VISIBILITY
 
 
-def model_visibility(model: Model) -> str | None:
-    """The given visibility of `model`, or the one of its base model when none is given (6.9). None when neither has one.
+def model_visibility(version: Version, model_uuid: str) -> str | None:
+    """The given visibility of the model `model_uuid`, or the one of its base model when none is given (6.9).
 
-    A base model is read in its own version (the pinned information system), not in the version being built.
+    None when neither has one. A base model is read in its own version (the pinned information system), as `base_chain`
+    reads it (5.8), not in the version being built.
     """
-    seen: set[int] = set()
-    while model is not None and model.pk not in seen:
-        seen.add(model.pk)
-        meta = _first(model.metadata, model.metadata_version)
-        if meta is not None and meta.visibility is not None:
-            return _VISIBILITY_NAMES.get(meta.visibility)
-        model = model.base.model if model.base_id is not None else None
+    own = element_child(version, ModelElement, model_uuid)
+    if own is not None and own.visibility:
+        return own.visibility
+    for _base_version, _base_uuid, base in base_chain(version, model_uuid):
+        if base.visibility:
+            return base.visibility
     return None
 
 
 def implied_eli(dataset: Dataset) -> str:
     """The URLs of the applicable legislation, sorted by URL, one per line (6.9)."""
     return "\n".join(sorted(dataset.applicable_legislation.values_list("url", flat=True)))
-
-
-def _first(rows, version: Version) -> Metadata | None:
-    """The first Metadata row of `version`, by `order` (nulls last), as the manifest reads it."""
-    return rows.filter(metadata_version=version).order_by(F("order").asc(nulls_last=True), "pk").first()

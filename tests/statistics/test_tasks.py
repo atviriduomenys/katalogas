@@ -9,7 +9,8 @@ from vitrina.datasets.factories import DatasetFactory
 from vitrina.projects.factories import ProjectFactory
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.statistics.models import DatasetStats
-from vitrina.structure.factories import ModelFactory
+from vitrina.structure.factories import VersionFactory
+from tests.structure.helpers import add_model_element
 
 
 @pytest.mark.django_db
@@ -17,7 +18,7 @@ def test_build_dataset_stats_stores_object_count_at_published_date():
     from vitrina.statistics.services import build_dataset_stats
 
     dataset = DatasetFactory(published=datetime(2023, 5, 10, 10, 0, 0, tzinfo=timezone.utc))
-    ModelFactory(dataset=dataset)
+    add_model_element(VersionFactory(dataset=dataset), "datasets/x/Model")
     response = Mock(content=json.dumps({"_data": [{"count()": 42}]}))
     with patch("vitrina.statistics.services.requests.get", return_value=response) as mock_get:
         build_dataset_stats()
@@ -31,7 +32,7 @@ def test_build_dataset_stats_preserves_object_count_when_spinta_fails():
     from vitrina.statistics.services import build_dataset_stats
 
     dataset = DatasetFactory(published=datetime(2023, 5, 10, 10, 0, 0, tzinfo=timezone.utc))
-    ModelFactory(dataset=dataset)
+    add_model_element(VersionFactory(dataset=dataset), "datasets/x/Model")
     DatasetStats.objects.create(created=dataset.published.date(), dataset_id=dataset.pk, object_count=999)
 
     with patch("vitrina.statistics.services.requests.get", side_effect=requests.RequestException):
@@ -46,7 +47,7 @@ def test_build_dataset_stats_preserves_object_count_when_response_has_no_data():
     from vitrina.statistics.services import build_dataset_stats
 
     dataset = DatasetFactory(published=datetime(2023, 5, 10, 10, 0, 0, tzinfo=timezone.utc))
-    ModelFactory(dataset=dataset)
+    add_model_element(VersionFactory(dataset=dataset), "datasets/x/Model")
     DatasetStats.objects.create(created=dataset.published.date(), dataset_id=dataset.pk, object_count=999)
 
     response = Mock(content=json.dumps({"errors": ["not found"]}))
@@ -62,7 +63,7 @@ def test_build_dataset_stats_preserves_object_count_on_http_error():
     from vitrina.statistics.services import build_dataset_stats
 
     dataset = DatasetFactory(published=datetime(2023, 5, 10, 10, 0, 0, tzinfo=timezone.utc))
-    ModelFactory(dataset=dataset)
+    add_model_element(VersionFactory(dataset=dataset), "datasets/x/Model")
     DatasetStats.objects.create(created=dataset.published.date(), dataset_id=dataset.pk, object_count=999)
 
     response = Mock()

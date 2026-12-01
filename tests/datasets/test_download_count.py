@@ -2,29 +2,22 @@ import os
 from unittest import mock
 
 import pytest
-from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.settings import SPINTA_SERVER_URL
-from vitrina.structure.factories import MetadataFactory, ModelFactory, VersionFactory
+from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import Version
+from tests.structure.helpers import add_model_element
 
 
 def _setup_dynamic_resource_dataset() -> tuple[Dataset, Version]:
     dataset = DatasetFactory(metadata="TestModel")
     DatasetDistributionFactory(dataset=dataset, uapi_format=True)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="TestModel",
-        metadata_version=version,
-    )
+    add_model_element(version, "TestModel")
     return dataset, version
 
 

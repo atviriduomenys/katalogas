@@ -9,7 +9,8 @@ from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.views import CategoryStatsView
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.statistics.factories import DatasetStatsFactory, ModelDownloadStatsFactory
-from vitrina.structure.factories import MetadataFactory, ModelFactory, VersionFactory
+from vitrina.structure.factories import VersionFactory
+from tests.structure.helpers import add_model_element
 
 from tests.stats_utils import FROZEN_NOW, get_stats_context
 
@@ -175,8 +176,7 @@ def category_download_stats_data(db):
 
     def add_model(dataset, name, model_requests, model_objects):
         version = VersionFactory(dataset=dataset)
-        model = ModelFactory(metadata_version=version, dataset=dataset)
-        MetadataFactory(object=model, dataset=dataset, name=name)
+        add_model_element(version, name)
         ModelDownloadStatsFactory(model=name, model_requests=model_requests, model_objects=model_objects)
 
     add_model(ds_a1, "datasets/gov/dl/a1/Model1", 100, 1000)

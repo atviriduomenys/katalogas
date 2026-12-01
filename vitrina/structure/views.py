@@ -2360,6 +2360,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
     def has_permission(self):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
+    @transaction.atomic
     def form_valid(self, form):
         old_object = self.get_object()
         model = old_object.object if old_object is not None else None

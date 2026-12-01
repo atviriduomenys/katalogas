@@ -1,14 +1,12 @@
-from itertools import groupby
 from typing import Any
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
-from django.contrib.contenttypes.models import ContentType
 from django.core.handlers.wsgi import WSGIRequest
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import QuerySet
 from django.forms import modelformset_factory, BaseFormSet
 from django.http import HttpResponseRedirect
 from django.http.response import HttpResponseBase, HttpResponse, FileResponse
@@ -19,7 +17,6 @@ from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.generic import TemplateView
 
-from vitrina.datasets.models import Dataset
 from vitrina.orgs.models import Organization
 from vitrina.projects.models import Project
 from vitrina.smart_contracts import AgreementStatuses, AGREEMENT_STATUS_DESCRIPTIONS
@@ -36,7 +33,7 @@ from vitrina.smart_contracts.mixins import (
 )
 from vitrina.smart_contracts.models import Agreement, AgreementScope, AgreementFile
 from vitrina.users.models import User
-from vitrina.structure.models import Metadata
+from vitrina.structure.element_reads import current_header_names
 from vitrina.views import FormsetView
 from vitrina.smart_contracts.services import get_agreements
 from vitrina.smart_contracts.permissions import (
@@ -206,7 +203,7 @@ class AgreementCreateView(
         if not self.has_permission():
             return self.handle_no_permission()
 
-        if not self.get_dataset_metadata_by_organization:
+        if not self.dataset_names_by_organization:
             messages.error(
                 self.request,
                 _("Šis panaudojimo atvejis jau turi egzistuojančias sutartis."),
@@ -223,45 +220,30 @@ class AgreementCreateView(
         return super(PermissionRequiredMixin, self).dispatch(request, *args, **kwargs)
 
     @cached_property
-    def get_dataset_metadata_by_organization(self) -> dict[int, list[Metadata]]:
-        agreement_organization_ids = Agreement.objects.filter(project=self.project).values_list(
-            "assigner_id", flat=True
+    def dataset_names_by_organization(self) -> dict[int, list[str]]:
+        agreement_organization_ids = set(
+            Agreement.objects.filter(project=self.project).values_list("assigner_id", flat=True)
         )
-        dataset_metadata_query = Metadata.objects.filter(
-            content_type=ContentType.objects.get_for_model(Dataset),
-            object_id__in=(d.id for d in self.project.public_datasets),
-        ).exclude(
-            Q(dataset__organization_id__in=agreement_organization_ids) | Q(name="") | Q(name__isnull=True),
-        )
+        datasets = [d for d in self.project.public_datasets if d.organization_id not in agreement_organization_ids]
+        names = current_header_names(d.pk for d in datasets)
 
-        # Assign only one metadata for each dataset, in case there are more.
-        # There shouldn't be more, but DB schema allows it.
-        dataset_metadata = {}
-        for metadata in dataset_metadata_query:
-            dataset_metadata.setdefault(metadata.dataset_id, metadata)
-
-        sorted_dataset_metadata = sorted(dataset_metadata.values(), key=lambda m: m.dataset.organization_id)
-        metadata_by_organization = {
-            organization_id: list(organization_metadata)
-            for organization_id, organization_metadata in groupby(
-                sorted_dataset_metadata, lambda m: m.dataset.organization_id
-            )
-        }
-
-        return metadata_by_organization
+        # The datasets come ordered by organization, and each has the name of its current version (D-030).
+        names_by_organization: dict[int, list[str]] = {}
+        for dataset in datasets:
+            if name := names.get(dataset.pk):
+                names_by_organization.setdefault(dataset.organization_id, []).append(name)
+        return names_by_organization
 
     def get_formset(self) -> BaseFormSet:
         formset_kwargs = self.get_formset_kwargs()
-        dataset_metadata_by_organization = self.get_dataset_metadata_by_organization
+        dataset_names_by_organization = self.dataset_names_by_organization
 
         SmartContractFormset = modelformset_factory(Organization, form=SmartContractForm, extra=0)
-        organization_queryset = Organization.objects.filter(pk__in=dataset_metadata_by_organization.keys()).order_by(
-            "pk"
-        )
+        organization_queryset = Organization.objects.filter(pk__in=dataset_names_by_organization.keys()).order_by("pk")
         formset = SmartContractFormset(
             **formset_kwargs,
             queryset=organization_queryset,
-            form_kwargs={"dataset_metadata_by_organization": dataset_metadata_by_organization},
+            form_kwargs={"dataset_names_by_organization": dataset_names_by_organization},
         )
 
         return formset

@@ -22,7 +22,6 @@ from vitrina.smart_contracts.models import (
     Agreement,
 )
 from vitrina.smart_contracts.services import get_signers_from_adoc, validate_adoc, validate_signatures
-from vitrina.structure.models import Metadata
 from vitrina.users.models import User
 
 
@@ -39,23 +38,22 @@ class SmartContractForm(forms.ModelForm):
         fields = ("scopes",)
 
     def __init__(self, *args, **kwargs) -> None:
-        dataset_metadata_by_organization = kwargs.pop("dataset_metadata_by_organization", {})
+        dataset_names_by_organization = kwargs.pop("dataset_names_by_organization", {})
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
         self.helper.form_tag = False
 
         self.fields["scopes"].choices = self.create_scope_choices(
-            dataset_metadata_by_organization.get(self.instance.id, [])
+            dataset_names_by_organization.get(self.instance.id, [])
         )
 
     @staticmethod
-    def create_scope_choices(dataset_metadata: list[Metadata]) -> list[tuple[str, str]]:
+    def create_scope_choices(dataset_names: list[str]) -> list[tuple[str, str]]:
         choices = []
-        for metadata in dataset_metadata:
-            if not metadata.name:
+        for choice_name in dataset_names:
+            if not choice_name:
                 continue
 
-            choice_name = metadata.name
             choices.extend(
                 [
                     (f"uapi:/{choice_name}/:getall", f"uapi:/{choice_name}/:getall"),

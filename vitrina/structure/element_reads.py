@@ -357,6 +357,43 @@ def current_model_names(dataset_pks: Iterable[int]) -> list[str]:
     )
 
 
+def current_header_names(dataset_pks: Iterable[int]) -> dict[int, str]:
+    """The name of the header of the current version of each dataset among `dataset_pks` (D-030), by dataset id. Two queries."""
+    versions = current_version_ids(list(dataset_pks))
+    names = dict(
+        VersionElement.objects.filter(
+            version_id__in=list(versions.values()),
+            element_type=ContentType.objects.get_for_model(DatasetHeader),
+            current_id__isnull=False,
+        ).values_list("version_id", "name")
+    )
+    return {dataset_id: names[version_id] for dataset_id, version_id in versions.items() if version_id in names}
+
+
+def header_rows_named(name: str) -> models.QuerySet:
+    """The current header rows of the datasets named `name`, in every version (D-032), with their version."""
+    return VersionElement.objects.filter(
+        element_type=ContentType.objects.get_for_model(DatasetHeader),
+        current_id__isnull=False,
+        name=name,
+    ).select_related("version")
+
+
+def current_property_elements(dataset_pks: Iterable[int]) -> list[tuple[int, PropertyElement]]:
+    """The properties of the current version of each dataset among `dataset_pks` (D-030), with the dataset id."""
+    versions = current_version_ids(list(dataset_pks))
+    dataset_of = {version_id: dataset_id for dataset_id, version_id in versions.items()}
+    rows = list(
+        VersionElement.objects.filter(
+            version_id__in=list(versions.values()),
+            element_type=ContentType.objects.get_for_model(PropertyElement),
+            current_id__isnull=False,
+        ).values_list("version_id", "current_id")
+    )
+    elements = PropertyElement.objects.in_bulk([current_id for _, current_id in rows])
+    return [(dataset_of[version_id], elements[current_id]) for version_id, current_id in rows if current_id in elements]
+
+
 def dataset_model_rows(dataset) -> models.QuerySet:
     """The model rows of every version of `dataset` (current rows only), with their version."""
     return VersionElement.objects.filter(

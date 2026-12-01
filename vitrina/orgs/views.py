@@ -116,7 +116,7 @@ from vitrina.plans.models import Plan
 from vitrina.projects.models import Project
 from vitrina.projects.services import get_projects
 from vitrina.settings import SPINTA_SERVER_URL
-from vitrina.structure.models import Metadata
+from vitrina.structure.element_reads import header_rows_named
 from vitrina.structure.services import get_data_from_spinta
 from vitrina.uapi.models import AGENT_CODENAME_CONSTRAINT, Agent
 from vitrina.users.forms import RepresentativeRegisterForm
@@ -1763,9 +1763,7 @@ class OrganizationApiKeysDetailView(
                     dt.update({"enabled": s.enabled})
             if k != "set_meta_fields" and k != "(viskas)":
                 org = Organization.objects.filter(name=k)
-                target_dataset = Metadata.objects.filter(
-                    content_type=ContentType.objects.get_for_model(Dataset), name=k
-                )
+                target_dataset = header_rows_named(k)
                 if org:
                     ct = ContentType.objects.get_for_model(org.get())
                     dt.update(
@@ -1778,7 +1776,7 @@ class OrganizationApiKeysDetailView(
                     )
                 if target_dataset:
                     ct = ContentType.objects.get_for_model(Dataset)
-                    dataset = Dataset.objects.get(pk=target_dataset.get().dataset_id)
+                    dataset = Dataset.objects.get(pk=target_dataset.first().version.dataset_id)
                     dt.update(
                         {
                             "title": dataset.title,
@@ -2154,7 +2152,7 @@ class OrganizationApiKeysScopeCreateView(PermissionRequiredMixin, FormView):
             )
         else:
             target_org = Organization.objects.filter(name=scope_name)
-            metadata = Metadata.objects.filter(content_type=ContentType.objects.get_for_model(Dataset), name=scope_name)
+            headers = header_rows_named(scope_name)
             if target_org.exists():
                 if target_org.get().pk != self.organization.pk:
                     organization = target_org.get()
@@ -2180,8 +2178,8 @@ class OrganizationApiKeysScopeCreateView(PermissionRequiredMixin, FormView):
                     )
             else:
                 organization = self.organization
-            if metadata.exists():
-                dataset = Dataset.objects.filter(pk=metadata.get().dataset.pk).first()
+            if headers.exists():
+                dataset = Dataset.objects.filter(pk=headers.first().version.dataset_id).first()
 
         scope_list = []
         if form.cleaned_data.get("read"):

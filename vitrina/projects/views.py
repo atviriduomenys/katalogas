@@ -45,7 +45,7 @@ from vitrina.projects.models import Project, UseCaseClient, UseCaseClientScope
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.smart_contracts import AgreementStatuses
 from vitrina.smart_contracts.models import AgreementScope, Agreement, AgreementFile
-from vitrina.structure.models import Metadata, Property
+from vitrina.structure.element_reads import ACCESS_PUBLIC, access_level, current_header_names, current_property_elements
 from vitrina.tasks.models import Task
 from vitrina.views import HistoryView
 from vitrina.helpers import get_current_domain
@@ -440,18 +440,19 @@ class ProjectPermissionsCreateView(PermissionRequiredMixin, View):
         apikey = ApiKey.objects.filter(project_id=project_id).first()
         permissions = ["_getone", "_getall", "_search", "_changes"]
 
-        datasets = project.datasets.all()
-        metadata = Metadata.objects.filter(
-            content_type=ContentType.objects.get_for_model(Property),
-            dataset__in=datasets,
-            access=Metadata.PUBLIC,
-        )
+        datasets = {d.pk: d for d in project.datasets.all()}
+        properties = [
+            (dataset_id, prop)
+            for dataset_id, prop in current_property_elements(datasets)
+            if access_level(prop.access) == ACCESS_PUBLIC
+        ]
 
         if apikey:
             scopes = ApiScope.objects.filter(key=apikey)
             url = f"{get_current_domain(self.request)}/projects/{project_id}/permissions/{apikey.pk}"
-            for m in metadata:
-                code = m.name
+            for dataset_id, prop in properties:
+                code = prop.name
+                dataset = datasets[dataset_id]
                 for sc in scopes:
                     action = sc.scope.removeprefix("spinta_" + code)
                     if action in permissions:
@@ -460,15 +461,15 @@ class ProjectPermissionsCreateView(PermissionRequiredMixin, View):
                     for p in permissions:
                         ApiScope.objects.create(
                             key=apikey,
-                            dataset=m.dataset,
+                            dataset=dataset,
                             scope="spinta_" + code + p,
                             enabled=None,
                         )
                     Task.objects.create(
-                        title="Naujas duomenų leidimo prašymas rinkiniui: {}".format(m.dataset.title),
+                        title="Naujas duomenų leidimo prašymas rinkiniui: {}".format(dataset.title),
                         description=f"Portale prie duomenų rinkinio prašoma suteikti prieigą panaudojimo atvejui:"
                         f" {project.title}." + "<br/><a href=" + url + ">Peržiūrėti leidimus</a>.",
-                        organization=m.dataset.organization,
+                        organization=dataset.organization,
                         status=Task.CREATED,
                         type=Task.REQUEST,
                     )
@@ -495,14 +496,13 @@ class ProjectPermissionsCreateView(PermissionRequiredMixin, View):
                             project=self.project,
                         )
 
-                        datasets = self.project.datasets.all()
                         url = f"{get_current_domain(self.request)}/projects/{self.project.pk}/permissions/{new_key.pk}"
 
-                        for d in datasets:
-                            meta = d.metadata.first()
-                            if meta:
+                        names = current_header_names(datasets)
+                        for d in datasets.values():
+                            if d.pk in names:
                                 for p in permissions:
-                                    sc = "spinta_" + meta.name + p
+                                    sc = "spinta_" + names[d.pk] + p
                                     ApiScope.objects.create(key=new_key, dataset=d, scope=sc, enabled=None)
                                     scopes_to_post.append(sc)
                                 Task.objects.create(

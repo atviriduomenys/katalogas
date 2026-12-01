@@ -54,7 +54,7 @@ from vitrina.orgs.services import get_coordinators_count
 from vitrina.orgs.helpers import get_kind_choices, generate_dataset_prefix, validate_global_uniqueness
 from vitrina.plans.models import Plan
 from vitrina.structure.services import get_data_from_spinta
-from vitrina.structure.models import Metadata
+from vitrina.structure.element_reads import header_rows_named
 from vitrina.users.models import User
 
 
@@ -929,10 +929,7 @@ class ApiScopeForm(Form):
             else:
                 if scope != "(viskas)":
                     target_org = Organization.objects.filter(name=scope)
-                    target_dataset = Metadata.objects.filter(
-                        content_type=ContentType.objects.get_for_model(Dataset),
-                        name=scope,
-                    )
+                    target_dataset = header_rows_named(scope)
                     if not target_org.exists() and not target_dataset.exists():
                         self.add_error("scope", _("Objektas su tokia name reikšme neegzistuoja."))
         return self.cleaned_data

@@ -54,7 +54,7 @@ def test_scope_choices_are_the_names_of_the_latest_version(
 
     scopes = _scope_values(representative_app, project)
 
-    assert scopes == {f"uapi:/test/new{action}" for action in (":getall", ":search", ":select")}
+    assert scopes == {f"uapi:/test/new/{action}" for action in (":getall", ":search", ":select")}
 
 
 def test_no_agreement_form_for_a_dataset_with_only_a_legacy_row(

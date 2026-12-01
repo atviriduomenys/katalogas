@@ -31,6 +31,7 @@ from vitrina.templatetags import comment_tags
 from vitrina.users.factories import UserFactory
 
 backfill = importlib.import_module("vitrina.comments.migrations.0006_comment_element_link")
+base_backfill = importlib.import_module("vitrina.comments.migrations.0007_comment_base_element_link")
 
 LINKED_UUID = "5c1e0a8e-5555-4a6b-8f7a-000000000001"
 UNMATCHED_UUID = "5c1e0a8e-5555-4a6b-8f7a-000000000002"
@@ -143,7 +144,8 @@ def test_backfill_links_a_structure_comment_by_its_parent_model_uuid_and_positio
 
 
 @pytest.mark.django_db
-def test_backfill_links_a_base_comment_to_the_base_row_of_its_version():
+def test_0006_backfill_links_a_base_comment_to_the_base_row_of_its_version():
+    """The state after 0006 (D-054 step 3); 0007 links the comment to its StructureComment row (D-055)."""
     dataset = DatasetFactory()
     version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
     model = ModelFactory(metadata_version=version, dataset=dataset)
@@ -178,3 +180,81 @@ def test_backfill_links_a_base_comment_to_the_base_row_of_its_version():
     comment.refresh_from_db()
     assert comment.element_type == ContentType.objects.get_for_model(VersionElement)
     assert comment.element_id == row.pk
+
+
+def _legacy_base(dataset, version) -> Base:
+    """A model of `version` with its legacy base and the model's `Metadata` row (uuid MODEL_UUID)."""
+    model = ModelFactory(metadata_version=version, dataset=dataset)
+    base = BaseFactory(model=model, metadata_version=version)
+    model.base = base
+    model.save(update_fields=["base"])
+    MetadataFactory(
+        dataset=dataset,
+        uuid=MODEL_UUID,
+        content_type=ContentType.objects.get_for_model(Model),
+        object_id=model.pk,
+        metadata_version=version,
+    )
+    return base
+
+
+def _base_comment(dataset, version, base: Base) -> Comment:
+    """A `STRUCTURE` comment of the legacy base, with its `Metadata` row in `version` (order 1)."""
+    comment = Comment.objects.create(
+        user=UserFactory(),
+        type=Comment.STRUCTURE,
+        content_type=ContentType.objects.get_for_model(Base),
+        object_id=base.pk,
+        body="",
+    )
+    MetadataFactory(
+        dataset=dataset,
+        content_type=ContentType.objects.get_for_model(Comment),
+        object_id=comment.pk,
+        metadata_version=version,
+        order=1,
+    )
+    return comment
+
+
+@pytest.mark.django_db
+def test_backfill_links_a_base_comment_to_the_structure_comment_of_its_base_row():
+    """D-055: the link is the `StructureComment` row `comment_uuid(base row uuid, rank)`, not the base row."""
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    base = _legacy_base(dataset, version)
+    add_element(version, BaseElement.objects.create(uuid="b-1", name="Person", model_uuid=MODEL_UUID), "b-1")
+    row = add_element(
+        version,
+        StructureComment.objects.create(uuid=comment_uuid("b-1", 1), uri="u", prepare="p"),
+        comment_uuid("b-1", 1),
+    )
+    comment = _base_comment(dataset, version, base)
+
+    base_backfill.backfill_base_element_link(django_apps, None)
+
+    comment.refresh_from_db()
+    assert comment.element_type == ContentType.objects.get_for_model(VersionElement)
+    assert comment.element_id == row.pk
+    assert (comment.prepare, comment.uri) == ("p", "u")
+
+
+@pytest.mark.django_db
+def test_backfill_links_a_base_comment_to_the_second_base_row_when_the_first_has_no_structure_row():
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    base = _legacy_base(dataset, version)
+    add_element(version, BaseElement.objects.create(uuid="b-1", name="Person", model_uuid=MODEL_UUID), "b-1")
+    add_element(version, BaseElement.objects.create(uuid="b-2", name="Person", model_uuid=MODEL_UUID), "b-2")
+    row = add_element(
+        version,
+        StructureComment.objects.create(uuid=comment_uuid("b-2", 1), uri="u", prepare="p"),
+        comment_uuid("b-2", 1),
+    )
+    comment = _base_comment(dataset, version, base)
+
+    base_backfill.backfill_base_element_link(django_apps, None)
+
+    comment.refresh_from_db()
+    assert comment.element_id == row.pk
+    assert (comment.prepare, comment.uri) == ("p", "u")

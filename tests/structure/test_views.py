@@ -784,7 +784,7 @@ def test_private_comment_with_access(app: DjangoTestApp):
 
 @pytest.mark.django_db
 def test_property_page_lists_the_comment_of_its_element(app: DjangoTestApp):
-    """The comment is found through its element link alone (D-056): its legacy `Comment` link is removed here."""
+    """The comment is found through its element link alone (D-056): its legacy `Comment` link points to the dataset here."""
     app.set_user(UserFactory())
     manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -801,7 +801,7 @@ def test_property_page_lists_the_comment_of_its_element(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     version = create_structure_objects(structure)
-    Comment.objects.update(content_type=None, object_id=None)
+    Comment.objects.update(content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk)
 
     response = app.get(reverse("property-structure", args=[dataset.pk, version.pk, "Country", "id"]))
 
@@ -838,7 +838,7 @@ def test_model_page_lists_the_comment_under_its_own_base_row_only(app: DjangoTes
         ],
     )
     version = _import(dataset, csv)
-    Comment.objects.update(content_type=None, object_id=None)
+    Comment.objects.update(content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk)
 
     response = app.get(reverse("model-structure", args=[dataset.pk, version.pk, "ChildA"]))
 

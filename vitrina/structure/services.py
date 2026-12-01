@@ -31,7 +31,7 @@ from vitrina.comments.models import Comment
 from vitrina.datasets.form_helpers import UAPI_CONCEPT_CODE
 from vitrina.datasets.models import DatasetStructure, Dataset, DatasetRelation, DCATResourceSubclass, Relation
 from vitrina.datasets.structure import detect_read_errors, read
-from vitrina.helpers import none_to_string, get_encoding
+from vitrina.helpers import get_encoding
 from vitrina.orgs.services import (
     determine_user_role,
     MODEL_VISIBILITY_ACL,
@@ -47,7 +47,7 @@ from vitrina.structure.header import header_index, implied_header
 from vitrina.structure.helpers import get_type_repr, translation_map
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.element_reads import element_of  # noqa: F401 (re-exported)
-from vitrina.structure.element_reads import param_line_rows
+from vitrina.structure.element_reads import base_element, param_line_rows
 from vitrina.structure.models import (
     Metadata,
     Model,
@@ -76,7 +76,6 @@ from vitrina.structure.models import (
     StructureComment,
     Version,
     VersionStatus,
-    MetadataVersion,
     ModelScope,
     ServiceMember,
     VersionElement,
@@ -90,7 +89,8 @@ from spinta.cli.manifest import _read_and_return_manifest
 
 logger = logging.getLogger(__name__)
 
-MetadataCache = Dict[str, Metadata]
+# The element rows of a version by uuid (spec 6.2, D-017).
+MetadataCache = Dict[str, VersionElement]
 
 # The namespace of enum list uuids (spec 6.2). A list's uuid is its owner's uuid and its name, so it is the same in every
 # version. Migration 0039 copies it.
@@ -152,19 +152,17 @@ def _metadata_uuid_key(value) -> str:
 def _build_metadata_cache(
     dataset: Dataset,
     metadata_version: Version,
-    metadata_objects: List[Metadata] = None,
+    metadata_objects: Sequence[Any] | None = None,
 ) -> MetadataCache:
-    """
-    Fetch Metadata rows into a ``{uuid_str: Metadata}`` dict with the latest
-    MetadataVersion prefetched (DISTINCT ON metadata_id).
+    """The element rows of `metadata_version` by uuid, current or deleted (spec 6.2).
 
-    Returns ``{}`` for a brand-new version (no existing rows → all items go to the
-    create path).
+    `metadata_objects` limits the rows to the uuids of those objects (only their `uuid` is read). Returns ``{}`` for a
+    brand-new version (no existing rows, so every item goes to the create path).
     """
     if not metadata_version or not metadata_version.pk:
         return {}
 
-    qs = Metadata.objects.filter(dataset=dataset, metadata_version=metadata_version)
+    rows = VersionElement.objects.filter(version=metadata_version)
 
     if metadata_objects is not None:
         metadata_uuids = list(
@@ -172,36 +170,9 @@ def _build_metadata_cache(
         )
         if not metadata_uuids:
             return {}
-        qs = qs.filter(uuid__in=metadata_uuids)
+        rows = rows.filter(uuid__in=metadata_uuids)
 
-    return {
-        _metadata_uuid_key(m.uuid): m
-        for m in qs.prefetch_related(
-            Prefetch(
-                "metadataversion_set",
-                # Postgres DISTINCT ON — only the latest MetadataVersion per row.
-                queryset=MetadataVersion.objects.select_related("base__model", "status")
-                .only(
-                    "metadata_id",
-                    "name",
-                    "type",
-                    "required",
-                    "unique",
-                    "type_args",
-                    "ref",
-                    "source",
-                    "prepare",
-                    "level_given",
-                    "access",
-                    "base_id",
-                    "status_id",
-                )
-                .order_by("metadata_id", "-version__created")
-                .distinct("metadata_id"),
-                to_attr="_prefetched_metadataversions",
-            )
-        )
-    }
+    return {row.uuid: row for row in rows}
 
 
 @cache
@@ -1186,6 +1157,8 @@ def create_or_get_uapi_format():
 
 def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Version) -> None:
     ct = ContentType.objects.get_for_model(dataset)
+    header_type = ContentType.objects.get_for_model(DatasetHeader)
+    # The mirror rows of the headers, removed when a header is no longer imported (waits for 35-1-15).
     existing_metadata = list(
         Metadata.objects.filter(content_type=ct, object_id=dataset.pk, metadata_version=metadata_version)
     )
@@ -1213,31 +1186,28 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
         return
 
     manifest_names = list({manifest.name for _, manifest in to_process if manifest.name})
-    dataset_meta_uuid_by_name: dict[str, uuid.UUID] = {}
+    dataset_meta_uuid_by_name: dict[str, str] = {}
     if manifest_names:
-        for metadata in Metadata.objects.filter(
-            content_type=ct,
-            object_id=dataset.pk,
-            metadata_version=metadata_version,
+        for row in VersionElement.objects.filter(
+            version=metadata_version,
+            element_type=header_type,
+            current_id__isnull=False,
             name__in=manifest_names,
         ).only("uuid", "name"):
-            dataset_meta_uuid_by_name.setdefault(metadata.name, metadata.uuid)
+            dataset_meta_uuid_by_name.setdefault(row.name, row.uuid)
 
     # One query: names already claimed by another dataset (globally, not version-scoped).
-    conflict_by_name: dict[str, Metadata] = {}
+    conflict_by_name: dict[str, VersionElement] = {}
     if manifest_names:
-        for metadata in (
-            Metadata.objects.filter(
-                content_type=ct,
-                name__in=manifest_names,
-            )
-            .exclude(dataset=dataset)
+        for row in (
+            VersionElement.objects.filter(element_type=header_type, current_id__isnull=False, name__in=manifest_names)
+            .exclude(version__dataset=dataset)
             .order_by("pk")
-            .only("pk", "name", "uuid", "dataset_id")
+            .only("pk", "name", "uuid")
         ):
-            conflict_by_name.setdefault(metadata.name, metadata)
+            conflict_by_name.setdefault(row.name, row)
 
-    # One query to pre-fetch all existing Metadata for this dataset+version.
+    # One query for the element rows of this version, by uuid.
     metadata_cache = _build_metadata_cache(dataset, metadata_version)
 
     for order, meta in to_process:
@@ -1245,11 +1215,8 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
             metadata = conflict_by_name.get(meta.name)
         else:
             metadata = (
-                Metadata.objects.filter(
-                    content_type=ct,
-                    name=meta.name,
-                )
-                .exclude(dataset=dataset)
+                VersionElement.objects.filter(element_type=header_type, current_id__isnull=False, name=meta.name)
+                .exclude(version__dataset=dataset)
                 .first()
             )
         if metadata:
@@ -2449,29 +2416,8 @@ def _load_comments(
 
     existing_comment_ids = {comment.pk for comment in existing_comments if comment.pk}
 
-    # Use the full pre-built cache when available (passed from _load_datasets).
-    # Fall back to a targeted per-call query only when running standalone.
-    local_cache: MetadataCache
-    if metadata_cache is not None:
-        local_cache = metadata_cache
-    elif existing_comment_ids and any(comment.id for comment in comments):
-        local_cache = {
-            _metadata_uuid_key(metadata.uuid): metadata
-            for metadata in Metadata.objects.filter(
-                dataset=dataset,
-                content_type=ct,
-                object_id__in=list(existing_comment_ids),
-                metadata_version=metadata_version,
-            ).prefetch_related(
-                Prefetch(
-                    "metadataversion_set",
-                    queryset=MetadataVersion.objects.select_related("version").order_by("-version__created"),
-                    to_attr="_prefetched_metadataversions",
-                )
-            )
-        }
-    else:
-        local_cache = {}
+    # The element rows come from `_load_datasets`. A comment is written with no id, so its lookup is never reached.
+    local_cache: MetadataCache = metadata_cache if metadata_cache is not None else {}
 
     loaded_comments = []
     loaded_uuids: set[str] = set()
@@ -2599,6 +2545,86 @@ def _default_language() -> bool:
     return (get_language() or settings.LANGUAGE_CODE) == settings.LANGUAGE_CODE
 
 
+# The element table of each legacy object the import writes (spec 6.2). A row of another kind is not the object's row.
+_ELEMENT_OF_LEGACY: dict[type[models.Model], type[models.Model]] = {
+    Dataset: DatasetHeader,
+    Model: ModelElement,
+    Property: PropertyElement,
+    EnumItem: EnumItemElement,
+    ParamItem: ParamItemElement,
+    Prefix: PrefixElement,
+    ModelScope: ModelScopeElement,
+    Base: BaseElement,
+    DatasetDistribution: DistributionElement,
+    Comment: StructureComment,
+}
+
+
+def _existing_row(
+    version: Version, uuid_: str, obj: models.Model, metadata_cache: MetadataCache | None
+) -> VersionElement | None:
+    """The element row of `uuid_` in `version`, from the cache when it has the uuid. None for another element kind."""
+    key = _metadata_uuid_key(uuid_)
+    row = metadata_cache.get(key) if metadata_cache else None
+    if row is None:
+        row = VersionElement.objects.filter(version=version, uuid=key).first()
+    element = _ELEMENT_OF_LEGACY.get(type(obj))
+    if row is None or (element is not None and row.element_type_id != ContentType.objects.get_for_model(element).pk):
+        return None
+    return row
+
+
+def _mirror_metadata(dataset: Dataset, version: Version, uuid_: str, obj: models.Model) -> Metadata | None:
+    """The `Metadata` row that mirrors the legacy object `obj` of the element `uuid_` (spec 6.9, D-017).
+
+    Its `object_id` is the link to the legacy row, which no element row holds. Only the update branch reads it.
+    """
+    return Metadata.objects.filter(
+        uuid=uuid_, content_type=ContentType.objects.get_for_model(obj), dataset=dataset, metadata_version=version
+    ).first()
+
+
+def _changed_from(row: VersionElement, obj_meta: struct.Metadata, obj: models.Model, version: Version) -> bool:
+    """True when the manifest row changes a value the element row holds (the `draft` flag of the mirror, spec 6.3).
+
+    A deleted row counts as a change. The values are those the forms show, as `_get_access` and the codename give them.
+    """
+    if row.current_id is None:
+        return True
+    child = row.current
+    status = _get_status(obj_meta.status)
+    status_code = status.codename if status else ""
+    access = _get_access(_parse_access(obj_meta.access))
+    if isinstance(obj, Dataset):
+        return child.name != obj_meta.name
+    if isinstance(obj, Model):
+        base = base_element(version, row.uuid)
+        base_name = obj_meta.base.name if getattr(obj_meta, "base", None) else ""
+        return (
+            child.name != obj_meta.name
+            or child.ref != (obj_meta.ref or "")
+            or child.level_given != obj_meta.level_given
+            or child.status != status_code
+            or (base.name if base else "") != base_name
+        )
+    if isinstance(obj, Property):
+        type_args = ", ".join(obj_meta.type_args) if getattr(obj_meta, "type_args", None) else ""
+        return (
+            child.name != obj_meta.name
+            or child.type != (getattr(obj_meta, "type", "") or "")
+            or child.status != status_code
+            or child.required != bool(obj_meta.required)
+            or child.unique != bool(obj_meta.unique)
+            or child.type_args != type_args
+            or child.ref != (obj_meta.ref or "")
+            or child.level_given != obj_meta.level_given
+            or child.access != access
+        )
+    if isinstance(obj, EnumItem):
+        return child.prepare != (obj_meta.prepare or "") or child.source != (obj_meta.source or "")
+    return False
+
+
 def _create_or_update_metadata(
     dataset: Dataset,
     obj_meta: struct.Metadata,
@@ -2609,103 +2635,14 @@ def _create_or_update_metadata(
 ) -> Tuple[models.Model, struct.Metadata]:
     if metadata_version is not None:
         _ensure_draft(metadata_version)
-    metadata = None
-    if obj_meta.id:
-        if metadata_cache:
-            metadata = metadata_cache.get(_metadata_uuid_key(obj_meta.id))
-        if not metadata:
-            ct = ContentType.objects.get_for_model(obj)
-            metadata = (
-                Metadata.objects.filter(
-                    uuid=_metadata_uuid_key(obj_meta.id),
-                    content_type=ct,
-                    dataset=dataset,
-                    metadata_version=metadata_version,
-                )
-                .prefetch_related(
-                    Prefetch(
-                        "metadataversion_set",
-                        # Latest-only + slim columns (see _build_metadata_cache).
-                        queryset=MetadataVersion.objects.select_related("base__model", "status")
-                        .only(
-                            "metadata_id",
-                            "name",
-                            "type",
-                            "required",
-                            "unique",
-                            "type_args",
-                            "ref",
-                            "source",
-                            "prepare",
-                            "level_given",
-                            "access",
-                            "base_id",
-                            "status_id",
-                        )
-                        .order_by("metadata_id", "-version__created")
-                        .distinct("metadata_id"),
-                        to_attr="_prefetched_metadataversions",
-                    )
-                )
-                .first()
-            )
+    row = _existing_row(metadata_version, obj_meta.id, obj, metadata_cache) if obj_meta.id else None
+    metadata = _mirror_metadata(dataset, metadata_version, row.uuid, obj) if row is not None else None
     if metadata:
-        # Avoid GenericForeignKey resolution (metadata.object) which triggers extra SELECTs.
-        metadata_ct_id = metadata.content_type_id
-        dataset_ct_id = ContentType.objects.get_for_model(Dataset).pk
-        model_ct_id = ContentType.objects.get_for_model(Model).pk
-        property_ct_id = ContentType.objects.get_for_model(Property).pk
-        enum_item_ct_id = ContentType.objects.get_for_model(EnumItem).pk
-
         type_args = ", ".join(obj_meta.type_args) if hasattr(obj_meta, "type_args") and obj_meta.type_args else None
         access = _parse_access(obj_meta.access)
         visibility = _parse_visibility(obj_meta.visibility)
         status = _get_status(obj_meta.status)
-        prefetched_versions = getattr(metadata, "_prefetched_metadataversions", None)
-        if latest_version := (prefetched_versions[0] if prefetched_versions else None):
-            if (
-                (metadata_ct_id == dataset_ct_id and latest_version.name != obj_meta.name)
-                or (
-                    metadata_ct_id == model_ct_id
-                    and (
-                        latest_version.name != obj_meta.name
-                        or none_to_string(latest_version.ref) != none_to_string(obj_meta.ref)
-                        or latest_version.level_given != obj_meta.level_given
-                        or latest_version.status != status
-                        or (
-                            latest_version.base
-                            and obj_meta.base
-                            and latest_version.base.model.full_name != obj_meta.base.name
-                        )
-                        or (not latest_version.base and obj_meta.base)
-                        or (latest_version.base and not obj_meta.base)
-                    )
-                )
-                or (
-                    metadata_ct_id == property_ct_id
-                    and (
-                        latest_version.name != obj_meta.name
-                        or latest_version.type != obj_meta.type
-                        or latest_version.status != status
-                        or latest_version.required != obj_meta.required
-                        or latest_version.unique != obj_meta.unique
-                        or latest_version.type_args != type_args
-                        or none_to_string(latest_version.ref) != none_to_string(obj_meta.ref)
-                        or latest_version.level_given != obj_meta.level_given
-                        or latest_version.access != access
-                    )
-                )
-                or (
-                    metadata_ct_id == enum_item_ct_id
-                    and (
-                        none_to_string(latest_version.prepare) != none_to_string(obj_meta.prepare)
-                        or none_to_string(latest_version.source) != none_to_string(obj_meta.source)
-                    )
-                )
-            ):
-                metadata.draft = True
-            else:
-                metadata.draft = False
+        metadata.draft = _changed_from(row, obj_meta, obj, metadata_version)
 
         metadata.uuid = _metadata_uuid_key(obj_meta.id) if obj_meta.id else metadata.uuid
         metadata.name = obj_meta.name if hasattr(obj_meta, "name") else ""

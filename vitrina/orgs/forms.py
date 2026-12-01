@@ -28,6 +28,8 @@ from django.forms import (
     DateInput,
     Textarea,
     CheckboxInput,
+    CheckboxSelectMultiple,
+    MultipleChoiceField,
     RegexField,
     TextInput,
 )
@@ -1307,9 +1309,15 @@ class ContactUpdateForm(BaseContactForm):
 
 
 class WhitelistedCodeNameInlineForm(ModelForm):
+    allowed_where = MultipleChoiceField(
+        choices=WhitelistedCodeName.ALLOWED_WHERE_CHOICES,
+        widget=CheckboxSelectMultiple,
+        label=_("Leidžiama naudoti"),
+    )
+
     class Meta:
         model = WhitelistedCodeName
-        fields = ["code_name"]
+        fields = ["code_name", "allowed_where"]
         widgets = {"code_name": TextInput(attrs={"placeholder": "datasets/{form}/{org}/"})}
 
     def clean_code_name(self) -> str:

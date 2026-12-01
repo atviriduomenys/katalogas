@@ -168,3 +168,14 @@ def test_response_change_flash_message_escapes_user_name():
     assert messages, "Expected a flash message"
     assert xss_payload not in messages[0]
     assert escape(xss_payload) in messages[0]
+
+
+@pytest.mark.django_db
+def test_admin_organization_change_shows_the_allowed_where_field(app: DjangoTestApp):
+    admin = User.objects.create_superuser(email="admin@gmail.com", password="test123")
+    organization = OrganizationFactory()
+    app.set_user(admin)
+
+    resp = app.get(reverse("admin:vitrina_orgs_organization_change", args=[organization.pk]))
+
+    assert 'name="whitelisted_code_names-0-allowed_where"' in resp.text

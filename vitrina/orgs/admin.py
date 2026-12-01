@@ -55,7 +55,7 @@ class WhitelistedCodeNameInline(admin.TabularInline):
     model = WhitelistedCodeName
     form = WhitelistedCodeNameInlineForm
     extra = 1
-    fields = ["code_name"]
+    fields = ["code_name", "allowed_where"]
     verbose_name = _("Leistinas kodinis pavadinimas")
     verbose_name_plural = _("Leistini kodiniai pavadinimai")
 

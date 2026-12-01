@@ -113,3 +113,54 @@ class TestMatchNamePrefix:
     )
     def test_match_prefix(self, name: str | None, all_prefixes: list[str], result: str | None):
         assert match_name_prefix(name, all_prefixes) == result
+
+
+class TestGetNamePrefixesByAllowedWhere:
+    def test_vocab_returns_only_vocab_codes_and_no_main_prefix(self):
+        organization = OrganizationFactory(name="datasets/gov/test")
+        WhitelistedCodeName.objects.filter(organization=organization).delete()
+        WhitelistedCodeNameFactory(organization=organization, code_name="locn", allowed_where=["vocab"])
+        WhitelistedCodeNameFactory(organization=organization, code_name="datasets/gov/test/x/")
+
+        main, whitelisted = get_name_prefixes(organization, None, allowed_where="vocab")
+
+        assert main == ""
+        assert whitelisted == ["locn"]
+
+    def test_is_returns_only_is_codes_and_no_main_prefix(self):
+        organization = OrganizationFactory(name="datasets/gov/test")
+        WhitelistedCodeName.objects.filter(organization=organization).delete()
+        WhitelistedCodeNameFactory(organization=organization, code_name="addresses", allowed_where=["is"])
+        WhitelistedCodeNameFactory(organization=organization, code_name="locn", allowed_where=["vocab"])
+
+        main, whitelisted = get_name_prefixes(organization, None, allowed_where="is")
+
+        assert main == ""
+        assert whitelisted == ["addresses"]
+
+    def test_dataset_excludes_vocab_and_is_rows(self):
+        organization = OrganizationFactory(name="datasets/gov/test")
+        WhitelistedCodeName.objects.filter(organization=organization).delete()
+        WhitelistedCodeNameFactory(organization=organization, code_name="locn", allowed_where=["vocab"])
+        WhitelistedCodeNameFactory(organization=organization, code_name="addresses", allowed_where=["is"])
+        WhitelistedCodeNameFactory(organization=organization, code_name="test/codename/", allowed_where=["dataset"])
+
+        main, whitelisted = get_name_prefixes(organization, None)
+
+        assert main == "datasets/gov/test"
+        assert whitelisted == ["test/codename/"]
+
+    def test_row_allowing_vocab_and_dataset_is_in_both_lists(self):
+        organization = OrganizationFactory(name="datasets/gov/test")
+        WhitelistedCodeName.objects.filter(organization=organization).delete()
+        WhitelistedCodeNameFactory(organization=organization, code_name="locn", allowed_where=["vocab", "dataset"])
+
+        assert get_name_prefixes(organization, None, allowed_where="vocab") == ("", ["locn"])
+        assert get_name_prefixes(organization, None) == ("datasets/gov/test", ["locn"])
+
+    def test_organization_name_is_never_returned_for_vocab_or_is(self):
+        organization = OrganizationFactory(name="datasets/gov/test")
+        WhitelistedCodeName.objects.filter(organization=organization).delete()
+
+        assert get_name_prefixes(organization, None, allowed_where="vocab") == ("", [])
+        assert get_name_prefixes(organization, None, allowed_where="is") == ("", [])

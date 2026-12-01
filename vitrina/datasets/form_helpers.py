@@ -10,7 +10,7 @@ from vitrina.classifiers.models import Concept
 from vitrina.datasets.helpers import get_name_prefixes, match_name_prefix
 from vitrina.datasets.models import Dataset, Contact
 from vitrina.identifiers.models import Agency
-from vitrina.orgs.models import Organization
+from vitrina.orgs.models import Organization, WhitelistedCodeName
 from vitrina.resources.models import Format
 from vitrina.structure.element_reads import header_element
 from vitrina.structure.models import DatasetHeader, VersionElement
@@ -33,8 +33,46 @@ def _current_name(dataset: Dataset) -> str:
     return header.name if header else ""
 
 
-def validate_dataset_name(name: str | None, dataset: Dataset | None, organization: Organization) -> None:
+def _validate_vocab_name(name: str, dataset: Dataset | None, organization: Organization | None) -> None:
+    _main, vocab_names = get_name_prefixes(organization, dataset, allowed_where=WhitelistedCodeName.VOCAB)
+    if not vocab_names:
+        raise ValidationError(_("Organizacija neturi leistinų žodynų kodinių pavadinimų."))
+    if name not in vocab_names:
+        raise ValidationError(
+            _("Kodinis APROF pavadinimas turi būti vienas iš leistinų žodynų kodinių pavadinimų: „%(whitelisted)s“.")
+            % {"whitelisted": ", ".join(vocab_names)}
+        )
+
+
+def _validate_dataset_prefix(name: str, dataset: Dataset | None, organization: Organization | None) -> None:
+    main_prefix, whitelisted = get_name_prefixes(organization, dataset)
+    matched_prefix = match_name_prefix(name, [main_prefix] + whitelisted)
+    if not matched_prefix:
+        if whitelisted:
+            message = _(
+                "Kodinis pavadinimas turi prasidėti nuo „%(expected)s“ arba vieno iš leidžiamų "
+                "kodinio pavadinimo pradžių: „%(whitelisted)s“."
+            ) % {"expected": main_prefix, "whitelisted": ", ".join(whitelisted)}
+        else:
+            message = _("Kodinis pavadinimas turi prasidėti nuo „%(expected)s“.") % {"expected": main_prefix}
+
+        raise ValidationError(message)
+    suffix = name[len(matched_prefix) :]
+
+    if not suffix:
+        raise ValidationError(_("Po „%(prefix)s“ turi būti bent vienas simbolis.") % {"prefix": matched_prefix})
+
+
+def validate_dataset_name(
+    name: str | None,
+    dataset: Dataset | None,
+    organization: Organization,
+    kind: str = WhitelistedCodeName.DATASET,
+) -> None:
+    """`kind` is `dataset` (dataset prefixes, D-062) or `vocab` (exact APROF name, D-062)."""
     has_pk = bool(dataset and dataset.pk)
+    if kind not in (WhitelistedCodeName.DATASET, WhitelistedCodeName.VOCAB):
+        raise ValueError(f"Unknown dataset name kind: {kind}")
 
     if name:
         if not name.isascii():
@@ -43,22 +81,10 @@ def validate_dataset_name(name: str | None, dataset: Dataset | None, organizatio
         if any(ch.isupper() for ch in name):
             raise ValidationError(_("Kodiniame pavadinime gali būti naudojamos tik mažosios raidės."))
 
-        main_prefix, whitelisted = get_name_prefixes(organization, dataset)
-        matched_prefix = match_name_prefix(name, [main_prefix] + whitelisted)
-        if not matched_prefix:
-            if whitelisted:
-                message = _(
-                    "Kodinis pavadinimas turi prasidėti nuo „%(expected)s“ arba vieno iš leidžiamų "
-                    "kodinio pavadinimo pradžių: „%(whitelisted)s“."
-                ) % {"expected": main_prefix, "whitelisted": ", ".join(whitelisted)}
-            else:
-                message = _("Kodinis pavadinimas turi prasidėti nuo „%(expected)s“.") % {"expected": main_prefix}
-
-            raise ValidationError(message)
-        suffix = name[len(matched_prefix) :]
-
-        if not suffix:
-            raise ValidationError(_("Po „%(prefix)s“ turi būti bent vienas simbolis.") % {"prefix": matched_prefix})
+        if kind == WhitelistedCodeName.VOCAB:
+            _validate_vocab_name(name, dataset, organization)
+        else:
+            _validate_dataset_prefix(name, dataset, organization)
 
         # Every header row of this dataset is its own, in all versions (D-032).
         headers = VersionElement.objects.filter(

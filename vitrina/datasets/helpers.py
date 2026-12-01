@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.http import HttpRequest
 from slugify import slugify
 
-from vitrina.orgs.models import Organization, Representative
+from vitrina.orgs.models import Organization, Representative, WhitelistedCodeName
 from vitrina.datasets.models import Dataset
 from vitrina.structure.models import DatasetHeader, VersionElement
 
@@ -95,32 +95,37 @@ def generate_unique_dataset_name(organization: Organization, dataset: Dataset) -
 def get_name_prefixes(
     organization: Organization | None,
     dataset_instance: Dataset | None = None,
+    allowed_where: str = WhitelistedCodeName.DATASET,
 ) -> tuple[str, list[str]]:
     resolved_organization = organization or (dataset_instance.organization if dataset_instance else None)
-    whitelisted = getattr(resolved_organization, "whitelisted_names", [])
-    main_prefix = getattr(resolved_organization, "name", "")
+    if not resolved_organization:
+        return "", []
+    if allowed_where != WhitelistedCodeName.DATASET:
+        return "", resolved_organization.whitelisted_names_allowing(allowed_where)
 
-    if resolved_organization:
-        representatives = Representative.objects.filter(
-            (Q(organization=resolved_organization) | Q(user__organization=resolved_organization))
-            & Q(role=Representative.OPEN_DATA_PUBLISHER)
-        )
-        dataset_ct = ContentType.objects.get_for_model(Dataset)
-        organization_ct = ContentType.objects.get_for_model(resolved_organization)
-        for rep in representatives:
-            if (
-                rep.content_type == dataset_ct
-                and rep.content_object.organization
-                and rep.content_object.organization.name
-                and rep.content_object.organization.name not in whitelisted
-            ):
-                whitelisted.append(rep.content_object.organization.name)
-            elif (
-                rep.content_type == organization_ct
-                and rep.content_object.name
-                and rep.content_object.name not in whitelisted
-            ):
-                whitelisted.append(rep.content_object.name)
+    whitelisted = resolved_organization.whitelisted_names_allowing(WhitelistedCodeName.DATASET)
+    main_prefix = resolved_organization.name
+
+    representatives = Representative.objects.filter(
+        (Q(organization=resolved_organization) | Q(user__organization=resolved_organization))
+        & Q(role=Representative.OPEN_DATA_PUBLISHER)
+    )
+    dataset_ct = ContentType.objects.get_for_model(Dataset)
+    organization_ct = ContentType.objects.get_for_model(resolved_organization)
+    for rep in representatives:
+        if (
+            rep.content_type == dataset_ct
+            and rep.content_object.organization
+            and rep.content_object.organization.name
+            and rep.content_object.organization.name not in whitelisted
+        ):
+            whitelisted.append(rep.content_object.organization.name)
+        elif (
+            rep.content_type == organization_ct
+            and rep.content_object.name
+            and rep.content_object.name not in whitelisted
+        ):
+            whitelisted.append(rep.content_object.name)
 
     return main_prefix, whitelisted
 

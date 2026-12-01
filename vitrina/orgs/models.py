@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
+from django.contrib.postgres.fields import ArrayField
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.urls import reverse
@@ -142,6 +143,13 @@ class Organization(MP_Node):
     @property
     def whitelisted_names(self) -> list[str]:
         return [whitelisted_code.code_name for whitelisted_code in self.whitelisted_code_names.all()]
+
+    def whitelisted_names_allowing(self, allowed_where: str) -> list[str]:
+        return list(
+            self.whitelisted_code_names.filter(allowed_where__contains=[allowed_where]).values_list(
+                "code_name", flat=True
+            )
+        )
 
 
 class PublisherOrganization(Organization):
@@ -356,7 +364,20 @@ class Template(models.Model):
         return self.document.name
 
 
+def default_allowed_where() -> list[str]:
+    return [WhitelistedCodeName.DATASET]
+
+
 class WhitelistedCodeName(models.Model):
+    VOCAB = "vocab"
+    IS = "is"
+    DATASET = "dataset"
+    ALLOWED_WHERE_CHOICES = [
+        (VOCAB, _("Žodynas")),
+        (IS, _("Informacinė sistema")),
+        (DATASET, _("Duomenų rinkinys")),
+    ]
+
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
@@ -368,6 +389,14 @@ class WhitelistedCodeName(models.Model):
         unique=True,
         verbose_name=_("Kodinis pavadinimas"),
         help_text=_("Unikalus kodinis pavadinimas, kurį galima naudoti kuriant duomenų išteklius."),
+    )
+    allowed_where = ArrayField(
+        models.CharField(max_length=10, choices=ALLOWED_WHERE_CHOICES),
+        default=default_allowed_where,
+        verbose_name=_("Leidžiama naudoti"),
+        help_text=_(
+            "Kur galima naudoti šį kodinį pavadinimą: žodynas (APROF), informacinė sistema ar duomenų rinkinys."
+        ),
     )
 
     class Meta:

@@ -334,3 +334,50 @@ class TestGetDocumentFieldTitleXSS:
 
         assert xss_payload not in str(result)
         assert escape(xss_payload) in str(result)
+
+
+@pytest.mark.django_db
+def test_whitelisted_code_name_inline_form_saves_the_allowed_where_list():
+    from vitrina.orgs.forms import WhitelistedCodeNameInlineForm
+    from vitrina.orgs.models import WhitelistedCodeName
+
+    organization = OrganizationFactory()
+    instance = WhitelistedCodeName(organization=organization)
+    form = WhitelistedCodeNameInlineForm(
+        data={"code_name": "locn", "allowed_where": ["vocab", "dataset"]},
+        instance=instance,
+    )
+
+    assert form.is_valid(), form.errors
+    assert form.save(commit=False).allowed_where == ["vocab", "dataset"]
+
+
+@pytest.mark.django_db
+def test_whitelisted_code_name_inline_form_requires_an_allowed_where_value():
+    from vitrina.orgs.forms import WhitelistedCodeNameInlineForm
+    from vitrina.orgs.models import WhitelistedCodeName
+
+    organization = OrganizationFactory()
+    form = WhitelistedCodeNameInlineForm(
+        data={"code_name": "locn"},
+        instance=WhitelistedCodeName(organization=organization),
+    )
+
+    assert not form.is_valid()
+    assert "allowed_where" in form.errors
+
+
+@pytest.mark.django_db
+def test_whitelisted_code_name_inline_form_refuses_a_code_another_organization_has():
+    from vitrina.orgs.factories import WhitelistedCodeNameFactory
+    from vitrina.orgs.forms import WhitelistedCodeNameInlineForm
+    from vitrina.orgs.models import WhitelistedCodeName
+
+    WhitelistedCodeNameFactory(organization=OrganizationFactory(), code_name="locn", allowed_where=["vocab"])
+    form = WhitelistedCodeNameInlineForm(
+        data={"code_name": "locn", "allowed_where": ["vocab"]},
+        instance=WhitelistedCodeName(organization=OrganizationFactory()),
+    )
+
+    assert not form.is_valid()
+    assert "code_name" in form.errors

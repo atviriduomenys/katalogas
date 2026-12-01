@@ -2,8 +2,8 @@ import pytest
 from django.contrib.contenttypes.models import ContentType
 
 from vitrina.datasets.factories import DatasetFactory
-from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
-from vitrina.orgs.models import Representative
+from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory, WhitelistedCodeNameFactory
+from vitrina.orgs.models import Representative, WhitelistedCodeName
 from vitrina.users.factories import UserFactory
 
 
@@ -158,3 +158,36 @@ def test_non_representative_cannot_update():
     )
 
     assert target_rep.can_be_updated_by(user) is False
+
+
+def _organization_without_codes():
+    organization = OrganizationFactory()
+    organization.whitelisted_code_names.all().delete()
+    return organization
+
+
+@pytest.mark.django_db
+def test_whitelisted_code_name_allows_dataset_by_default():
+    organization = _organization_without_codes()
+    code = WhitelistedCodeNameFactory(organization=organization, code_name="datasets/gov/new/")
+
+    assert code.allowed_where == [WhitelistedCodeName.DATASET]
+
+
+@pytest.mark.django_db
+def test_whitelisted_names_allowing_returns_only_rows_that_allow_the_value():
+    organization = _organization_without_codes()
+    WhitelistedCodeNameFactory(organization=organization, code_name="datasets/gov/new/")
+    WhitelistedCodeNameFactory(organization=organization, code_name="locn", allowed_where=[WhitelistedCodeName.VOCAB])
+    WhitelistedCodeNameFactory(
+        organization=organization,
+        code_name="addresses",
+        allowed_where=[WhitelistedCodeName.IS, WhitelistedCodeName.DATASET],
+    )
+
+    assert organization.whitelisted_names_allowing(WhitelistedCodeName.VOCAB) == ["locn"]
+    assert organization.whitelisted_names_allowing(WhitelistedCodeName.IS) == ["addresses"]
+    assert set(organization.whitelisted_names_allowing(WhitelistedCodeName.DATASET)) == {
+        "datasets/gov/new/",
+        "addresses",
+    }

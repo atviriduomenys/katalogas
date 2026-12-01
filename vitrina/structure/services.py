@@ -4544,18 +4544,15 @@ def _generate_mermaid_model_click_links(dataset: Dataset, version: Version) -> s
     base_url = f"{settings.META_SITE_PROTOCOL}://{settings.META_SITE_DOMAIN}"
     click_lines = [_model_click_line(model.name, dataset.pk, version.pk, base_url) for model in model_elements(version)]
 
-    # Dependent models: the legacy view `dsa_model_dependencies` gives legacy ids only, until task 36 (D-060).
-    child_ids = {dependent["child_model_id"] for dependent in dataset.get_dependent_models(version=version)}
-    child_ids.discard(None)
-    if child_ids:
-        children = (
-            Model.objects.filter(pk__in=child_ids)
-            .select_related("dataset", "metadata_version")
-            .prefetch_related("metadata")
-        )
-        click_lines.extend(
-            _model_click_line(child.full_name, child.dataset_id, child.metadata_version_id, base_url)
-            for child in children
+    seen: set[str] = set()
+    for dependent in dataset.get_dependent_models(version=version):
+        if dependent["child_element_uuid"] in seen:
+            continue
+        seen.add(dependent["child_element_uuid"])
+        click_lines.append(
+            _model_click_line(
+                dependent["child_full_name"], dependent["child_dataset_id"], dependent["child_version_id"], base_url
+            )
         )
 
     return "\n".join(click_lines)

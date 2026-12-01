@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 
 import requests
-from django.core.exceptions import FieldDoesNotExist
+from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db.models import Exists, F, Max, OuterRef, Q, Prefetch, QuerySet
 from parler.models import TranslatableModel
 from pyproj import Transformer
@@ -2656,6 +2656,13 @@ def _link_resource_distributions(
             distribution_by_uuid.setdefault(distribution.element_uuid, distribution)
 
     loaded_element_uuids: set[str] = set()
+    # The distributions of the version before this import, and the ones that hold a model now (D-029).
+    pre_existing = set(
+        DatasetDistribution.objects.filter(dataset=dataset, metadata_version=metadata_version).values_list(
+            "element_uuid", flat=True
+        )
+    )
+    released_candidates = _model_holders(metadata_version) & pre_existing
 
     distribution_comments_by_object_id: dict[int, list[Comment]] = {}
     existing_distribution_ids = {distribution.pk for distribution in distribution_by_uuid.values()}
@@ -2742,7 +2749,34 @@ def _link_resource_distributions(
         if resource_meta.errors:
             _create_errors(resource_meta.errors, dataset.current_structure)
 
+    _release_distributions(dataset, metadata_version, released_candidates - _model_holders(metadata_version))
     _remove_stale_distribution_rows(dataset, metadata_version, loaded_element_uuids)
+
+
+def _model_holders(version: Version) -> set[str]:
+    """The uuids of the resources that hold a model of `version` (the model rows' `distribution_uuid`, spec 6.2)."""
+    rows = _current_rows(version, ModelElement, ModelElement.objects.all())
+    children = ModelElement.objects.in_bulk([row.current_id for row in rows])
+    return {
+        children[row.current_id].distribution_uuid
+        for row in rows
+        if row.current_id in children and children[row.current_id].distribution_uuid
+    }
+
+
+def _release_distributions(dataset: Dataset, version: Version, element_uuids: set[str]) -> None:
+    """Takes the distributions `element_uuids` of the dataset out of `version`: no model holds them now (D-029).
+
+    The same writes as `delete_resource_metadata_if_has_no_models`, without reading the legacy `Model` rows.
+    """
+    if not element_uuids:
+        return
+    for distribution in DatasetDistribution.objects.filter(
+        dataset=dataset, metadata_version=version, element_uuid__in=element_uuids
+    ):
+        distribution.metadata_version = None
+        distribution.save(update_fields=["metadata_version"])
+        distribution.metadata.all().delete()
 
 
 def _load_distribution_element(
@@ -2857,23 +2891,23 @@ def _link_models_to_distribution(
     *,
     legacy_models: dict[str, int],
 ):
-    """Link the models of the resource to the given distribution (spec 6.2).
+    """Link the models of the resource to the given distribution (spec 6.2, D-029).
 
-    The legacy pk of each model is the one `_load_models` wrote (`legacy_models`), so no `Metadata` is read.
+    The legacy pk of each model is the one `_load_models` wrote (`legacy_models`). The FK is written by pk, with no read.
+    A UAPI distribution takes no model (the rule of `Model.save`).
     """
     pk_by_uuid = {}
     for model_meta in meta_with_models.models.values():
         if model_meta.id and (pk := legacy_models.get(_metadata_uuid_key(model_meta.id))):
             pk_by_uuid[_metadata_uuid_key(model_meta.id)] = pk
-    models_by_pk = Model.objects.in_bulk(list(pk_by_uuid.values())) if pk_by_uuid else {}
+    if pk_by_uuid and distribution.format and distribution.format.extension == "UAPI":
+        raise ValidationError(_("Negalima priskirti Saugyklos API pateikties. Pasirinkite kitą pateiktį."))
 
     for uuid_, pk in pk_by_uuid.items():
-        if model := models_by_pk.get(pk):
-            model.distribution = distribution
-            model.save(update_fields=["distribution"])
-            # A model with no row in the version (its errors) has none to write.
-            if VersionElement.objects.filter(version=metadata_version, uuid=uuid_).exists():
-                edit_element(metadata_version, uuid_, {"distribution_uuid": distribution_uuid})
+        Model.objects.filter(pk=pk).update(distribution=distribution)
+        # A model with no row in the version (its errors) has none to write.
+        if VersionElement.objects.filter(version=metadata_version, uuid=uuid_).exists():
+            edit_element(metadata_version, uuid_, {"distribution_uuid": distribution_uuid})
 
 
 def _link_models(

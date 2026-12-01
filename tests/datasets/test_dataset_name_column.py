@@ -162,18 +162,17 @@ def test_dcat_edit_sets_the_column_and_the_first_metadata_name(app: DjangoTestAp
 
 
 def test_backfill_copies_the_first_metadata_name_of_each_dataset():
+    model_row = MetadataFactory(
+        content_type=ContentType.objects.get_for_model(Model), object_id=0, name="backfill/model"
+    )
     named = DatasetFactory(metadata="backfill/first")
+    # A model row of the dataset's pk, older than its dataset row, must not be the catalogue name.
+    Metadata.objects.filter(pk=model_row.pk).update(object_id=named.pk)
     MetadataFactory(
         dataset=named,
         content_type=ContentType.objects.get_for_model(Dataset),
         object_id=named.pk,
         name="backfill/second",
-    )
-    model_row = MetadataFactory(
-        dataset=named,
-        content_type=ContentType.objects.get_for_model(Model),
-        object_id=named.pk,
-        name="backfill/model",
     )
     other = DatasetFactory(metadata="backfill/other")
     expected = {named.pk: _first_metadata_name(named), other.pk: _first_metadata_name(other)}
@@ -182,9 +181,8 @@ def test_backfill_copies_the_first_metadata_name_of_each_dataset():
     importlib.import_module(BACKFILL).fill_dataset_name(django_apps, None)
 
     assert expected == {named.pk: "backfill/first", other.pk: "backfill/other"}
-    assert Dataset.objects.filter(pk=named.pk).values_list("name", flat=True).get() == "backfill/first"
-    assert Dataset.objects.filter(pk=other.pk).values_list("name", flat=True).get() == "backfill/other"
-    assert model_row.name == "backfill/model"
+    assert _column(named) == "backfill/first"
+    assert _column(other) == "backfill/other"
 
 
 def test_backfill_gives_an_empty_name_to_a_dataset_with_no_metadata_row():

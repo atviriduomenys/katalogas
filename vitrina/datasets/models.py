@@ -285,6 +285,7 @@ class Dataset(Resource):
     )  # TODO: Deprecated, slugs are formed from id's
     uuid = models.UUIDField(unique=True, default=uuid4, editable=False)
     internal_id = models.CharField(max_length=255, blank=True, null=True)
+    name = models.CharField(max_length=400, blank=True, default="")  # the catalogue name (D-064)
 
     download_count = models.PositiveIntegerField(default=0)
 
@@ -1265,12 +1266,6 @@ class Dataset(Resource):
             return self._cached_first_metadata
         else:
             return self.metadata.first()
-
-    @property
-    def name(self):
-        if metadata := self._get_first_metadata():
-            return metadata.name
-        return ""
 
     def get_level(self) -> int | None:
         if metadata := self._get_first_metadata():

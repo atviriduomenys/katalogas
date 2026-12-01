@@ -254,8 +254,10 @@ class PostDatasetSerializer(DatasetSerializer):
             instance.category.add(*categories)
             instance.tags.add(*keywords)
 
-        draft_metadata_version = create_draft(instance)
         dataset_name = generate_unique_dataset_name(instance.organization, instance)
+        instance.name = dataset_name
+        instance.save()
+        draft_metadata_version = create_draft(instance)
         Metadata.objects.create(
             uuid=str(uuid.uuid4()),
             dataset=instance,

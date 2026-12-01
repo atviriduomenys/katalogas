@@ -1035,6 +1035,8 @@ class DatasetCreateView(
         dataset_name = form.cleaned_data.get("name", "") or generate_unique_dataset_name(
             self.object.organization, self.object
         )
+        self.object.name = dataset_name
+        self.object.save()
         draft_metadata_version = create_draft(self.object)
         Metadata.objects.create(
             uuid=str(uuid.uuid4()),
@@ -1332,6 +1334,7 @@ class DatasetUpdateView(
         dataset_name = form.cleaned_data.get("name", "") or generate_unique_dataset_name(
             self.object.organization, self.object
         )
+        self.object.name = dataset_name
         if not metadata.name or metadata.name != dataset_name:
             metadata.name = dataset_name
             metadata.draft = True

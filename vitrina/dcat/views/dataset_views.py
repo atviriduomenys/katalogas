@@ -298,6 +298,8 @@ class DcatDatasetCreateView(
             self.object.information_system_publishers.set(form.cleaned_data.get("information_system_publishers") or [])
 
             dataset_name = form.get_dataset_name()
+            self.object.name = dataset_name
+            self.object.save()
             draft_metadata_version = create_draft(self.object)
             Metadata.objects.create(
                 uuid=str(uuid.uuid4()),
@@ -555,6 +557,7 @@ class DcatDatasetUpdateView(
                 version=1,
             )
         dataset_name = form.get_dataset_name()
+        self.object.name = dataset_name
         if not metadata.name or metadata.name != dataset_name:
             metadata.name = dataset_name
             metadata.draft = True

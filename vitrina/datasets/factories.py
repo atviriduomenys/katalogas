@@ -150,6 +150,8 @@ class DatasetFactory(DjangoModelFactory):
         MetadataFactory.create(
             dataset=self, content_type=ContentType.objects.get_for_model(self), object_id=self.pk, name=name
         )
+        Dataset.objects.filter(pk=self.pk).update(name=name)
+        self.name = name
 
     @factory.post_generation
     def endpoint_description(self, create, extracted, **kwargs) -> None:

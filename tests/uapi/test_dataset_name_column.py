@@ -78,7 +78,8 @@ def test_name_filter_does_not_match_a_model_or_property_name(
         _build_reverse_uapi_url("uapi-dataset"),
         params={"name": "test/model"},
         extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
+        expect_errors=True,
     )
 
-    assert response.status_code == status.HTTP_200_OK
-    assert response.json["_data"] == []
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.json["code"] == "dataset_not_found"

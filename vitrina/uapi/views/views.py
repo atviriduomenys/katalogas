@@ -106,9 +106,9 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
             query_parameter_serializer = DatasetQueryParameterSerializer(data=request_params)
             query_parameter_serializer.is_valid(raise_exception=True)
 
-            # The catalogue name stays on `Metadata` (D-040).
+            # The catalogue name is the `Dataset.name` column (D-064).
             if name := query_parameter_serializer.validated_data.get("name"):
-                queryset = queryset.filter(metadata__name=name)
+                queryset = queryset.filter(name=name)
 
             if parent_id := query_parameter_serializer.validated_data.get("parent_id"):
                 queryset = queryset.filter(id=parent_id).first().get_children()
@@ -171,6 +171,7 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
         instance.set_current_language(language)
         instance.title = title or instance.title
         instance.description = description or instance.description
+        instance.name = self.request.data.get("name", "")
         instance.save()
 
         draft_metadata_version = create_draft(instance)
@@ -179,7 +180,7 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
             dataset=instance,
             content_type=ContentType.objects.get_for_model(serializer.Meta.model),
             object_id=instance.pk,
-            name=self.request.data.get("name", ""),
+            name=instance.name,
             title=title,
             description=description,
             prepare_ast={},

@@ -3150,6 +3150,61 @@ def _remove_base_rows(version: Version, model_uuid: str, keep: str | None = None
             delete_element(version, row.uuid)
 
 
+def model_element_values(
+    metadata: Metadata, *, ref: str, is_parameterized: bool, distribution_uuid: str
+) -> dict[str, Any]:
+    """The element values of a model that a model form writes, as its legacy `Metadata` row has them (spec 6.9, D-041).
+
+    `ref` is the key list (the names, in order). `type` and `access` are not in the model forms, so they are not
+    written, and the element keeps them.
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    return {
+        "name": metadata.name or "",
+        "uri": metadata.uri or "",
+        "ref": ref,
+        "source": metadata.source or "",
+        "prepare": metadata.prepare or "",
+        "level_given": _int_or_none(metadata.level_given),
+        "status": metadata.status.codename if metadata.status else "",
+        "visibility": _get_visibility(_int_or_none(metadata.visibility)),
+        "eli": metadata.eli or "",
+        "title": {language: metadata.title or ""},
+        "description": {language: metadata.description or ""},
+        "distribution_uuid": distribution_uuid,
+        "is_parameterized": is_parameterized,
+    }
+
+
+def base_element_values(*, name: str, ref: str, level_given: Any) -> dict[str, Any]:
+    """The element values of a base that a model form writes (spec 6.9, D-041). The text and access are not in the form."""
+    return {"name": name, "ref": ref, "level_given": _int_or_none(level_given)}
+
+
+def write_model_base(
+    version: Version, model_uuid: str, base_uuid: str | None, values: Mapping[str, Any] | None
+) -> None:
+    """Sets the base row of the model `model_uuid` in the draft `version` (spec 6.2, D-041).
+
+    `values` None removes the model's base rows. Otherwise the row of `base_uuid` is edited or added, and the model's other
+    base rows are removed. `base_uuid` None keeps the uuid of the model's current base row (a new uuid when it has none).
+    """
+    _ensure_draft(version)
+    if values is None:
+        _remove_base_rows(version, model_uuid)
+        return
+    if base_uuid is None:
+        current = _current_rows(version, BaseElement, BaseElement.objects.filter(model_uuid=model_uuid))
+        base_uuid = current[0].uuid if current else str(uuid.uuid4())
+    element_uuid = _base_uuid_for(version, model_uuid, base_uuid)
+    _remove_base_rows(version, model_uuid, keep=element_uuid)
+    values = {**values, "model_uuid": model_uuid}
+    if VersionElement.objects.filter(version=version, uuid=element_uuid).exists():
+        edit_element(version, element_uuid, values, index=0)  # a deleted row is restored at the first position
+    else:
+        add_element(version, BaseElement, values, element_uuid=element_uuid)
+
+
 def _write_ref_props(version: Version, uuid_: str, names: list[str]) -> None:
     """Writes the keys a reference resolved to, as the `PropertyList` rows have them (spec 6.2)."""
     if VersionElement.objects.filter(version=version, uuid=uuid_).exists():

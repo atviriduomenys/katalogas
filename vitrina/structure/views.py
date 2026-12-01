@@ -73,6 +73,7 @@ from vitrina.structure.models import (
     ModelScope,
     ModelScopeElement,
     PropertyElement,
+    ModelElement,
     Manifest,
     ManifestState,
 )
@@ -115,14 +116,17 @@ from vitrina.structure.services import (
     build_rql_query,
     add_element,
     add_inline_enum_item,
+    base_element_values,
     create_draft,
     delete_element,
     delete_param,
     edit_element,
     enum_uuid,
     inline_item_values,
+    model_element_values,
     release_draft,
     version_changes,
+    write_model_base,
     write_param,
 )
 from vitrina.datasets.structure import read as read_structure
@@ -2180,6 +2184,17 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
         else:
             self.object.prepare_ast = ""
         self.object.save()
+        add_element(
+            self.metadata_version,
+            ModelElement,
+            model_element_values(
+                self.object,
+                ref="",
+                is_parameterized=form.cleaned_data.get("is_parameterized", False),
+                distribution_uuid=distribution.element_uuid if distribution else "",
+            ),
+            element_uuid=self.object.uuid,
+        )
 
         if base_model := form.cleaned_data.get("base"):
             base = Base.objects.create(model=base_model, metadata_version=self.metadata_version)
@@ -2191,9 +2206,11 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
             else:
                 base_level = form.cleaned_data.get("base_level")
             base_ref = form.cleaned_data.get("base_ref")
+            base_ref_names = ", ".join(base_ref.values_list("metadata__name", flat=True)) if base_ref else ""
+            base_uuid = str(uuid.uuid4())
 
             Metadata.objects.create(
-                uuid=str(uuid.uuid4()),
+                uuid=base_uuid,
                 dataset=self.dataset,
                 content_type=ContentType.objects.get_for_model(Base),
                 object_id=base.pk,
@@ -2202,8 +2219,18 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
                 level=base_level,
                 level_given=form.cleaned_data.get("base_level"),
                 prepare_ast="",
-                ref=", ".join(base_ref.values_list("metadata__name", flat=True)) if base_ref else "",
+                ref=base_ref_names,
                 metadata_version=self.metadata_version,
+            )
+            write_model_base(
+                self.metadata_version,
+                self.object.uuid,
+                base_uuid,
+                base_element_values(
+                    name=str(base_model),
+                    ref=base_ref_names,
+                    level_given=form.cleaned_data.get("base_level"),
+                ),
             )
 
             if base_ref:
@@ -2366,11 +2393,12 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
                 )
 
             base_ref = form.cleaned_data.get("base_ref")
+            base_ref_names = ", ".join(base_ref.values_list("metadata__name", flat=True)) if base_ref else ""
             if base_meta := base.metadata.first():
                 base_meta.level = base_level
                 base_meta.level_given = form.cleaned_data.get("base_level")
                 base_meta.version += 1
-                base_meta.ref = ", ".join(base_ref.values_list("metadata__name", flat=True)) if base_ref else ""
+                base_meta.ref = base_ref_names
                 base_meta.save()
 
             base.property_list.all().delete()
@@ -2383,8 +2411,20 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
                         order=i,
                         metadata_version=self.metadata_version,
                     )
-        elif model.base:
-            model.base.delete()
+            write_model_base(
+                self.metadata_version,
+                self.model_obj.uuid,
+                base_meta.uuid if base_meta else None,
+                base_element_values(
+                    name=str(base_model),
+                    ref=base_ref_names,
+                    level_given=form.cleaned_data.get("base_level"),
+                ),
+            )
+        else:
+            if model.base:
+                model.base.delete()
+            write_model_base(self.metadata_version, self.model_obj.uuid, None, None)
 
         # if name was changed, need to change related object metadata where updated model is base or ref model
         if "name" in form.changed_data:
@@ -2421,6 +2461,16 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
         if self.should_reset_to_default_status(old_object, self.object, form):
             self.object.status = Status.objects.filter(is_default=True).first()
         self.object.save()
+        edit_element(
+            self.metadata_version,
+            self.model_obj.uuid,
+            model_element_values(
+                self.object,
+                ref=self.object.ref,
+                is_parameterized=model.is_parameterized,
+                distribution_uuid=model.distribution.element_uuid if model.distribution else "",
+            ),
+        )
 
         return redirect(_model_url(self.metadata_version, self.object.name.split("/")[-1]))
 

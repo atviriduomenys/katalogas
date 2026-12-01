@@ -760,7 +760,7 @@ class TestBasePropertyRoutes:
         assert VersionElement.objects.get(version=version, uuid=uuid_).current.type == ""
         [legacy] = _prop_legacy_rows(version, uuid_)
         assert legacy.name == "code"
-        assert legacy.type == "inherit"
+        assert legacy.type == ""  # blank, as the element (D-045)
 
     def test_inherit_resolves_the_base_property_with_no_legacy_row_of_the_base(self, app: DjangoTestApp):
         app.set_user(UserFactory(is_staff=True))

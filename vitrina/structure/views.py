@@ -2934,7 +2934,7 @@ class CreateBasePropertyView(PermissionRequiredMixin, View):
                     content_type=ContentType.objects.get_for_model(prop),
                     object_id=prop.pk,
                     version=1,
-                    type="inherit",
+                    type="",
                     name=prop_name,
                     prepare_ast="",
                     metadata_version=self.metadata_version,

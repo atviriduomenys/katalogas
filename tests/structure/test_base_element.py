@@ -515,7 +515,7 @@ def test_base_property_create_writes_the_property_row_in_the_draft(app: DjangoTe
     )
     assert (row.current.name, row.current.model_uuid) == ("code", child)
     assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
-    assert legacy.type == "inherit" and row.current.type == ""  # the inherited type is the base's (spec 5.8)
+    assert legacy.type == row.current.type == ""  # the type is blank in both rows: the base gives it (spec 5.8, D-045)
 
 
 @pytest.mark.django_db

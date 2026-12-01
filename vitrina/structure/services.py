@@ -1286,7 +1286,14 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 parent_uuid=metadata.uuid,
                 parent_model=DatasetHeader,
             )
-            _load_models(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
+            _load_models(
+                meta,
+                dataset,
+                metadata_version,
+                metadata_cache=metadata_cache,
+                owner_uuid=metadata.uuid,
+                index=index,
+            )
             _link_distributions(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
             _link_models(dataset, meta, metadata_version, metadata_cache=metadata_cache, index=index)
             loaded_metadata.append(metadata)
@@ -1721,31 +1728,15 @@ def _load_models(
     metadata_version: Version,
     metadata_cache: MetadataCache | None = None,
     *,
+    owner_uuid: str,
     index: _ProvisionalIndex,
 ) -> None:
-    ct = ContentType.objects.get_for_model(Model)
-
-    existing_models = list(
-        Model.objects.filter(dataset=dataset, metadata_version=metadata_version).prefetch_related("metadata")
+    """Writes the models of `metadata_version`. `owner_uuid` is the uuid of the dataset header (spec 6.2)."""
+    local_cache: MetadataCache = (
+        metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
     )
-    local_cache: MetadataCache
-    if metadata_cache is not None:
-        local_cache = metadata_cache
-    else:
-        model_metas = []
-        for model in existing_models:
-            for metadata in model.metadata.all():
-                if metadata not in model_metas:
-                    model_metas.append(metadata)
-        local_cache = _build_metadata_cache(dataset, metadata_version, model_metas)
-
-    # Build lookup dict — eliminates N+1 .filter() inside the loop
-    existing_models_map = {}
-    for model in existing_models:
-        for metadata in model.metadata.all():
-            if metadata.content_type_id == ct.pk and metadata.dataset_id == dataset.pk:
-                existing_models_map[metadata.name] = model
-                break
+    # The uuid of a model without an id cell is the uuid of the model row of the same name (spec 6.2).
+    uuid_by_name = _current_uuids(metadata_version, ModelElement, ModelElement.objects.all(), lambda model: model.name)
 
     loaded_models = []
     loaded_model_uuids: set[str] = set()
@@ -1755,44 +1746,27 @@ def _load_models(
     first_index = header_index(metadata_version, dataset.current_structure_id)
     property_index = first_index + len(meta_dataset.models)
 
-    existing_model_ids = [model.pk for model in existing_models]
-    existing_comments_by_object_id: dict[int, list[Comment]] = {}
-    if existing_model_ids:
-        model_comment_ct = ContentType.objects.get_for_model(Model)
-        existing_comments = Comment.objects.filter(
-            content_type=model_comment_ct,
-            object_id__in=existing_model_ids,
-            type=Comment.STRUCTURE,
-        ).only("pk", "object_id")
-        for comment in existing_comments:
-            existing_comments_by_object_id.setdefault(comment.object_id, []).append(comment)
-
     for order, meta in enumerate(meta_dataset.models.values(), 1):
         properties_index = property_index
         property_index += len(meta.properties)
         if meta.errors:
             _create_errors(meta.errors, dataset.current_structure)
         else:
-            # dict lookup instead of per-iteration DB query
-            model = existing_models_map.get(meta.name)
-            if model and not meta.id:
-                first_meta = next(iter(model.metadata.all()), None)
-                if first_meta:
-                    meta.id = first_meta.uuid
+            if not meta.id and (uuid_ := uuid_by_name.get(meta.name)):
+                meta.id = uuid_
 
             model = Model(dataset=dataset, metadata_version=metadata_version)
             model, metadata = _create_or_update_metadata(
                 dataset, meta, model, order, metadata_version=metadata_version, metadata_cache=local_cache
             )
             loaded_model_uuids.add(_load_model_element(metadata_version, meta, metadata.uuid, first_index + order))
-            _check_uri(dataset, meta, meta.uri)
+            _check_uri(meta, meta.uri, metadata_version, owner_uuid)
             _clean_errors(model)
             _load_comments(
                 dataset,
                 meta.comments,
                 model,
                 metadata_version,
-                existing_comments=existing_comments_by_object_id.get(model.pk, []),
                 metadata_cache=local_cache,
                 parent_uuid=metadata.uuid,
                 parent_model=ModelElement,
@@ -1814,16 +1788,17 @@ def _load_models(
                 metadata_version,
                 metadata_cache=local_cache,
                 model_uuid=metadata.uuid,
+                owner_uuid=owner_uuid,
                 first_index=properties_index,
                 index=index,
             )
             loaded_models.append(model)
             _create_errors(meta.errors, model)
 
-    # Bulk delete removed models — one DELETE instead of N
-    removed_model_ids = [model.pk for model in set(existing_models) - set(loaded_models)]
-    if removed_model_ids:
-        Model.objects.filter(pk__in=removed_model_ids).delete()
+    # The legacy models the import no longer has: one delete, with no read (D-020). Their rows go with them.
+    Model.objects.filter(dataset=dataset, metadata_version=metadata_version).exclude(
+        pk__in=[model.pk for model in loaded_models]
+    ).delete()
     stale = VersionElement.objects.filter(
         version=metadata_version,
         element_type=ContentType.objects.get_for_model(ModelElement),
@@ -1848,10 +1823,10 @@ def _load_models(
 
 
 def _load_model_element(version: Version, meta: struct.Model, uuid_: str, index: int) -> str:
-    """Writes the model row of `version` from the manifest row `meta`, with the content `Metadata` holds (spec 6.2, 6.9).
+    """Writes the model row of `version` from the manifest row `meta`, as the import stores it (spec 6.2, 6.9).
 
     The text goes in the language the import runs in. A text of another language is not changed. `status` is the default
-    when no status is given, as `Metadata` stores it, so the export writes the same value. Returns the uuid of the row.
+    when no status is given, as the legacy rows do, so the export writes the same value. Returns the uuid of the row.
     """
     language = get_language() or settings.LANGUAGE_CODE
     status = _get_status(meta.status)
@@ -1976,6 +1951,7 @@ def _load_properties(
     metadata_cache: MetadataCache = None,
     *,
     model_uuid: str,
+    owner_uuid: str,
     first_index: int,
     index: _ProvisionalIndex,
 ) -> set[str]:
@@ -1983,76 +1959,38 @@ def _load_properties(
 
     Returns the uuids of the property rows written.
     """
-    ct = ContentType.objects.get_for_model(Property)
-    existing_props = list(
-        Property.objects.filter(model=model, given=True, metadata_version=metadata_version).prefetch_related("metadata")
+    local_cache: MetadataCache = (
+        metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
     )
-    if metadata_cache is not None:
-        local_cache = metadata_cache
-    else:
-        local_cache = _build_metadata_cache(
-            dataset,
-            metadata_version,
-            [
-                metadata
-                for prop in existing_props
-                for metadata in prop.metadata.all()
-                if metadata.content_type_id == ct.pk and metadata.dataset_id == dataset.pk
-            ],
-        )
-
-    # Build lookup dict — eliminates N+1 .filter() inside the loop
-    existing_props_map = {}
-    for prop in existing_props:
-        for metadata in prop.metadata.all():
-            if metadata.content_type_id == ct.pk and metadata.dataset_id == dataset.pk:
-                existing_props_map[metadata.name] = prop
-                break
+    # A property without an id cell takes the uuid of the row of the same name in the model (spec 6.2).
+    uuid_by_name = _current_uuids(
+        metadata_version,
+        PropertyElement,
+        PropertyElement.objects.filter(model_uuid=model_uuid),
+        lambda prop: prop.name,
+    )
 
     loaded_props = []
     loaded_uuids: set[str] = set()
-
-    # Preload existing structure comments for properties that already exist in DB
-    existing_prop_ids = []
-    for prop_meta in model_meta.properties.values():
-        prop = existing_props_map.get(prop_meta.name)
-        if prop is not None and prop.pk:
-            existing_prop_ids.append(prop.pk)
-
-    existing_comments_by_object_id: dict[int, list[Comment]] = {}
-    if existing_prop_ids:
-        prop_comment_ct = ContentType.objects.get_for_model(Property)
-        existing_comments = Comment.objects.filter(
-            content_type=prop_comment_ct,
-            object_id__in=existing_prop_ids,
-            type=Comment.STRUCTURE,
-        ).only("pk", "object_id")
-        for comment in existing_comments:
-            existing_comments_by_object_id.setdefault(comment.object_id, []).append(comment)
 
     for order, meta in enumerate(model_meta.properties.values(), 1):
         if meta.errors:
             _create_errors(meta.errors, model)
         else:
-            prop = existing_props_map.get(meta.name)
-            if prop and not meta.id:
-                # Reuse prefetch cache — avoids pr.metadata.first() extra query
-                first_meta = next(iter(prop.metadata.all()), None)
-                if first_meta:
-                    meta.id = first_meta.uuid
+            if not meta.id and (uuid_ := uuid_by_name.get(meta.name)):
+                meta.id = uuid_
 
             prop = Property(model=model, metadata_version=metadata_version)
             prop, metadata = _create_or_update_metadata(
                 dataset, meta, prop, order, metadata_version=metadata_version, metadata_cache=local_cache
             )
-            _check_uri(dataset, meta, metadata.uri)
+            _check_uri(meta, metadata.uri, metadata_version, owner_uuid)
             _clean_errors(prop)
             _load_comments(
                 dataset,
                 meta.comments,
                 prop,
                 metadata_version,
-                existing_comments=existing_comments_by_object_id.get(prop.pk, []),
                 metadata_cache=local_cache,
                 parent_uuid=metadata.uuid,
                 parent_model=PropertyElement,
@@ -2073,15 +2011,15 @@ def _load_properties(
             loaded_props.append(prop)
             _create_errors(meta.errors, prop)
 
-    # Bulk delete removed props — one DELETE instead of N
-    removed_prop_ids = [prop.pk for prop in set(existing_props) - set(loaded_props)]
-    if removed_prop_ids:
-        Property.objects.filter(pk__in=removed_prop_ids).delete()
+    # The legacy properties of the model that the import no longer has: one delete, with no read (D-020).
+    Property.objects.filter(model=model, given=True, metadata_version=metadata_version).exclude(
+        pk__in=[prop.pk for prop in loaded_props]
+    ).delete()
     return loaded_uuids
 
 
 def _load_property_element(version: Version, meta: struct.Property, uuid_: str, model_uuid: str, index: int) -> str:
-    """Writes the property row of `version` from the manifest row `meta`, with the content `Metadata` holds (spec 6.2, 6.9).
+    """Writes the property row of `version` from the manifest row `meta`, as the import stores it (spec 6.2, 6.9).
 
     The text goes in the language the import runs in, as `_load_model_element`. `required` and `unique` are the flags of
     the `type` cell. Returns the uuid of the row.
@@ -3308,24 +3246,15 @@ def _link_denorm_props(
     return prop
 
 
-def _check_uri(dataset: Dataset, meta: struct.Metadata, uri: str):
+def _check_uri(meta: struct.Metadata, uri: str, version: Version, owner_uuid: str):
     if uri and "://" not in uri and ":" not in uri:
         if hasattr(meta, "errors"):
             meta.errors.append(_(f'Neteisingas uri "{uri}" formatas.'))
     elif ":" in uri and "://" not in uri:
         prefix, name = uri.split(":")
-        if not Prefix.objects.filter(
-            (
-                Q(
-                    content_type=ContentType.objects.get_for_model(DatasetStructure),
-                    object_id=dataset.current_structure.pk,
-                )
-                | Q(
-                    content_type=ContentType.objects.get_for_model(Dataset),
-                    object_id=dataset.pk,
-                )
-            )
-            & Q(name=prefix)
+        # The prefixes of the structure ("") and of the dataset (its header uuid), in `version` (spec 6.2).
+        if not _current_rows(
+            version, PrefixElement, PrefixElement.objects.filter(name=prefix, owner_uuid__in=("", owner_uuid))
         ):
             if hasattr(meta, "errors"):
                 meta.errors.append(_(f'Prefiksas "{prefix}" duomenų ištekliuje neegzistuoja.'))

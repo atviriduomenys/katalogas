@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from io import StringIO
 from json import JSONDecodeError
 from collections.abc import Mapping, Sequence
-from typing import Any, Union, Tuple, List, Dict, Generator
+from typing import Any, Callable, Union, Tuple, List, Dict, Generator
 from functools import lru_cache, cache
 from urllib.parse import quote
 
@@ -755,6 +755,26 @@ def write_structure_errors(version: Version, messages: list[str]) -> None:
         )
 
 
+def _param_owner_errors(state: struct.State) -> list[str]:
+    """The errors of the params a dataset or a model has in the file. A param belongs to a resource, so none is written (spec 6.9)."""
+    errors = []
+    for owner in [*state.manifest.datasets.values(), *state.manifest.models.values()]:
+        for name in owner.params:
+            if isinstance(owner, struct.Dataset):
+                errors.append(
+                    _('Parametras "{0}" negali būti duomenų rinkinio dalis, parametrai priklauso ištekliams.').format(
+                        name
+                    )
+                )
+            else:
+                errors.append(
+                    _('Parametras "{0}" negali būti modelio "{1}" dalis, parametrai priklauso ištekliams.').format(
+                        name, owner.name
+                    )
+                )
+    return errors
+
+
 def store_import_errors(version: Version, messages: list[str]) -> None:
     """Keeps the messages of the `lang` rows that the import ignored, as the errors of `version` (spec 6.9).
 
@@ -1123,7 +1143,7 @@ def _create_structure_objects(structure: DatasetStructure, metadata_version: Ver
                     )
                     _load_datasets(state, structure.dataset, metadata_version)
                     structure.dataset.update_level()
-                    store_import_errors(metadata_version, state.ignored)
+                    store_import_errors(metadata_version, [*state.ignored, *_param_owner_errors(state)])
 
         for error in errors:
             Comment.objects.create(
@@ -1250,15 +1270,6 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
             _load_enums(
                 dataset,
                 meta.enums,
-                dataset,
-                metadata_version,
-                metadata_cache=metadata_cache,
-                owner_uuid=metadata.uuid,
-                index=index,
-            )
-            _load_params(
-                dataset,
-                meta.params,
                 dataset,
                 metadata_version,
                 metadata_cache=metadata_cache,
@@ -1461,31 +1472,21 @@ def _load_prefixes(
     `owner_uuid` is the uuid of the dataset header the prefixes are in, or "" for the structure's (manifest) prefixes.
     """
     ct = ContentType.objects.get_for_model(obj)
-    prefix_ct = ContentType.objects.get_for_model(Prefix)
-
-    prefixes_qs = Prefix.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version)
     loaded_prefixes = []
     loaded_element_uuids: set[str] = set()
 
-    incoming_metas = [prefix for prefix in prefixes.values() if not prefix.errors]
-    incoming_names = [meta.name for meta in incoming_metas]
-    existing_by_name: dict[str, Prefix] = {}
-    local_cache: MetadataCache = metadata_cache if metadata_cache is not None else {}
+    incoming_names = [prefix.name for prefix in prefixes.values() if not prefix.errors]
+    uuid_by_name: dict[str, str] = {}
     if incoming_names:
-        existing_prefixes = prefixes_qs.filter(name__in=incoming_names).prefetch_related(
-            Prefetch(
-                "metadata",
-                queryset=Metadata.objects.filter(dataset=dataset, content_type=prefix_ct).only("uuid"),
-                to_attr="_md_for_dataset",
-            )
+        uuid_by_name = _current_uuids(
+            metadata_version,
+            PrefixElement,
+            PrefixElement.objects.filter(owner_uuid=owner_uuid, name__in=incoming_names),
+            lambda prefix: prefix.name,
         )
-        existing_by_name = {p.name: p for p in existing_prefixes}
-        if metadata_cache is None:
-            local_cache = _build_metadata_cache(
-                dataset,
-                metadata_version,
-                [metadata[0] for prefix in existing_prefixes if (metadata := getattr(prefix, "_md_for_dataset", None))],
-            )
+    local_cache: MetadataCache = (
+        metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
+    )
 
     for order, meta in enumerate(prefixes.values(), 1):
         if meta.errors:
@@ -1494,10 +1495,8 @@ def _load_prefixes(
             else:
                 _create_errors(meta.errors, obj)
         else:
-            if (prefix := existing_by_name.get(meta.name)) and not meta.id:
-                metadata = getattr(prefix, "_md_for_dataset", None)
-                if metadata:
-                    meta.id = metadata[0].uuid
+            if not meta.id and (uuid_ := uuid_by_name.get(meta.name)):
+                meta.id = uuid_
 
             prefix = Prefix(
                 name=meta.name, uri=meta.uri, content_type=ct, object_id=obj.pk, metadata_version=metadata_version
@@ -1513,7 +1512,9 @@ def _load_prefixes(
                 )
 
     loaded_names = [prefix.name for prefix in loaded_prefixes]
-    prefixes_qs.exclude(name__in=loaded_names).delete()
+    Prefix.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version).exclude(
+        name__in=loaded_names
+    ).delete()
     _remove_prefix_rows(metadata_version, owner_uuid, loaded_element_uuids)
 
 
@@ -1564,7 +1565,6 @@ def _load_enums(
     """Writes the enum lists and items of `obj` (a dataset or a property): the legacy rows and the `EnumElement` and
     `EnumItemElement` rows (spec 6.2, task 29). `owner_uuid` is the uuid of `obj` in the version."""
     ct = ContentType.objects.get_for_model(obj)
-    enum_ct = ContentType.objects.get_for_model(EnumItem)
     existing_enums_qs = Enum.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version)
     existing_enum_map = {enum.name: enum for enum in existing_enums_qs}
 
@@ -1595,33 +1595,14 @@ def _load_enums(
         list_uuid = enum_uuid(owner_uuid, enum_name)
         loaded_list_uuids.add(_load_enum_element(metadata_version, enum_name, owner_uuid, list_uuid, index.take()))
 
-        existing_enum_items = list(
-            EnumItem.objects.filter(enum=enum, metadata_version=metadata_version).prefetch_related("metadata")
+        existing_enum_items = list(EnumItem.objects.filter(enum=enum, metadata_version=metadata_version))
+        local_cache = metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
+        uuid_by_item = _current_uuids(
+            metadata_version,
+            EnumItemElement,
+            EnumItemElement.objects.filter(enum_uuid=list_uuid),
+            lambda item: (item.name, item.prepare, item.source),
         )
-        if metadata_cache is not None:
-            local_cache = metadata_cache
-        elif any(item.id for item in enum_items):
-            local_cache = _build_metadata_cache(
-                dataset,
-                metadata_version,
-                [
-                    metadata
-                    for item in existing_enum_items
-                    for metadata in item.metadata.all()
-                    if metadata.content_type_id == enum_ct.pk and metadata.dataset_id == dataset.pk
-                ],
-            )
-        else:
-            local_cache: MetadataCache = {}
-
-        # Build a lookup dict to eliminate N+1 .filter() inside the item loop
-        existing_items_map = {}
-        for item in existing_enum_items:
-            for metadata in item.metadata.all():
-                if metadata.content_type_id == enum_ct.pk:
-                    key = (metadata.name, metadata.prepare, metadata.source, metadata.dataset_id)
-                    existing_items_map[key] = item
-                    break
 
         loaded_enum_items = []
 
@@ -1632,13 +1613,8 @@ def _load_enums(
                 else:
                     _create_errors(meta.errors, obj)
             else:
-                key = (meta.name, meta.prepare, meta.source, dataset.pk)
-                en = existing_items_map.get(key)
-
-                if en and not meta.id:
-                    first_meta = next(iter(en.metadata.all()), None)
-                    if first_meta:
-                        meta.id = first_meta.uuid
+                if not meta.id and (uuid_ := uuid_by_item.get((meta.name, meta.prepare, meta.source))):
+                    meta.id = uuid_
 
                 enum_item = EnumItem(enum=enum, metadata_version=metadata_version)
                 enum_item, metadata = _create_or_update_metadata(
@@ -1677,7 +1653,6 @@ def _load_params(
     `owner_uuid` is the uuid of `obj` in the version. A param gets a row only when one of its items is written.
     """
     ct = ContentType.objects.get_for_model(obj)
-    param_ct = ContentType.objects.get_for_model(ParamItem)
 
     existing_params_qs = Param.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version)
     existing_param_map = {p.name: p for p in existing_params_qs}
@@ -1697,34 +1672,14 @@ def _load_params(
         if any(not meta.errors for meta in param_items):
             loaded_param_uuids.add(_load_param_element(metadata_version, name, owner_uuid, element_uuid, index.take()))
 
-        existing_param_items = list(
-            ParamItem.objects.filter(param=param, metadata_version=metadata_version).prefetch_related("metadata")
+        existing_param_items = list(ParamItem.objects.filter(param=param, metadata_version=metadata_version))
+        local_cache = metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
+        uuid_by_item = _current_uuids(
+            metadata_version,
+            ParamItemElement,
+            ParamItemElement.objects.filter(param_uuid=element_uuid),
+            lambda item: (item.name, item.prepare),
         )
-        # Use full cache if available; fall back to a local build only when running standalone.
-        if metadata_cache is not None:
-            local_cache = metadata_cache
-        elif any(item.id for item in param_items):
-            local_cache = _build_metadata_cache(
-                dataset,
-                metadata_version,
-                [
-                    metadata
-                    for item in existing_param_items
-                    for metadata in item.metadata.all()
-                    if metadata.content_type_id == param_ct.pk and metadata.dataset_id == dataset.pk
-                ],
-            )
-        else:
-            local_cache: MetadataCache = {}
-
-        # Build lookup dict to eliminate N+1 .filter() in the inner loop
-        existing_items_map = {}
-        for item in existing_param_items:
-            for metadata in item.metadata.all():  # uses prefetch cache — no DB hit
-                if metadata.content_type_id == param_ct.pk:
-                    key = (metadata.name, metadata.prepare, metadata.dataset_id)
-                    existing_items_map[key] = item
-                    break
 
         loaded_param_items = []
 
@@ -1735,13 +1690,8 @@ def _load_params(
                 else:
                     _create_errors(meta.errors, obj)
             else:
-                key = (meta.name, meta.prepare, dataset.pk)
-                param_item = existing_items_map.get(key)
-
-                if param_item and not meta.id:
-                    first_meta = next(iter(param_item.metadata.all()), None)
-                    if first_meta:
-                        meta.id = first_meta.uuid
+                if not meta.id and (uuid_ := uuid_by_item.get((meta.name, meta.prepare))):
+                    meta.id = uuid_
 
                 param_item = ParamItem(param=param, metadata_version=metadata_version)
                 param_item, metadata = _create_or_update_metadata(
@@ -1850,15 +1800,6 @@ def _load_models(
                 parent_model=ModelElement,
                 index=index,
             )
-            _load_params(
-                dataset,
-                meta.params,
-                model,
-                metadata_version,
-                metadata_cache=local_cache,
-                owner_uuid=metadata.uuid,
-                index=index,
-            )
             _load_scopes(
                 dataset,
                 meta.scopes,
@@ -1959,42 +1900,22 @@ def _load_scopes(
         _remove_scope_rows(metadata_version, model_uuid, set())
         return
 
-    scope_ct = ContentType.objects.get_for_model(ModelScope)
-    existing_scopes = list(
-        ModelScope.objects.filter(model=model, metadata_version=metadata_version).prefetch_related("metadata")
+    local_cache: MetadataCache = (
+        metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
     )
-
-    if metadata_cache is not None:
-        local_cache = metadata_cache
-    else:
-        local_cache = _build_metadata_cache(
-            dataset,
-            metadata_version,
-            [
-                metadata
-                for scope in existing_scopes
-                for metadata in scope.metadata.all()
-                if metadata.content_type_id == scope_ct.pk and metadata.dataset_id == dataset.pk
-            ],
-        )
-
-    existing_scope_by_ref: dict[str, tuple] = {}
-    for scope in existing_scopes:
-        for metadata in scope.metadata.all():
-            if metadata.content_type_id == scope_ct.pk and metadata.dataset_id == dataset.pk:
-                if metadata.ref:
-                    existing_scope_by_ref[metadata.ref] = (scope, metadata)
-                break
+    uuid_by_ref = _current_uuids(
+        metadata_version,
+        ModelScopeElement,
+        ModelScopeElement.objects.filter(model_uuid=model_uuid),
+        lambda scope: scope.ref,
+    )
 
     loaded_scopes = []
     loaded_element_uuids: set[str] = set()
 
     for order, meta in enumerate(scopes, 1):
-        if not meta.id and meta.ref:
-            existing = existing_scope_by_ref.get(meta.ref)
-            if existing:
-                _, existing_metadata = existing
-                meta.id = existing_metadata.uuid
+        if not meta.id and meta.ref and (uuid_ := uuid_by_ref.get(meta.ref)):
+            meta.id = uuid_
 
         scope_obj = ModelScope(model=model, metadata_version=metadata_version)
         scope_obj, metadata = _create_or_update_metadata(
@@ -2007,9 +1928,9 @@ def _load_scopes(
                 _load_scope_element(metadata_version, meta, metadata.uuid, model_uuid, index.take())
             )
 
-    removed_scope_ids = [scope.pk for scope in set(existing_scopes) - set(loaded_scopes)]
-    if removed_scope_ids:
-        ModelScope.objects.filter(pk__in=removed_scope_ids).delete()
+    ModelScope.objects.filter(model=model, metadata_version=metadata_version).exclude(
+        pk__in=[scope.pk for scope in loaded_scopes if scope.pk]
+    ).delete()
     _remove_scope_rows(metadata_version, model_uuid, loaded_element_uuids)
 
 
@@ -2389,6 +2310,19 @@ def _current_rows(version: Version, model: type[models.Model], elements: QuerySe
             current_id__in=elements.values("pk"),
         ).order_by(F("index").asc(nulls_last=True), "pk")
     )
+
+
+def _current_uuids(
+    version: Version, model: type[models.Model], elements: QuerySet, key: Callable[[models.Model], Any]
+) -> dict[Any, str]:
+    """The uuid of each current row of `elements` in `version`, by `key` of its content (spec 6.2). The first row wins."""
+    rows = _current_rows(version, model, elements)
+    children = model.objects.in_bulk([row.current_id for row in rows])
+    uuids: dict[Any, str] = {}
+    for row in rows:
+        if row.current_id in children:
+            uuids.setdefault(key(children[row.current_id]), row.uuid)
+    return uuids
 
 
 def _load_comments(

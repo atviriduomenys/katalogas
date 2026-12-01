@@ -993,7 +993,7 @@ def test_structure_with_boolean_enum_with_invalid_value_adds_comment_about_error
 
 
 @pytest.mark.django_db
-def test_structure_with_params(app: DjangoTestApp):
+def test_structure_with_params_of_a_dataset_or_a_model_gives_errors_and_no_params(app: DjangoTestApp):
     manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
         "1,datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,,\n"
@@ -1010,19 +1010,14 @@ def test_structure_with_params(app: DjangoTestApp):
     structure = DatasetStructureFactory(file=FilerFileFactory(file=FileField(filename="file.csv", data=manifest)))
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    create_structure_objects(structure)
+    version = create_structure_objects(structure)
 
-    dataset = structure.dataset
-    dataset_params = Param.objects.filter(content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk)
-    assert dataset_params.count() == 1
-    assert dataset_params[0].name == "country"
-    assert list(dataset_params[0].paramitem_set.values_list("metadata__prepare", flat=True)) == ["lt", "lv", "ee"]
-
-    model = Model.objects.get(metadata__uuid="5")
-    model_params = Param.objects.filter(content_type=ContentType.objects.get_for_model(model), object_id=model.pk)
-    assert model_params.count() == 1
-    assert model_params[0].name == "type"
-    assert list(model_params[0].paramitem_set.values_list("metadata__prepare", flat=True)) == ["created", "modified"]
+    errors = Comment.objects.filter(object_id=version.pk, type=Comment.STRUCTURE_ERROR).values_list("body", flat=True)
+    assert len(errors) == 2
+    assert any('"country"' in error for error in errors)
+    assert any('"type"' in error for error in errors)
+    assert not Param.objects.exists()
+    assert not ParamItem.objects.exists()
 
 
 @pytest.mark.django_db
@@ -1196,6 +1191,7 @@ def test_structure_without_ids__params(app: DjangoTestApp):
     manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
         "1,datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,,\n"
+        ",,case,,,,xml,,https://example.com/case,http(body: xml),,,,,,,,,\n"
         ',,,,,,param,ParamSize,,"SMALL",,,,,,,,,\n'
         ',,,,,,,,,"BIG",,,,,,,,,\n'
     )
@@ -1208,6 +1204,7 @@ def test_structure_without_ids__params(app: DjangoTestApp):
     new_manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
         "1,datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,,\n"
+        ",,case,,,,xml,,https://example.com/case,http(body: xml),,,,,,,,,\n"
         ',,,,,,param,ParamSize,,"SMALL",,,,,,,,,\n'
         ',,,,,,,,,"BIG",,,,,,,,,\n'
     )
@@ -1346,6 +1343,7 @@ def test_structure_with_existing_params(app: DjangoTestApp):
     manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
         ",datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,,\n"
+        ",,case,,,,xml,,https://example.com/case,http(body: xml),,,,,,,,,\n"
         ',,,,,,param,ParamSize,,"SMALL",,,,,,,,,\n'
         ',,,,,,,,,"SMALL",,,,,,,,,\n'
     )
@@ -1353,12 +1351,9 @@ def test_structure_with_existing_params(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    assert list(
-        Comment.objects.filter(
-            type=Comment.STRUCTURE_ERROR,
-            content_type=ContentType.objects.get_for_model(structure),
-        ).values_list("body", flat=True)
-    ) == ['Parametras "SMALL" jau egzistuoja.']
+    assert list(ParamItem.objects.filter(param__name="ParamSize").values_list("metadata__prepare", flat=True)) == [
+        "SMALL"
+    ]
 
 
 @pytest.mark.django_db

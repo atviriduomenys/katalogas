@@ -23,7 +23,8 @@ from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetFactory, DatasetStructureFactory
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
-from vitrina.structure.services import DATASET, create_structure_objects, datasets_to_tabular
+from vitrina.structure.models import DatasetHeader, Metadata
+from vitrina.structure.services import DATASET, add_element, create_structure_objects, datasets_to_tabular
 
 GOLDEN_DIR = Path(__file__).parent / "golden"
 GOLDEN_WHITELIST = ["datasets/gov/golden/"]
@@ -47,10 +48,13 @@ def _read_fixture(name: str) -> str:
 def _create_structure(name: str, dataset_name: str, title: str, description: str, version=None):
     """Import a fixture CSV as a dataset structure. Returns the structure and its version."""
     organization = OrganizationFactory(whitelisted_names=GOLDEN_WHITELIST)
-    structure = DatasetStructureFactory(
-        file=FilerFileFactory(file=FileField(filename=f"{name}.csv", data=_read_fixture(name))),
-        dataset=DatasetFactory(organization=organization, metadata=dataset_name, title=title, description=description),
-    )
+    # The file is made first: the seeded uuids of the fixtures follow this order.
+    file = FilerFileFactory(file=FileField(filename=f"{name}.csv", data=_read_fixture(name)))
+    dataset = DatasetFactory(organization=organization, metadata=dataset_name, title=title, description=description)
+    # The factory's header row has no element row. Give it one, as the import of a version has (spec 6.2, D-018).
+    header = Metadata.objects.get(dataset=dataset)
+    add_element(header.metadata_version, DatasetHeader, {"name": header.name}, element_uuid=header.uuid)
+    structure = DatasetStructureFactory(file=file, dataset=dataset)
     structure.dataset.current_structure = structure
     structure.dataset.save()
     version = create_structure_objects(structure, version)

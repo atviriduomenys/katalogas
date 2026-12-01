@@ -1286,7 +1286,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 parent_uuid=metadata.uuid,
                 parent_model=DatasetHeader,
             )
-            _load_models(
+            legacy_models, legacy_props = _load_models(
                 meta,
                 dataset,
                 metadata_version,
@@ -1295,7 +1295,15 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 index=index,
             )
             _link_distributions(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
-            _link_models(dataset, meta, metadata_version, metadata_cache=metadata_cache, index=index)
+            _link_models(
+                dataset,
+                meta,
+                metadata_version,
+                metadata_cache=metadata_cache,
+                legacy_models=legacy_models,
+                legacy_props=legacy_props,
+                index=index,
+            )
             loaded_metadata.append(metadata)
             loaded_headers.add(_load_dataset_header(metadata_version, dataset, meta))
 
@@ -1730,8 +1738,11 @@ def _load_models(
     *,
     owner_uuid: str,
     index: _ProvisionalIndex,
-) -> None:
-    """Writes the models of `metadata_version`. `owner_uuid` is the uuid of the dataset header (spec 6.2)."""
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Writes the models of `metadata_version`. `owner_uuid` is the uuid of the dataset header (spec 6.2).
+
+    Returns the legacy pks of the models and of the properties written, by element uuid (D-022).
+    """
     local_cache: MetadataCache = (
         metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
     )
@@ -1741,6 +1752,8 @@ def _load_models(
     loaded_models = []
     loaded_model_uuids: set[str] = set()
     loaded_property_uuids: set[str] = set()
+    legacy_models: dict[str, int] = {}
+    legacy_props: dict[str, int] = {}
     # Provisional indexes in reader order, after the header; `render_manifest` sets the document index (spec 6.5). The
     # properties follow the models, each model's properties in their reader order.
     first_index = header_index(metadata_version, dataset.current_structure_id)
@@ -1759,7 +1772,9 @@ def _load_models(
             model, metadata = _create_or_update_metadata(
                 dataset, meta, model, order, metadata_version=metadata_version, metadata_cache=local_cache
             )
-            loaded_model_uuids.add(_load_model_element(metadata_version, meta, metadata.uuid, first_index + order))
+            model_uuid = _load_model_element(metadata_version, meta, metadata.uuid, first_index + order)
+            loaded_model_uuids.add(model_uuid)
+            legacy_models[model_uuid] = model.pk
             _check_uri(meta, meta.uri, metadata_version, owner_uuid)
             _clean_errors(model)
             _load_comments(
@@ -1781,7 +1796,7 @@ def _load_models(
                 model_uuid=metadata.uuid,
                 index=index,
             )
-            loaded_property_uuids |= _load_properties(
+            loaded_props = _load_properties(
                 dataset,
                 meta,
                 model,
@@ -1792,6 +1807,8 @@ def _load_models(
                 first_index=properties_index,
                 index=index,
             )
+            legacy_props.update(loaded_props)
+            loaded_property_uuids.update(loaded_props)
             loaded_models.append(model)
             _create_errors(meta.errors, model)
 
@@ -1820,6 +1837,7 @@ def _load_models(
         _remove_enum_rows(metadata_version, row.uuid, set(), set())
         _remove_comment_rows(metadata_version, row.uuid, set())
         delete_element(metadata_version, row.uuid)
+    return legacy_models, legacy_props
 
 
 def _load_model_element(version: Version, meta: struct.Model, uuid_: str, index: int) -> str:
@@ -1954,10 +1972,10 @@ def _load_properties(
     owner_uuid: str,
     first_index: int,
     index: _ProvisionalIndex,
-) -> set[str]:
+) -> dict[str, int]:
     """Writes the properties of a model: the `Property` row and the `PropertyElement` row (spec 6.2, task 28).
 
-    Returns the uuids of the property rows written.
+    Returns the legacy pk of each property row written, by element uuid (D-022).
     """
     local_cache: MetadataCache = (
         metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
@@ -1971,7 +1989,7 @@ def _load_properties(
     )
 
     loaded_props = []
-    loaded_uuids: set[str] = set()
+    loaded_uuids: dict[str, int] = {}
 
     for order, meta in enumerate(model_meta.properties.values(), 1):
         if meta.errors:
@@ -1996,9 +2014,10 @@ def _load_properties(
                 parent_model=PropertyElement,
                 index=index,
             )
-            loaded_uuids.add(
-                _load_property_element(metadata_version, meta, metadata.uuid, model_uuid, first_index + order)
+            property_uuid = _load_property_element(
+                metadata_version, meta, metadata.uuid, model_uuid, first_index + order
             )
+            loaded_uuids[property_uuid] = prop.pk
             _load_enums(
                 dataset,
                 meta.enums,
@@ -2873,63 +2892,32 @@ def _link_models(
     metadata_version: Version,
     metadata_cache: MetadataCache | None = None,
     *,
+    legacy_models: dict[str, int],
+    legacy_props: dict[str, int],
     index: _ProvisionalIndex,
 ) -> None:
-    model_ct = ContentType.objects.get_for_model(Model)
-    prop_ct = ContentType.objects.get_for_model(Property)
-    base_ct = ContentType.objects.get_for_model(Base)
-    base_comment_ct = ContentType.objects.get_for_model(Base)
-    model_ids = [_metadata_uuid_key(meta.id) for meta in dataset_meta.models.values() if meta.id]
-    models_by_uuid = {}
-    if model_ids:
-        # Always query the DB: this runs after _load_models, so newly inserted
-        # models are absent from the pre-built cache.
-        model_metadata = list(
-            Metadata.objects.filter(
-                content_type=model_ct,
-                uuid__in=model_ids,
-                dataset=dataset,
-                metadata_version=metadata_version,
-            ).only("uuid", "object_id")
-        )
-        model_ids_to_obj = {_metadata_uuid_key(md.uuid): md.object_id for md in model_metadata}
-        models = Model.objects.in_bulk(list(model_ids_to_obj.values()))
-        models_by_uuid = {uid: models.get(obj_id) for uid, obj_id in model_ids_to_obj.items() if models.get(obj_id)}
+    """Links the models of `dataset_meta` to their bases and reference properties (spec 5.8, 6.4).
 
-    base_meta_ids = [
-        _metadata_uuid_key(meta.base.id) for meta in dataset_meta.models.values() if meta.base and meta.base.id
-    ]
-    base_comments_by_object_id: dict[int, list[Comment]] = {}
-    if base_meta_ids:
-        # Same reason — always query the DB for base PKs.
-        base_metadata = Metadata.objects.filter(
-            content_type=base_ct,
-            uuid__in=base_meta_ids,
-            dataset=dataset,
-            metadata_version=metadata_version,
-        ).only("uuid", "object_id")
-        base_pks = [metadata.object_id for metadata in base_metadata if metadata.object_id]
-        if base_pks:
-            existing_base_comments = Comment.objects.filter(
-                content_type=base_comment_ct,
-                object_id__in=base_pks,
-                type=Comment.STRUCTURE,
-            ).only("pk", "object_id")
-            for comment in existing_base_comments:
-                base_comments_by_object_id.setdefault(comment.object_id, []).append(comment)
+    `legacy_models` and `legacy_props` are the legacy pks `_load_models` wrote, by element uuid (D-022).
+    """
+    model_ct = ContentType.objects.get_for_model(Model)
+    # The legacy rows of this import, read by their pks: the element uuids are not on them.
+    loaded = Model.objects.in_bulk(list(legacy_models.values()))
+    models_by_uuid = {uid: loaded[pk] for uid, pk in legacy_models.items() if pk in loaded}
 
     for model_meta in dataset_meta.models.values():
         if not model_meta.id:
             continue
-        if model := models_by_uuid.get(_metadata_uuid_key(model_meta.id)):
+        model_uuid = _metadata_uuid_key(model_meta.id)
+        if model := models_by_uuid.get(model_uuid):
             _link_base(
                 dataset,
                 model_meta.base,
                 model,
                 metadata_version,
-                existing_base_comments_by_object_id=base_comments_by_object_id,
                 metadata_cache=metadata_cache,
-                model_uuid=_metadata_uuid_key(model_meta.id),
+                model_uuid=model_uuid,
+                legacy_models=legacy_models,
                 index=index,
             )
 
@@ -2937,16 +2925,14 @@ def _link_models(
                 ref_prop_names = [name for name in model_meta.ref_props if name]
                 props_by_name: dict[str, Property] = {}
                 if ref_prop_names:
-                    prop_metadata = Metadata.objects.filter(
-                        content_type=prop_ct,
-                        name__in=ref_prop_names,
-                        metadata_version=metadata_version,
-                        object_id__in=Property.objects.filter(model=model).values_list("id", flat=True),
-                    ).only("name", "object_id")
-                    model_props = Property.objects.in_bulk([md.object_id for md in prop_metadata])
-                    props_by_name = {
-                        md.name: model_props.get(md.object_id) for md in prop_metadata if model_props.get(md.object_id)
-                    }
+                    rows = _current_rows(
+                        metadata_version,
+                        PropertyElement,
+                        PropertyElement.objects.filter(model_uuid=model_uuid, name__in=ref_prop_names),
+                    )
+                    prop_pks = {row.name: legacy_props[row.uuid] for row in rows if row.uuid in legacy_props}
+                    model_props = Property.objects.in_bulk(list(prop_pks.values()))
+                    props_by_name = {name: model_props[pk] for name, pk in prop_pks.items() if pk in model_props}
 
                 PropertyList.objects.filter(
                     content_type=model_ct, object_id=model.pk, metadata_version=metadata_version
@@ -2965,27 +2951,38 @@ def _link_models(
             model.update_level()
 
 
-def resolve_base_model(base_metadata: struct.Base, metadata_version: Version) -> Model | None:
-    """The model that `base_metadata` names, from `metadata_version` or from a released version of its resource.
+def resolve_base_model(name: str, metadata_version: Version) -> VersionElement | None:
+    """The model row named `name`, from `metadata_version` or from a released version of its resource (D-022).
 
-    1.  Model and Base in the same file: the model of `metadata_version` is used.
+    1.  Model and Base in the same file: the model row of `metadata_version` is used.
     2.  Otherwise the model must be in the latest released version of the resource that owns it. Drafts are
         ignored, and a model that the latest release no longer has does not resolve (spec 5.8, 6.4).
     """
-    model_content_type = ContentType.objects.get_for_model(Model)
-    base_filter = Q(metadata__content_type=model_content_type, metadata__name=base_metadata.name)
-
-    queryset = Model.objects.filter(base_filter).order_by("-created")
-    if same_version := queryset.filter(metadata_version=metadata_version).first():
+    rows = VersionElement.objects.filter(
+        element_type=ContentType.objects.get_for_model(ModelElement), name=name, current_id__isnull=False
+    ).select_related("version__dataset")
+    if same_version := rows.filter(version=metadata_version).order_by("-pk").first():
         return same_version
 
-    released = queryset.filter(metadata_version__draft=False).select_related("metadata_version__dataset")
-    for model in released.order_by(
-        "-metadata_version__major", "-metadata_version__minor", "-metadata_version__patch", "-metadata_version__id"
-    ):
-        if latest_released_version(model.metadata_version.dataset) == model.metadata_version:
-            return model
+    released = rows.filter(version__draft=False).order_by(
+        "-version__major", "-version__minor", "-version__patch", "-version__id"
+    )
+    for row in released:
+        if latest_released_version(row.version.dataset) == row.version:
+            return row
     return None
+
+
+def _legacy_model_pk(row: VersionElement, metadata_version: Version, legacy_models: dict[str, int]) -> int | None:
+    """The legacy `Model` pk of the model row `row` (D-022). None when there is none.
+
+    A model of `metadata_version` is the import's own handle. A model of another version has only its `Metadata` mirror
+    (D-017), so that read stays until the owner picks a legacy key.
+    """
+    if row.version_id == metadata_version.pk:
+        return legacy_models.get(row.uuid)
+    mirror = _mirror_metadata(row.version.dataset, row.version, row.uuid, Model)
+    return mirror.object_id if mirror else None
 
 
 def _link_base(
@@ -2993,40 +2990,36 @@ def _link_base(
     meta: struct.Base,
     model: Model,
     metadata_version: Version,
-    existing_base_comments_by_object_id: dict[int, list[Comment]] | None = None,
     metadata_cache: MetadataCache = None,
     *,
     model_uuid: str,
+    legacy_models: dict[str, int],
     index: _ProvisionalIndex,
 ):
     if meta:
         if meta.errors:
             _create_errors(meta.errors, model)
         else:
-            if base_model := resolve_base_model(meta, metadata_version):
-                if base_object := Base.objects.filter(
-                    metadata__content_type=ContentType.objects.get_for_model(Base),
-                    metadata__name=meta.name,
-                    model=base_model,
-                    metadata_version=metadata_version,
-                ).first():
-                    if not meta.id:
-                        meta.id = base_object.metadata.first().uuid
+            if base_row := resolve_base_model(meta.name, metadata_version):
+                # A model that shares a base name takes the uuid of the row of that name (spec 6.2).
+                if not meta.id and (
+                    holders := _current_rows(metadata_version, BaseElement, BaseElement.objects.filter(name=meta.name))
+                ):
+                    meta.id = holders[0].uuid
 
-                base = Base(model=base_model, metadata_version=metadata_version)
+                base = Base(
+                    model_id=_legacy_model_pk(base_row, metadata_version, legacy_models),
+                    metadata_version=metadata_version,
+                )
                 base, metadata = _create_or_update_metadata(
                     dataset, meta, base, metadata_version=metadata_version, metadata_cache=metadata_cache
                 )
                 element_uuid = _load_base_element(metadata_version, meta, metadata.uuid, model_uuid, index)
-                existing_comments = None
-                if existing_base_comments_by_object_id is not None:
-                    existing_comments = existing_base_comments_by_object_id.get(base.pk)
                 _load_comments(
                     dataset,
                     meta.comments,
                     base,
                     metadata_version,
-                    existing_comments=existing_comments,
                     metadata_cache=metadata_cache,
                     parent_uuid=element_uuid,
                     parent_model=BaseElement,
@@ -3059,7 +3052,7 @@ def _link_base(
 def _load_base_element(
     version: Version, meta: struct.Base, base_uuid: str, model_uuid: str, index: _ProvisionalIndex
 ) -> str:
-    """Writes the base row of the model `model_uuid` in `version`, with the content `Metadata` holds (spec 6.2, 6.9).
+    """Writes the base row of the model `model_uuid` in `version`, with its content (spec 6.2, 6.9).
 
     The text goes in the language the import runs in, as `_load_model_element`. Returns the uuid of the row, which
     `_base_uuid_for` chooses.

@@ -354,10 +354,12 @@ def test_structure_with_base_model_two_manifests(app: DjangoTestApp):
     base_structure.dataset.current_structure = base_structure
     base_structure.dataset.save()
     version = create_structure_objects(base_structure)
+    # The base is in a released version of its dataset, as in production (spec 5.8, D-023).
+    Version.objects.filter(pk=version.pk).update(draft=False, major=1, minor=0, patch=0)
 
     structure_with_base.dataset.current_structure = structure_with_base
     structure_with_base.dataset.save()
-    create_structure_objects(structure_with_base, version)
+    create_structure_objects(structure_with_base)
 
     models = Model.objects.all()
     assert models.count() == 2

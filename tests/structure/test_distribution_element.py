@@ -174,6 +174,25 @@ def test_a_resource_the_import_no_longer_has_keeps_its_row_like_its_legacy_row()
 
 
 @pytest.mark.django_db
+def test_a_re_import_keeps_the_resource_uuids_and_adds_no_legacy_row_when_the_metadata_rows_are_gone():
+    """The uuid of a resource is its element row's, found without `Metadata`; the import reuses the legacy rows (spec 6.2)."""
+    # The released first version keeps `Dataset.name` working, as in test_services.py (35-1-07).
+    dataset = _dataset(_name("res-identity"))
+    csv = _csv(_name("res-identity"), rows=[_resource("r1"), _resource("r2")])
+    released = _import(dataset, csv)
+    Version.objects.filter(pk=released.pk).update(draft=False, major=1, minor=0, patch=0)
+    version = _import(dataset, csv)
+    before = {row.current.name: row.uuid for row in _rows(version)}
+    assert len(before) == 2
+
+    Metadata.objects.filter(metadata_version=version).delete()
+    _import(dataset, csv, version)
+
+    assert {row.current.name: row.uuid for row in _rows(version)} == before
+    assert DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version).count() == 2
+
+
+@pytest.mark.django_db
 def test_a_distribution_that_loses_its_metadata_row_loses_its_row():
     dataset = _dataset(_name("res-orphan"))
     version = _import(dataset, _csv(_name("res-orphan"), rows=[_resource("r1"), _resource("r2")]))

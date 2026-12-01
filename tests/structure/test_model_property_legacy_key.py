@@ -17,16 +17,19 @@ from vitrina.structure.models import Metadata, Model, Property
 from vitrina.users.factories import UserFactory
 
 
-def _legacy_metadata(dataset, content_type: type, short: str) -> Metadata:
+def _legacy_metadata(dataset, content_type: type, name: str) -> Metadata:
     return Metadata.objects.get(
-        dataset=dataset, content_type=ContentType.objects.get_for_model(content_type), name__endswith=f"/{short}"
+        dataset=dataset, content_type=ContentType.objects.get_for_model(content_type), name=name
     )
 
 
 def _kinds(dataset) -> list:
     """The `Metadata` rows of the dataset of the two kinds 35-1-16 stops writing, as values (for a before and after)."""
-    kinds = [ContentType.objects.get_for_model(Model), ContentType.objects.get_for_model(Property)]
-    return list(Metadata.objects.filter(dataset=dataset, content_type__in=kinds).order_by("pk").values())
+    return list(Metadata.objects.filter(dataset=dataset, content_type__in=_kinds()).order_by("pk").values())
+
+
+def _kinds() -> list[ContentType]:
+    return [ContentType.objects.get_for_model(Model), ContentType.objects.get_for_model(Property)]
 
 
 def _legacy_pks(version) -> tuple[list[int], list[int]]:
@@ -42,15 +45,35 @@ def test_backfill_gives_a_legacy_model_and_property_the_uuid_of_its_metadata_row
     slug = _name("legacy-key-backfill")
     dataset = _dataset(slug)
     version = _import(dataset, _csv(slug, rows=[*_model("Person"), {"property": "code", "type": "string"}]))
-    person = _legacy_metadata(dataset, Model, "Person")
-    code = _legacy_metadata(dataset, Property, "code")
-    Model.objects.filter(metadata_version=version).update(element_uuid="")
-    Property.objects.filter(metadata_version=version).update(element_uuid="")
+    # The state before the stop: the legacy rows have their own `Metadata` rows and no key yet.
+    person = Model.objects.get(metadata_version=version)
+    code = Property.objects.filter(metadata_version=version).order_by("pk").last()  # `code`, after the key `id`
+    Metadata.objects.filter(metadata_version=version, content_type__in=_kinds()).delete()
+    Metadata.objects.create(
+        dataset=dataset,
+        uuid="person-uuid",
+        name=f"{slug}/Person",
+        content_type=ContentType.objects.get_for_model(Model),
+        object_id=person.pk,
+        metadata_version=version,
+        version=1,
+    )
+    Metadata.objects.create(
+        dataset=dataset,
+        uuid="code-uuid",
+        name="code",
+        content_type=ContentType.objects.get_for_model(Property),
+        object_id=code.pk,
+        metadata_version=version,
+        version=1,
+    )
+    Model.objects.filter(pk=person.pk).update(element_uuid="")
+    Property.objects.filter(pk=code.pk).update(element_uuid="")
 
     backfill.backfill_element_uuid(django_apps, None)
 
-    assert Model.objects.get(pk=person.object_id).element_uuid == person.uuid != ""
-    assert Property.objects.get(pk=code.object_id).element_uuid == code.uuid != ""
+    assert Model.objects.get(pk=person.pk).element_uuid == "person-uuid"
+    assert Property.objects.get(pk=code.pk).element_uuid == "code-uuid"
 
 
 @pytest.mark.django_db
@@ -87,7 +110,7 @@ def test_a_model_created_in_the_ui_is_found_by_the_next_import_and_the_next_edit
     slug = _name("legacy-key-ui")
     dataset = _dataset(slug)
     version = _import(dataset, _csv(slug, rows=_model("Person")))
-    person_pk = _legacy_metadata(dataset, Model, "Person").object_id
+    person_pk = Model.objects.get(metadata_version=version).pk
 
     form = app.get(reverse("model-create", args=[dataset.pk, version.pk])).forms["model-form"]
     form["name"] = "Place"

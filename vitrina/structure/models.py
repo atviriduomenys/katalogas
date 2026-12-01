@@ -188,6 +188,8 @@ class Model(models.Model):
         related_name="base_models",
     )
     is_parameterized = models.BooleanField(default=False, verbose_name=_("Parametrizuotas"))
+    # The uuid of the model's element row in `metadata_version`: the key of this row (spec 6.9, D-065). "" when none.
+    element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
     objects = models.Manager()
     metadata = GenericRelation("Metadata")
@@ -382,6 +384,8 @@ class Property(models.Model):
         related_name="child_properties",
     )
     given = models.BooleanField(_("Duota savybė"), default=True)
+    # The uuid of the property's element row in `metadata_version`: the key of this row (spec 6.9, D-065). "" when none.
+    element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
     objects = models.Manager()
     metadata = GenericRelation("Metadata")

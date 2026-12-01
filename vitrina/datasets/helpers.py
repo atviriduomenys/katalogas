@@ -8,7 +8,8 @@ from django.http import HttpRequest
 from slugify import slugify
 
 from vitrina.orgs.models import Organization, Representative
-from vitrina.datasets.models import Dataset, Metadata
+from vitrina.datasets.models import Dataset
+from vitrina.structure.models import DatasetHeader, VersionElement
 
 
 def is_child_resources_list(request: HttpRequest) -> bool:
@@ -57,7 +58,7 @@ def generate_unique_dataset_name(organization: Organization, dataset: Dataset) -
     """
     Generates a unique dataset name for the given organization and dataset.
     The function creates a base name using the organization's information and the dataset's title.
-    It then checks for existing dataset names in the Metadata model that start with the base name.
+    It then checks the names of the dataset header rows of all versions that start with the base name (spec 6.2).
     If the base name is not already used, it returns the base name.
     If the base name exists, it appends an incremented numeric suffix to ensure uniqueness.
     Args:
@@ -69,8 +70,10 @@ def generate_unique_dataset_name(organization: Organization, dataset: Dataset) -
     """
     base_name = generate_dataset_name(organization, dataset.title)
 
-    existing_names = Metadata.objects.filter(
-        content_type=ContentType.objects.get_for_model(Dataset), name__startswith=base_name
+    existing_names = VersionElement.objects.filter(
+        element_type=ContentType.objects.get_for_model(DatasetHeader),
+        current_id__isnull=False,
+        name__startswith=base_name,
     ).values_list("name", flat=True)
 
     if base_name not in existing_names:

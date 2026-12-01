@@ -12,7 +12,8 @@ from vitrina.datasets.models import Dataset, Contact
 from vitrina.identifiers.models import Agency
 from vitrina.orgs.models import Organization
 from vitrina.resources.models import Format
-from vitrina.structure.models import Metadata
+from vitrina.structure.element_reads import header_element
+from vitrina.structure.models import DatasetHeader, VersionElement
 from vitrina.uapi.models import Agent
 from vitrina.users.models import User
 from vitrina.validators import validate_absolute_uri
@@ -25,8 +26,15 @@ UAPI_CONCEPT_CODE = "UAPI"
 JSON_FORMAT = "JSON"
 
 
+def _current_name(dataset: Dataset) -> str:
+    """The name of the header of the dataset's current version (spec 6.9)."""
+    version = dataset.latest_version()
+    header = header_element(version) if version else None
+    return header.name if header else ""
+
+
 def validate_dataset_name(name: str | None, dataset: Dataset | None, organization: Organization) -> None:
-    existing_metadata = dataset.metadata.first() if dataset and dataset.pk else None
+    has_pk = bool(dataset and dataset.pk)
 
     if name:
         if not name.isascii():
@@ -52,18 +60,20 @@ def validate_dataset_name(name: str | None, dataset: Dataset | None, organizatio
         if not suffix:
             raise ValidationError(_("Po „%(prefix)s“ turi būti bent vienas simbolis.") % {"prefix": matched_prefix})
 
-        metadata_qs = Metadata.objects.filter(
-            content_type=ContentType.objects.get_for_model(Dataset),
+        # Every header row of this dataset is its own, in all versions (D-032).
+        headers = VersionElement.objects.filter(
+            element_type=ContentType.objects.get_for_model(DatasetHeader),
+            current_id__isnull=False,
             name=name,
         )
-        if existing_metadata:
-            metadata_qs = metadata_qs.exclude(pk=existing_metadata.pk)
+        if has_pk:
+            headers = headers.exclude(version__dataset=dataset)
 
-        if metadata_qs.exists():
+        if headers.exists():
             raise ValidationError(_("Duomenų rinkinys su šiuo kodiniu pavadinimu jau egzistuoja."))
 
     else:
-        if existing_metadata and existing_metadata.name:
+        if has_pk and _current_name(dataset):
             raise ValidationError(
                 _("Kodinis pavadinimas yra privalomas, jei duomenų rinkinys jau turi kodinį pavadinimą.")
             )

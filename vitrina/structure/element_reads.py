@@ -6,6 +6,8 @@ element are strings (`"public"`), and the forms and views compare them on the `M
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.db.models import Q
@@ -93,6 +95,11 @@ def _current(version: Version, model: type[models.Model]) -> models.QuerySet:
         version=version, element_type=ContentType.objects.get_for_model(model), current_id__isnull=False
     ).values("current_id")
     return model.objects.filter(pk__in=ids)
+
+
+def version_property_elements(version: Version) -> models.QuerySet:
+    """The current properties of every model of `version`."""
+    return _current(version, PropertyElement)
 
 
 def model_element(version: Version, name: str) -> ModelElement | None:
@@ -304,3 +311,24 @@ def param_lines(version: Version, param_uuid: str) -> list[ParamItemElement]:
     rows = param_line_rows(version, param_uuid)
     items = ParamItemElement.objects.in_bulk([row.current_id for row in rows])
     return [items[row.current_id] for row in rows]
+
+
+def datasets_with_models(dataset_pks: Iterable[int]) -> set[int]:
+    """The datasets among `dataset_pks` whose current version (`Dataset.latest_version`, spec 6.9) has a model row.
+
+    Two queries whatever the number of datasets (D-031): the latest version of each dataset, then their model rows.
+    """
+    pks = set(dataset_pks)
+    if not pks:
+        return set()
+    latest: dict[int, int] = {}
+    versions = Version.objects.filter(dataset_id__in=pks).order_by("dataset_id", "-major", "-minor", "-patch", "-id")
+    for version_id, dataset_id in versions.values_list("id", "dataset_id"):
+        latest.setdefault(dataset_id, version_id)
+    with_models = VersionElement.objects.filter(
+        version_id__in=list(latest.values()),
+        element_type=ContentType.objects.get_for_model(ModelElement),
+        current_id__isnull=False,
+    ).values_list("version_id", flat=True)
+    dataset_of = {version_id: dataset_id for dataset_id, version_id in latest.items()}
+    return {dataset_of[version_id] for version_id in with_models.distinct()}

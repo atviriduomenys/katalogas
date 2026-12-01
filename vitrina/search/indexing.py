@@ -1,6 +1,7 @@
 import html
 import logging
 
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Prefetch
 from django.template.loader import render_to_string
@@ -14,7 +15,7 @@ from vitrina.search.models import (
     RequestSearchDoc,
     RequestSearchFacet,
 )
-from vitrina.structure.models import Model, Property
+from vitrina.structure.models import ModelElement, PropertyElement, Version, VersionElement
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,28 @@ def indexable_datasets():
     ).filter(Exists(translation_model.objects.filter(master_id=OuterRef("pk"), title__isnull=False)))
 
 
+def _current_element_prefetches() -> list[Prefetch]:
+    """The rows of the current version (D-030) and their elements, one prefetch per element type (spec 6.9, D-034).
+
+    `current_versions` is the latest version of each dataset. The two element prefetches are separate, so the translations
+    of each element type are read by its own query.
+    """
+    prefetches = [
+        Prefetch(
+            "dataset_version",
+            queryset=Version.objects.order_by("-major", "-minor", "-patch", "-id")[:1],
+            to_attr="current_versions",
+        )
+    ]
+    for element_model, to_attr in ((ModelElement, "model_rows"), (PropertyElement, "property_rows")):
+        rows = VersionElement.objects.filter(
+            element_type=ContentType.objects.get_for_model(element_model),
+            current_id__isnull=False,
+        ).prefetch_related("current__translations")
+        prefetches.append(Prefetch("current_versions__version_elements", queryset=rows, to_attr=to_attr))
+    return prefetches
+
+
 def dataset_index_queryset():
     return (
         indexable_datasets()
@@ -116,13 +139,7 @@ def dataset_index_queryset():
                 "datasetdistribution_set",
                 queryset=DatasetDistribution.objects.select_related("format").prefetch_related("translations"),
             ),
-            Prefetch(
-                "model_set",
-                queryset=Model.objects.prefetch_related(
-                    "metadata",
-                    Prefetch("model_properties", queryset=Property.objects.prefetch_related("metadata")),
-                ),
-            ),
+            *_current_element_prefetches(),
             Prefetch("dataset_request", queryset=Request.objects.prefetch_related("translations")),
         )
     )

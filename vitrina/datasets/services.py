@@ -30,6 +30,8 @@ from vitrina.orgs.services import has_perm, Action, hash_api_key
 from vitrina.requests.models import Request, RequestObject
 from vitrina.resources.models import Format
 from vitrina.settings import SPINTA_SERVER_URL
+from vitrina.structure.element_reads import datasets_with_models
+from vitrina.structure.element_rows import model_rows
 from vitrina.structure.models import Version
 from vitrina.users.models import User
 from rest_framework.request import Request as DrfRequest
@@ -471,9 +473,8 @@ class DynamicResourceService:
         if not self.dataset.is_part_of_dataservice():
             return []
 
-        models = self.dataset.model_set.all()
-        if not is_for_rdf_export:
-            models = self.dataset.model_set.filter(metadata_version=self.metadata_version)
+        version = self.dataset.latest_version() if is_for_rdf_export else self.metadata_version
+        models = model_rows(version) if version else []
         if not models:
             return []
         return [
@@ -811,9 +812,9 @@ def build_dataset_rows(datasets: Iterable[Dataset]) -> list[DatasetListRow]:
     if any(dataset.category.all() for dataset in datasets):
         root_icons = Category.root_icons()
 
-    dataservice_formats = None
-    if any(dataset.serves_dataservice_formats() for dataset in datasets):
-        dataservice_formats = list(Dataset.dataservice_formats())
+    # One check for the page: the datasets with a UAPI distribution, and of those the ones with a model (D-031).
+    with_models = datasets_with_models(dataset.pk for dataset in datasets if dataset.has_uapi_distribution())
+    dataservice_formats = list(Dataset.dataservice_formats()) if with_models else None
 
     return [
         DatasetListRow(
@@ -821,7 +822,7 @@ def build_dataset_rows(datasets: Iterable[Dataset]) -> list[DatasetListRow]:
             icon=dataset.get_icon(root_icons),
             hits=hits.get(dataset.pk, 0),
             groups=[group for pk, group in groups.items() if pk in group_pks_by_dataset[dataset.pk]],
-            formats=dataset.get_available_formats(dataservice_formats),
+            formats=dataset.get_available_formats(dataservice_formats, has_model=dataset.pk in with_models),
         )
         for dataset in datasets
     ]

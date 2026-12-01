@@ -41,7 +41,6 @@ def home(request):
         .prefetch_related(
             "category__datasetgroupcategoryuri_set",
             "excluded_groups",
-            "model_set",
             "datasetdistribution_set__format",
         )
         .order_by("-published")[:cards_limit]

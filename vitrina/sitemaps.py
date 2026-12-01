@@ -3,7 +3,7 @@ from django.contrib import sitemaps
 
 from vitrina.datasets.models import Dataset
 from vitrina.orgs.models import Organization
-from vitrina.structure.models import Model
+from vitrina.structure.element_rows import model_rows
 
 
 class RootSitemap(Sitemap):
@@ -35,7 +35,11 @@ class ModelSitemap(Sitemap):
 
     # Only public models
     def items(self):
-        return [model for model in Model.objects.all().order_by("id") if model.is_opened()]
+        rows = []
+        for dataset in Dataset.objects.filter(status=Dataset.HAS_DATA).order_by("pk"):
+            if version := dataset.latest_version():
+                rows.extend(model_rows(version))
+        return rows
 
 
 class OrganizationSitemap(Sitemap):

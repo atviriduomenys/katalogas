@@ -46,7 +46,14 @@ from vitrina.datasets.managers import (
 from vitrina.models import UUIDBaseModel
 from vitrina.orgs.models import Organization, Representative
 from vitrina.projects.models import Project
-from vitrina.structure.models import Model, Base, Property, Metadata, Version
+from vitrina.structure.element_reads import (
+    datasets_with_models,
+    header_element,
+    model_elements,
+    version_property_elements,
+)
+from vitrina.structure.element_rows import translated
+from vitrina.structure.models import Model, Base, Property, Metadata, ModelElement, PropertyElement, Version
 from vitrina.users.models import User
 from vitrina.datasets.tasks import update_applicable_legislation_description
 from vitrina.uapi.models import Agent
@@ -855,14 +862,60 @@ class Dataset(Resource):
     def get_resource_titles(self) -> list[str]:
         return [dist.title for dist in self.datasetdistribution_set.all() if dist.title]
 
+    def _current_structure(self) -> tuple[list[ModelElement], list[PropertyElement]]:
+        """The models and the properties of the current version (`latest_version`, spec 6.9), read once per instance.
+
+        The search index prefetches them (`current_versions`, `model_rows`, `property_rows`, D-034); without the prefetch
+        they are read here, with their translations.
+        """
+        if not hasattr(self, "_cached_current_structure"):
+            if hasattr(self, "current_versions"):
+                self._cached_current_structure = self._prefetched_structure()
+            else:
+                self._cached_current_structure = self._queried_structure()
+        return self._cached_current_structure
+
+    def _prefetched_structure(self) -> tuple[list[ModelElement], list[PropertyElement]]:
+        if not self.current_versions:
+            return [], []
+        version = self.current_versions[0]
+        models = [row.current for row in version.model_rows if row.current is not None]
+        model_uuids = {row.uuid for row in version.model_rows}
+        properties = [
+            row.current
+            for row in version.property_rows
+            if row.current is not None and row.current.model_uuid in model_uuids
+        ]
+        return models, properties
+
+    def _queried_structure(self) -> tuple[list[ModelElement], list[PropertyElement]]:
+        version = self.latest_version()
+        if version is None:
+            return [], []
+        models = list(model_elements(version).prefetch_related("translations"))
+        model_uuids = {model.uuid for model in models}
+        properties = [
+            prop
+            for prop in version_property_elements(version).prefetch_related("translations")
+            if prop.model_uuid in model_uuids
+        ]
+        return models, properties
+
+    def _current_models(self) -> list[ModelElement]:
+        return self._current_structure()[0]
+
+    def _current_properties(self) -> list[PropertyElement]:
+        return self._current_structure()[1]
+
     def get_model_title_list(self) -> list[str]:
-        return [model.title for model in self.model_set.all()]
+        return [translated(model, "title") for model in self._current_models()]
 
     def get_model_name_list(self) -> list[str]:
-        return [model.full_name for model in self.model_set.all() if model.name]
+        return [model.name for model in self._current_models() if model.name]
 
     def get_property_title_list(self) -> list[str]:
-        return [prop.title for model in self.model_set.all() for prop in model.model_properties.all() if prop.title]
+        titles = (translated(prop, "title") for prop in self._current_properties())
+        return [title for title in titles if title]
 
     def get_request_title_list(self) -> list[str]:
         return [request.title for request in self.dataset_request.all() if request.title]
@@ -881,15 +934,11 @@ class Dataset(Resource):
         return [dist.description for dist in self.datasetdistribution_set.all() if dist.description]
 
     def get_model_title_description(self) -> list[str]:
-        return [model.description for model in self.model_set.all()]
+        return [translated(model, "description") for model in self._current_models()]
 
     def get_property_title_description(self) -> list[str]:
-        return [
-            prop.description
-            for model in self.model_set.all()
-            for prop in model.model_properties.all()
-            if prop.description
-        ]
+        descriptions = (translated(prop, "description") for prop in self._current_properties())
+        return [description for description in descriptions if description]
 
     def get_request_title_description(self) -> list[str]:
         return [request.description for request in self.dataset_request.all() if request.description]
@@ -973,12 +1022,21 @@ class Dataset(Resource):
     def filter_formats(self):
         return [fmt.pk for fmt in self.get_available_formats()]
 
-    def serves_dataservice_formats(self, distributions=None) -> bool:
-        if not self.model_set.all():
-            return False
+    def has_uapi_distribution(self, distributions=None) -> bool:
         if distributions is None:
             distributions = self.datasetdistribution_set.all()
         return any(dist.format.extension == "UAPI" for dist in distributions if dist.format)
+
+    def serves_dataservice_formats(self, distributions=None, has_model: bool | None = None) -> bool:
+        """True when the dataset has a UAPI distribution and its current version has a model (D-031).
+
+        `has_model` is the answer of `datasets_with_models` for a list page; without it the check is made here.
+        """
+        if not self.has_uapi_distribution(distributions):
+            return False
+        if has_model is None:
+            return self.pk in datasets_with_models([self.pk])
+        return has_model
 
     @classmethod
     def dataservice_formats(cls):
@@ -986,10 +1044,10 @@ class Dataset(Resource):
 
         return Format.objects.filter(title__in=DATASERVICE_FORMAT_TITLES)
 
-    def get_available_formats(self, dataservice_formats: list | None = None):
+    def get_available_formats(self, dataservice_formats: list | None = None, has_model: bool | None = None):
         distributions = list(self.datasetdistribution_set.all())
         formats = [dist.get_format() for dist in distributions if dist.get_format()]
-        if self.serves_dataservice_formats(distributions):
+        if self.serves_dataservice_formats(distributions, has_model=has_model):
             if dataservice_formats is None:
                 dataservice_formats = list(self.dataservice_formats())
             formats = formats + dataservice_formats
@@ -1696,17 +1754,19 @@ class DatasetStructure(models.Model):
         db_table = "dataset_structure"
 
     def __str__(self):
-        if self.dataset and self.dataset.metadata.first():
-            if self.dataset.metadata.first().title:
-                return self.dataset.metadata.first().title
-            else:
-                return self.dataset.metadata.first().name
-        else:
+        if self.dataset is None:
             return str(_("Struktūra"))
+        if title := self.dataset.safe_translation_getter("title", language_code=self.dataset.get_current_language()):
+            return title
+        version = self.dataset.latest_version()
+        header = header_element(version) if version else None
+        return header.name if header and header.name else str(_("Struktūra"))
 
     def get_absolute_url(self):
-        metadata_version = self.dataset.metadata.last().metadata_version
-        return reverse("dataset-structure", kwargs={"pk": self.dataset.pk, "version_id": metadata_version.pk})
+        version = self.dataset.latest_version() if self.dataset else None
+        if version is None:
+            return None
+        return reverse("dataset-structure", kwargs={"pk": self.dataset.pk, "version_id": version.pk})
 
     def file_size(self):
         if self.file:

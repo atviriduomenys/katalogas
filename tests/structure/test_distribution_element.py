@@ -174,7 +174,7 @@ def test_a_resource_the_import_no_longer_has_keeps_its_row_like_its_legacy_row()
 
 
 @pytest.mark.django_db
-def test_a_re_import_keeps_the_resource_uuids_and_adds_no_legacy_row_when_the_metadata_rows_are_gone():
+def test_a_re_import_keeps_the_resource_uuids_when_the_metadata_rows_are_gone():
     """The uuid of a resource is its element row's, found without `Metadata`; the import reuses the legacy rows (spec 6.2)."""
     # The released first version keeps `Dataset.name` working, as in test_services.py (35-1-07).
     dataset = _dataset(_name("res-identity"))
@@ -193,11 +193,15 @@ def test_a_re_import_keeps_the_resource_uuids_and_adds_no_legacy_row_when_the_me
 
 
 @pytest.mark.django_db
-def test_a_distribution_that_loses_its_metadata_row_loses_its_row():
+def test_a_distribution_that_leaves_the_version_loses_its_row():
+    """A distribution leaves the version when its last model is dropped, and its row goes with it (spec 6.9, D-028)."""
     dataset = _dataset(_name("res-orphan"))
     version = _import(dataset, _csv(_name("res-orphan"), rows=[_resource("r1"), _resource("r2")]))
     assert _rows(version).count() == 2
-    next(meta for meta in _metas(version) if meta.name == "r2").delete()
+    [distribution] = DatasetDistribution.objects.filter(
+        dataset=dataset, metadata_version=version, download_url="http://example.com/r2.csv"
+    )
+    distribution.delete_resource_metadata_if_has_no_models()
 
     _import(dataset, _csv(_name("res-orphan"), rows=[_resource("r1")]), version)
 
@@ -210,15 +214,13 @@ def test_the_element_row_follows_a_resource_edit():
     """The resource form changes the legacy row and the `Metadata` row, so the element row follows."""
     dataset = _dataset(_name("res-edit"))
     version = _import(dataset, _csv(_name("res-edit"), rows=[_resource("r1", title="Res")]))
-    [metadata] = _metas(version)
+    [uuid_] = [row.uuid for row in _rows(version)]
 
-    metadata.name = "r1-edited"
-    metadata.title = "Redaguotas"
-    metadata.description = "Aprašymas"
-    metadata.level_given = 2
-    metadata.access = Metadata.PUBLIC
-    metadata.save()
-    sync_distribution_element(metadata)
+    sync_distribution_element(
+        version,
+        uuid_,
+        {"name": "r1-edited", "access": "public", "level_given": 2, "title": "Redaguotas", "description": "Aprašymas"},
+    )
 
     [row] = _rows(version)
     element = row.current
@@ -232,14 +234,94 @@ def test_the_element_row_follows_a_resource_edit():
 def test_a_version_that_is_not_a_draft_keeps_its_row():
     dataset = _dataset(_name("res-released"))
     version = _import(dataset, _csv(_name("res-released"), rows=[_resource("r1", title="Res")]))
-    [metadata] = _metas(version)
+    [uuid_] = [row.uuid for row in _rows(version)]
     _released(version)
 
-    metadata.title = "Redaguotas"
-    metadata.save()
-    sync_distribution_element(metadata)
+    sync_distribution_element(version, uuid_, {"title": "Redaguotas"})
 
     assert _translations(_rows(version).get().current)["title"] == {"lt": "Res"}
+
+
+SHARED_SOURCE = "http://example.com/shared.csv"
+
+
+def _distribution_of(version: Version, uuid_: str) -> int:
+    """The legacy distribution pk of a resource, read from its `Metadata` row (a test read only)."""
+    return Metadata.objects.get(
+        uuid=uuid_, content_type=ContentType.objects.get_for_model(DatasetDistribution), metadata_version=version
+    ).object_id
+
+
+@pytest.mark.django_db
+def test_the_import_gives_each_distribution_the_uuid_of_its_element_row():
+    dataset = _dataset(_name("res-key"))
+    version = _import(dataset, _csv(_name("res-key"), rows=[_resource("r1"), _resource("r2")]))
+
+    keys = {
+        distribution.element_uuid
+        for distribution in DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version)
+    }
+    assert keys == {row.uuid for row in _rows(version)}
+    assert len(keys) == 2
+
+
+@pytest.mark.django_db
+def test_two_resources_with_one_source_keep_their_distribution_and_uuid_when_their_order_changes():
+    dataset = _dataset(_name("res-twin"))
+    first, second = _resource("r1", source=SHARED_SOURCE), _resource("r2", source=SHARED_SOURCE)
+    version = _import(dataset, _csv(_name("res-twin"), rows=[first, second]))
+    before = {row.current.name: row.uuid for row in _rows(version)}
+    distributions = {name: _distribution_of(version, uuid_) for name, uuid_ in before.items()}
+    assert len(set(distributions.values())) == 2
+
+    _import(dataset, _csv(_name("res-twin"), rows=[second, first]), version)
+
+    assert {row.current.name: row.uuid for row in _rows(version)} == before
+    assert {name: _distribution_of(version, uuid_) for name, uuid_ in before.items()} == distributions
+    assert DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version).count() == 2
+
+
+@pytest.mark.django_db
+def test_a_changed_source_keeps_the_distribution_and_its_uuid():
+    dataset = _dataset(_name("res-source"))
+    version = _import(dataset, _csv(_name("res-source"), rows=[_resource("r1", source="http://example.com/old.csv")]))
+    [before] = _rows(version)
+    [distribution] = DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version)
+
+    _import(dataset, _csv(_name("res-source"), rows=[_resource("r1", source="http://example.com/new.csv")]), version)
+
+    [row] = _rows(version)
+    [kept] = DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version)
+    assert (row.uuid, kept.pk) == (before.uuid, distribution.pk)
+    assert kept.download_url == "http://example.com/new.csv"
+
+
+@pytest.mark.django_db
+def test_a_distribution_assigned_to_a_version_by_a_model_gets_its_element_uuid():
+    dataset = _dataset(_name("res-assigned"))
+    version = _import(dataset, _csv(_name("res-assigned"), rows=[*_model("Country")]))
+    distribution = DatasetDistributionFactory(
+        dataset=dataset, name="extra", type="URL", download_url="http://example.com/x"
+    )
+
+    metadata = distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+
+    distribution.refresh_from_db()
+    assert distribution.element_uuid == metadata.uuid
+
+
+@pytest.mark.django_db
+def test_backfill_gives_the_distribution_the_uuid_of_its_metadata_row_in_its_version():
+    dataset = _dataset(_name("res-key-backfill"))
+    version = _import(dataset, _csv(_name("res-key-backfill"), rows=[_resource("r1")]))
+    [meta] = _metas(version)
+    DatasetDistribution.objects.filter(dataset=dataset).update(element_uuid="")
+
+    key_backfill = importlib.import_module("vitrina.structure.migrations.0055_distribution_element_uuid_backfill")
+    key_backfill.backfill_element_uuid(django_apps, None)
+
+    [distribution] = DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version)
+    assert distribution.element_uuid == meta.uuid
 
 
 @pytest.mark.django_db

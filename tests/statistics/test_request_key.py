@@ -41,4 +41,3 @@ def test_model_request_is_not_counted_through_an_older_version():
     RequestObject.objects.create(request=RequestFactory(), element_uuid="m-1")
 
     assert _get_requests() == []
-

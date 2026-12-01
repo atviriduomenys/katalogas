@@ -294,6 +294,8 @@ class RequestObject(models.Model):
     content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE, null=True)
     object_id = models.PositiveIntegerField(null=True)
     content_object = GenericForeignKey("content_type", "object_id")
+    # The element uuid of a model or property request (D-036): the key the request reads take.
+    element_uuid = models.CharField(max_length=255, blank=True, null=True, db_index=True)
     request = models.ForeignKey(Request, on_delete=models.CASCADE)
 
     external_object_id = models.CharField(max_length=255, blank=True, null=True)

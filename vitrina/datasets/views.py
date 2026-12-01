@@ -93,7 +93,12 @@ from vitrina.datasets.helpers import (
 )
 from vitrina.structure import VersionStatus
 from vitrina.structure.views import DatasetStructureMixin, _legacy_metadata
-from vitrina.structure.element_reads import current_model_names, dataset_model_rows, model_element
+from vitrina.structure.element_reads import (
+    current_model_names,
+    dataset_model_rows,
+    element_request_uuids,
+    model_element,
+)
 
 from vitrina.tasks.models import Task
 from vitrina.uapi.models import Agent
@@ -161,7 +166,7 @@ from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.statistics.helpers import get_start_date_based_on_frequency
 from vitrina.statistics.models import DatasetStats, ModelDownloadStats
 from vitrina.statistics.views import StatsMixin
-from vitrina.structure.models import Metadata, Property, Model
+from vitrina.structure.models import Metadata, Model
 from vitrina.structure.services import (
     create_draft,
     create_structure_objects,
@@ -1965,21 +1970,14 @@ class DatasetRequestsView(DatasetStructureMixin, PermissionRequiredMixin, Histor
         return has_perm(self.request.user, Action.VIEW, self.object)
 
     def get_queryset(self):
-        model_ids = Model.objects.filter(dataset=self.object).values_list("pk", flat=True)
-        property_ids = Property.objects.filter(model__pk__in=model_ids).values_list("pk", flat=True)
+        # A model or property request is listed by its element uuid, in the dataset's current version (D-036, D-030).
+        element_uuids = element_request_uuids(self.object.latest_version())
         return RequestObject.objects.filter(
             Q(
                 content_type=ContentType.objects.get_for_model(self.object),
                 object_id=self.object.pk,
             )
-            | Q(
-                content_type=ContentType.objects.get_for_model(Model),
-                object_id__in=model_ids,
-            )
-            | Q(
-                content_type=ContentType.objects.get_for_model(Property),
-                object_id__in=property_ids,
-            )
+            | Q(element_uuid__in=element_uuids)
         ).order_by("-request__created", "request__status")
 
     def get_context_data(self, **kwargs):

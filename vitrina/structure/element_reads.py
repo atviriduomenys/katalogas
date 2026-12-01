@@ -403,6 +403,37 @@ def dataset_model_rows(dataset) -> models.QuerySet:
     ).select_related("version")
 
 
+def element_request_uuids(version: Version) -> models.QuerySet:
+    """The uuids of the current model and property rows of `version`: the request key of an element (D-036)."""
+    return VersionElement.objects.filter(
+        version=version,
+        element_type__in=[
+            ContentType.objects.get_for_model(ModelElement),
+            ContentType.objects.get_for_model(PropertyElement),
+        ],
+        current_id__isnull=False,
+    ).values("uuid")
+
+
+def datasets_of_element_requests(uuids: Iterable[str]) -> set[int]:
+    """The datasets whose current version (D-030) has a current model or property row with one of `uuids` (D-036). Two queries."""
+    uuids = list(uuids)
+    if not uuids:
+        return set()
+    rows = list(
+        VersionElement.objects.filter(
+            uuid__in=uuids,
+            element_type__in=[
+                ContentType.objects.get_for_model(ModelElement),
+                ContentType.objects.get_for_model(PropertyElement),
+            ],
+            current_id__isnull=False,
+        ).values_list("version_id", "version__dataset_id")
+    )
+    current = current_version_ids({dataset_id for _, dataset_id in rows})
+    return {dataset_id for version_id, dataset_id in rows if current.get(dataset_id) == version_id}
+
+
 def resource_element(version: Version | None, uuid: str | None) -> DistributionElement | None:
     """The resource row of `version` with the element uuid `uuid` (the `DatasetDistribution.element_uuid`, D-028)."""
     if version is None or not uuid:

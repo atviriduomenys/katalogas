@@ -14,7 +14,7 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.statistics.models import DatasetStats
 from vitrina.structure.element_reads import current_model_names, current_version_ids
-from vitrina.structure.models import Model, ModelElement, Property, PropertyElement, VersionElement
+from vitrina.structure.models import ModelElement, PropertyElement, VersionElement
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,39 @@ def _get_projects():
     )
 
 
+def _get_element_requests():
+    """Model and property requests, each counted once per request and dataset (D-030, D-036).
+
+    The element rows of each dataset's latest version give the key (`element_uuid`). A request whose element is gone
+    is not counted.
+    """
+    versions = list(current_version_ids(Dataset.objects.values("pk")).values())
+    current_rows = VersionElement.objects.filter(
+        version_id__in=versions,
+        element_type__in=[
+            ContentType.objects.get_for_model(ModelElement),
+            ContentType.objects.get_for_model(PropertyElement),
+        ],
+        current_id__isnull=False,
+    )
+    datasets_of: dict[str, set[int]] = {}
+    for uuid_, dataset_id in current_rows.values_list("uuid", "version__dataset_id"):
+        datasets_of.setdefault(uuid_, set()).add(dataset_id)
+
+    requests_of: dict[tuple, set[int]] = {}
+    for uuid_, request_id, date in (
+        RequestObject.objects.filter(element_uuid__in=current_rows.values("uuid"))
+        .values_list("element_uuid", "request_id", "request__created__date")
+        .distinct()
+    ):
+        for dataset_id in datasets_of[uuid_]:
+            requests_of.setdefault((date, dataset_id), set()).add(request_id)
+    return [
+        {"date": date, "dataset_id": dataset_id, "count": len(request_ids)}
+        for (date, dataset_id), request_ids in requests_of.items()
+    ]
+
+
 def _get_requests():
     dataset_requests = list(
         RequestObject.objects.filter(content_type=ContentType.objects.get_for_model(Dataset))
@@ -58,22 +91,7 @@ def _get_requests():
         .annotate(count=Count("object_id"))
     )
 
-    dataset_property_requests = list(
-        Property.objects.filter(requests__isnull=False)
-        .annotate(date=F("requests__request__created__date"), dataset_id=F("model__dataset__pk"))
-        .values("date", "dataset_id")
-        .annotate(count=Count("requests"))
-    )
-
-    dataset_model_requests = list(
-        Model.objects.filter(requests__isnull=False)
-        .annotate(date=F("requests__request__created__date"))
-        .values("date", "dataset_id")
-        .annotate(count=Count("requests"))
-    )
-
-    dataset_requests.extend(dataset_model_requests)
-    dataset_requests.extend(dataset_property_requests)
+    dataset_requests.extend(_get_element_requests())
     dataset_requests = sorted(dataset_requests, key=lambda obj: (obj["date"], obj["dataset_id"]))
 
     dataset_requests_joined = []

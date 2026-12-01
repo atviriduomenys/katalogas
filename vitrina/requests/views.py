@@ -72,7 +72,7 @@ from vitrina.requests.models import (
 )
 from vitrina.requests.services import update_facet_data
 from vitrina.statistics.views import StatsMixin
-from vitrina.structure.models import Model, Property
+from vitrina.structure.element_reads import datasets_of_element_requests
 from vitrina.tasks.models import Task
 from vitrina.users.models import User
 from vitrina.views import HistoryView, HistoryMixin, PlanMixin
@@ -1302,21 +1302,17 @@ class RequestDatasetView(HistoryMixin, PlanMixin, ListView):
             content_type=ContentType.objects.get_for_model(Dataset),
             request_id=self.request_obj.pk,
         ).values_list("object_id", flat=True)
-        model_ids = RequestObject.objects.filter(
-            content_type=ContentType.objects.get_for_model(Model),
+        # The datasets of the model and property requests: the current version of each has the element (D-036).
+        element_uuids = RequestObject.objects.filter(
             request_id=self.request_obj.pk,
-        ).values_list("object_id", flat=True)
-        property_ids = RequestObject.objects.filter(
-            content_type=ContentType.objects.get_for_model(Property),
-            request_id=self.request_obj.pk,
-        ).values_list("object_id", flat=True)
+            element_uuid__isnull=False,
+        ).values_list("element_uuid", flat=True)
+        element_dataset_ids = datasets_of_element_requests(element_uuids)
 
         if dataset_ids:
             args += [Q(pk__in=dataset_ids)]
-        if model_ids:
-            args += [Q(model__pk__in=model_ids)]
-        if property_ids:
-            args += [Q(model__model_properties__pk__in=property_ids)]
+        if element_dataset_ids:
+            args += [Q(pk__in=element_dataset_ids)]
         if args:
             query = functools.reduce(operator.or_, args)
             datasets = Dataset.restricted.for_user(self.request.user).filter(query).order_by("-created")

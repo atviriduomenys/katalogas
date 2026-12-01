@@ -16,7 +16,17 @@ from django.urls import reverse
 from django_webtest import DjangoTestApp
 from vitrina.users.factories import UserFactory
 from vitrina.structure.manifest import render_manifest
-from vitrina.structure.models import Base, BaseElement, Metadata, Model, ModelElement, Property, Version, VersionElement
+from vitrina.structure.models import (
+    Base,
+    BaseElement,
+    Metadata,
+    Model,
+    ModelElement,
+    Property,
+    PropertyElement,
+    Version,
+    VersionElement,
+)
 from vitrina.structure.services import base_element_uuid, create_draft, edit_element
 
 backfill = importlib.import_module("vitrina.structure.migrations.0043_base_element_backfill")
@@ -474,3 +484,55 @@ def test_model_update_with_the_same_base_edits_the_base_row(app: DjangoTestApp):
     [after] = [row for row in _rows(version) if row.current.model_uuid == _child_uuid(version, "Child")]
     assert after.uuid == before.uuid
     assert after.current.level_given == 3
+
+
+def _inherit_url(version: Version, dataset_pk: int, model: str, prop: str) -> str:
+    return reverse("base-property-create", args=[dataset_pk, version.pk, model, prop])
+
+
+@pytest.mark.django_db
+def test_base_property_create_writes_the_property_row_in_the_draft(app: DjangoTestApp):
+    """Guard: the UI inherit writes the property row of the model in the draft at the start (D-008, D-012)."""
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-base-prop")
+    dataset = _dataset(slug)
+    version = _import(
+        dataset,
+        _csv(slug, rows=[*_model("Person"), {"property": "code", "type": "string"}, *_child("Child", base="Person")]),
+    )
+    child = _child_uuid(version, "Child")
+
+    app.get(_inherit_url(version, dataset.pk, "Child", "code"))
+
+    legacy = Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(Property),
+        metadata_version=version,
+        name="code",
+        object_id__in=Property.objects.filter(model=_ui_model(version, "Child")).values("pk"),
+    )
+    row = VersionElement.objects.get(
+        version=version, element_type=ContentType.objects.get_for_model(PropertyElement), uuid=legacy.uuid
+    )
+    assert (row.current.name, row.current.model_uuid) == ("code", child)
+    assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
+    assert legacy.type == "inherit" and row.current.type == ""  # the inherited type is the base's (spec 5.8)
+
+
+@pytest.mark.django_db
+def test_base_property_create_twice_is_refused_and_writes_one_property_row(app: DjangoTestApp):
+    """A second inherit of the same property is refused: no second legacy row and no second element row."""
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-base-prop-twice")
+    dataset = _dataset(slug)
+    version = _import(
+        dataset,
+        _csv(slug, rows=[*_model("Person"), {"property": "code", "type": "string"}, *_child("Child", base="Person")]),
+    )
+    child = _child_uuid(version, "Child")
+    app.get(_inherit_url(version, dataset.pk, "Child", "code"))
+
+    resp = app.get(_inherit_url(version, dataset.pk, "Child", "code"))
+
+    assert resp.status_code == 302
+    assert Property.objects.filter(model=_ui_model(version, "Child"), metadata__name="code").count() == 1
+    assert PropertyElement.objects.filter(model_uuid=child, name="code").count() == 1

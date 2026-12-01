@@ -9,10 +9,13 @@ import pytest
 from django.apps import apps as django_apps
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
+from django.urls import reverse
+from django_webtest import DjangoTestApp
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.helpers import as_lt
+from vitrina.structure import ChangeKind, views
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import (
     ModelElement,
@@ -23,6 +26,7 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.structure.services import create_draft, edit_element
+from vitrina.users.factories import UserFactory
 
 backfill = importlib.import_module("vitrina.structure.migrations.0047_model_scope_element_backfill")
 
@@ -288,3 +292,91 @@ def test_backfill_gives_no_row_to_a_scope_whose_model_has_no_row_in_the_version(
 def test_the_legacy_scope_model_link_is_nullable_for_rows_the_new_code_writes():
     assert ModelScope._meta.get_field("model").null
     assert ModelScopeElement._meta.get_field("model_uuid").blank
+
+
+def _current_id(version: Version, uuid: str, element_type: ContentType) -> int:
+    return VersionElement.objects.get(version=version, element_type=element_type, uuid=uuid).current_id
+
+
+@pytest.mark.django_db
+def test_scope_create_writes_the_scope_row_beside_the_metadata_row(app: DjangoTestApp):
+    """Guard: the UI add writes the scope row in the draft at the start (D-013)."""
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-scope-create")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_model("Country", title="Šalis")))
+
+    form = app.get(reverse("model-scope-create", args=[dataset.pk, version.pk, "Country"])).forms["property-form"]
+    form["ref"] = "ids"
+    form["prepare"] = "select(id)"
+    form["title"] = "Identifikatoriai"
+    form["description"] = "Aprašymas"
+    form.submit()
+
+    [meta] = _legacy_scopes(version)
+    [row] = _rows(version)
+    element = row.current
+    assert element.uuid == meta.uuid == row.uuid
+    assert (element.name, element.ref, meta.ref) == ("ids", "ids", "ids")
+    assert element.prepare == meta.prepare == "select(id)"
+    assert element.level_given == meta.level_given
+    assert _translations(element) == {"title": {"lt": "Identifikatoriai"}, "description": {"lt": "Aprašymas"}}
+    assert element.model_uuid == _model_uuid(version, slug, "Country")
+    assert (row.previous_id, row.kind, row.origin_id) == (None, ChangeKind.MINOR, version.pk)
+
+
+@pytest.mark.django_db
+def test_scope_create_is_one_transaction_with_its_element_row(app: DjangoTestApp, monkeypatch):
+    """Guard: a failure after the scope row leaves no scope row, as the request is one transaction (django-reversion middleware)."""
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-scope-atomic")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_model("Country", title="Šalis")))
+    real = views.add_element
+
+    def fail_after_the_row(*args, **kwargs):
+        real(*args, **kwargs)
+        raise RuntimeError("after the element row")
+
+    monkeypatch.setattr(views, "add_element", fail_after_the_row)
+    form = app.get(reverse("model-scope-create", args=[dataset.pk, version.pk, "Country"])).forms["property-form"]
+    form["ref"] = "ids"
+    form["prepare"] = "select(id)"
+    with pytest.raises(RuntimeError, match="after the element row"):
+        form.submit()
+
+    assert _legacy_scopes(version) == []
+    assert not ModelScope.objects.filter(metadata_version=version).exists()
+    assert _rows(version).count() == 0
+
+
+@pytest.mark.django_db
+def test_scope_update_writes_the_scope_row_and_forks_only_the_scope(app: DjangoTestApp):
+    """Guard: the UI change writes the scope row, and forks the scope only, not its model (D-013)."""
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-scope-update")
+    dataset = _dataset(slug)
+    rows = _csv(slug, rows=_scoped("Country", _scope("ids", title="Identifikatoriai")))
+    released = _released(_import(dataset, rows))
+    draft = create_draft(dataset, released)
+    _import(dataset, rows, draft)  # the draft's legacy rows: the update view reads them
+    [scope] = _rows(draft)
+    model_uuid = _model_uuid(draft, slug, "Country")
+    before = {
+        "scope": _current_id(released, scope.uuid, _scope_type()),
+        "model": _current_id(released, model_uuid, ContentType.objects.get_for_model(ModelElement)),
+    }
+
+    form = app.get(reverse("model-scope-update", args=[dataset.pk, draft.pk, "Country", "ids"])).forms["property-form"]
+    form["title"] = "Pakeistas"
+    form["prepare"] = "select(code)"
+    form.submit()
+
+    row = _rows(draft).get(uuid=scope.uuid)
+    meta = Metadata.objects.get(uuid=scope.uuid, metadata_version=draft)
+    assert _translations(row.current)["title"] == {"lt": "Pakeistas"} == {"lt": meta.title}
+    assert row.current.prepare == meta.prepare == "select(code)"
+    assert row.kind == ChangeKind.PATCH and {"title", "prepare"} <= set(row.change)
+    assert _current_id(released, scope.uuid, _scope_type()) == before["scope"]
+    assert _current_id(draft, scope.uuid, _scope_type()) != before["scope"]
+    assert _current_id(draft, model_uuid, ContentType.objects.get_for_model(ModelElement)) == before["model"]

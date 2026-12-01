@@ -8,12 +8,17 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.forms.models import model_to_dict
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django_webtest import DjangoTestApp
 
+from tests.structure.test_dataset_header import _csv, _model, _name
+from tests.structure.test_manifest_dependencies import _dataset, _import
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure.factories import VersionFactory
-from vitrina.structure.models import Prefix, Version, VersionElement
+from vitrina.structure.models import DatasetHeader, ModelElement, Prefix, Version, VersionElement
 from vitrina.structure.services import create_draft
+from vitrina.users.factories import UserFactory
 
 UUID = "a1b2c3"
 OTHER = "d4e5f6"
@@ -172,3 +177,35 @@ def test_rendering_from_shared_rows_equals_rendering_from_copied_rows(dataset, r
     assert _rendered(draft) == shared
     assert _rendered(draft) == _rendered(parent)
     assert Prefix.objects.count() == 4
+
+
+def _model_row(version: Version, name: str) -> VersionElement:
+    rows = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
+    )
+    return next(row for row in rows if row.current.name == name)
+
+
+@pytest.mark.django_db
+def test_a_draft_the_ui_creates_from_a_released_version_has_its_root_rows(app: DjangoTestApp):
+    """A model added with no draft open creates the draft: it shares the header and the models of the released version."""
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-draft-root")
+    dataset = _dataset(slug)
+    released = _import(dataset, _csv(slug, rows=_model("Person", title="Asmuo")))
+    Version.objects.filter(pk=released.pk).update(draft=False, major=1, minor=0, patch=0)
+    released.refresh_from_db()
+
+    form = app.get(reverse("model-create-no-version", args=[dataset.pk])).forms["model-form"]
+    form["name"] = "Company"
+    form.submit()
+
+    draft = Version.objects.get(dataset=dataset, draft=True)
+    header = VersionElement.objects.get(
+        version=released, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
+    )
+    assert VersionElement.objects.get(version=draft, uuid=header.uuid).current_id == header.current_id
+    person = _model_row(released, f"{slug}/Person")
+    assert VersionElement.objects.get(version=draft, uuid=person.uuid).current_id == person.current_id
+    company = _model_row(draft, f"{slug}/Company")
+    assert (company.previous_id, company.kind, company.origin_id) == (None, ChangeKind.MINOR, draft.pk)

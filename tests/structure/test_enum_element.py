@@ -8,11 +8,13 @@ import importlib
 import pytest
 from django.apps import apps as django_apps
 from django.contrib.contenttypes.models import ContentType
+from django.urls import reverse
+from django_webtest import DjangoTestApp
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.helpers import as_lt
-from vitrina.structure import VersionStatus
+from vitrina.structure import ChangeKind, VersionStatus, views
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import (
@@ -27,6 +29,7 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.structure.services import create_draft, edit_element, enum_uuid
+from vitrina.users.factories import UserFactory
 
 backfill = importlib.import_module("vitrina.structure.migrations.0039_enum_element_backfill")
 
@@ -436,3 +439,97 @@ def test_the_header_is_the_owner_of_the_dataset_enum_and_resolves_in_the_documen
     ).current
     assert doc["property"][f"{header.name}/Person/status"]["given"]["ref"] == "Status"
     assert f"{header.name}/Status/'ACTIVE'" in doc["enum"]
+
+
+def _enum_property_rows(name: str, *items: dict) -> list[dict]:
+    """A model `Person` with the property `name` and its enum items, so the enum is the property's."""
+    return [*_model("Person", title="A"), _property(name), *_enum("", *items)]
+
+
+@pytest.mark.django_db
+def test_enum_item_create_writes_the_list_and_item_rows_beside_the_metadata_row(app: DjangoTestApp):
+    """Guard: the UI add writes the item row and its list row in the draft at the start (D-012)."""
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-enum-create")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_enum_property_rows("kind", ACTIVE)))
+
+    form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, "Person", "kind"])).forms["enum-form"]
+    form["value"] = '"NEW"'
+    form["source"] = "NEW"
+    form["access"] = 3
+    form["title"] = "Naujas"
+    form["description"] = "Aprašymas"
+    form.submit()
+
+    meta = Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(EnumItem), metadata_version=version, prepare='"NEW"'
+    )
+    row = _item_rows(version).get(uuid=meta.uuid)
+    element = row.current
+    [list_row] = [r for r in _list_rows(version) if r.uuid == enum_uuid(_property_uuid(version, "kind"), "")]
+    assert element.enum_uuid == list_row.uuid
+    assert (element.source, element.prepare) == (meta.source, meta.prepare) == ("NEW", '"NEW"')
+    assert (element.access, meta.access) == ("open", 3)
+    assert element.visibility == "" and element.status == meta.status.codename
+    assert _translations(element) == {"title": {"lt": "Naujas"}, "description": {"lt": "Aprašymas"}}
+    assert (row.previous_id, row.kind, row.origin_id) == (None, ChangeKind.MINOR, version.pk)
+
+
+@pytest.mark.django_db
+def test_enum_item_create_is_one_transaction_with_its_element_rows(app: DjangoTestApp, monkeypatch):
+    """Guard: a failure after the item row leaves no item row, as the request is one transaction (django-reversion middleware)."""
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-enum-atomic")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_enum_property_rows("kind", ACTIVE)))
+    real = views.add_inline_enum_item
+
+    def fail_after_the_row(*args, **kwargs):
+        real(*args, **kwargs)
+        raise RuntimeError("after the element row")
+
+    monkeypatch.setattr(views, "add_inline_enum_item", fail_after_the_row)
+    form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, "Person", "kind"])).forms["enum-form"]
+    form["value"] = '"NEW"'
+    with pytest.raises(RuntimeError, match="after the element row"):
+        form.submit()
+
+    assert not Metadata.objects.filter(
+        content_type=ContentType.objects.get_for_model(EnumItem), metadata_version=version, prepare='"NEW"'
+    ).exists()
+    assert _item_rows(version).count() == 1  # the item of the import only
+
+
+@pytest.mark.django_db
+def test_enum_item_update_writes_the_item_row_and_forks_only_that_item(app: DjangoTestApp):
+    """Guard: the UI change writes the item row, and forks the item only, not its list or its siblings (D-013)."""
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-enum-update")
+    dataset = _dataset(slug)
+    rows = _csv(slug, rows=_enum_property_rows("kind", ACTIVE, INACTIVE))
+    released = _released(_import(dataset, rows))
+    draft = create_draft(dataset, released)
+    _import(dataset, rows, draft)  # the draft's legacy rows: the update view reads them
+    [list_row] = _list_rows(draft)
+    active = _item_row(draft, '"ACTIVE"').uuid
+    inactive = _item_row(draft, '"INACTIVE"').uuid
+    before = {
+        "list": _current_id(released, _list_type(), list_row.uuid),
+        "active": _current_id(released, _item_type(), active),
+        "inactive": _current_id(released, _item_type(), inactive),
+    }
+
+    form = app.get(reverse("enum-update", args=[dataset.pk, draft.pk, "Person", "kind", active])).forms["enum-form"]
+    form["title"] = "Pakeistas"
+    form.submit()
+
+    meta = Metadata.objects.get(uuid=active, metadata_version=draft)
+    row = _item_rows(draft).get(uuid=active)
+    assert _translations(row.current)["title"] == {"lt": "Pakeistas"} == {"lt": meta.title}
+    assert (row.current.prepare, row.current.access) == (meta.prepare, "public")
+    assert row.kind == ChangeKind.PATCH and "title" in row.change
+    assert _current_id(draft, _item_type(), active) != before["active"]
+    assert _current_id(released, _item_type(), active) == before["active"]
+    assert _current_id(draft, _item_type(), inactive) == before["inactive"]
+    assert _current_id(draft, _list_type(), list_row.uuid) == before["list"]

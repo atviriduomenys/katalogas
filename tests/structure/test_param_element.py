@@ -8,13 +8,17 @@ import importlib
 import pytest
 from django.apps import apps as django_apps
 from django.contrib.contenttypes.models import ContentType
+from django.urls import reverse
+from django_webtest import DjangoTestApp
 
 from tests.structure.test_dataset_header import _csv, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.helpers import as_lt
 from vitrina.comments.models import Comment
 from vitrina.resources.models import DatasetDistribution
-from vitrina.structure import VersionStatus
+from vitrina.orgs.factories import RepresentativeFactory
+from vitrina.orgs.models import Representative
+from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import (
@@ -441,3 +445,64 @@ def test_the_legacy_param_owner_link_is_nullable_for_rows_the_new_code_writes():
     assert object_field.null and object_field.blank
     assert ParamItem._meta.get_field("param").null
     assert ParamElement._meta.get_field("owner_uuid").blank
+
+
+def _representative(dataset, role: str):
+    return RepresentativeFactory(
+        content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk, role=role
+    )
+
+
+@pytest.mark.django_db
+def test_param_create_writes_the_param_and_its_item_rows_in_the_draft(app: DjangoTestApp):
+    """Guard: the UI create writes the param row and one item row per line, in the draft (write_param, task 55)."""
+    dataset = _dataset(_name("ui-param-create"))
+    version = _import(dataset, _csv(_name("ui-param-create"), rows=[_resource("case")]))
+    app.set_user(_representative(dataset, Representative.OPEN_DATA_MANAGER).user)
+
+    form = app.get(reverse("param-create", args=[dataset.pk, version.pk, "case"])).forms["param-form"]
+    form["name"] = "test"
+    form["prepare"] = '"ONE"\n"TWO"'
+    form["source"] = "src"
+    form["title"] = "Testas"
+    form["description"] = "Aprašymas"
+    form.submit()
+
+    owner = _resource_uuid(version)
+    param = param_uuid(owner, "test")
+    row = _param_rows(version).get(uuid=param)
+    assert (row.current.name, row.current.owner_uuid) == ("test", owner)
+    assert (row.previous_id, row.kind, row.origin_id) == (None, ChangeKind.MINOR, version.pk)
+    items = sorted((r for r in _item_rows(version) if r.current.param_uuid == param), key=lambda r: r.current.pk)
+    assert [r.current.prepare for r in items] == ['"ONE"', '"TWO"']
+    first, second = items[0].current, items[1].current
+    assert (first.name, first.ref, first.source) == ("test", "test", "src")
+    assert (_translations(first)["title"], _translations(first)["description"]) == (
+        {"lt": "Testas"},
+        {"lt": "Aprašymas"},
+    )
+    assert (second.name, second.ref, second.source) == ("test", "test", "")
+
+
+@pytest.mark.django_db
+def test_param_update_writes_the_param_and_its_item_rows_in_the_draft(app: DjangoTestApp):
+    """Guard: the UI change writes the item row of the line it changes, and keeps the param row (write_param)."""
+    slug = _name("ui-param-update")
+    dataset = _dataset(slug)
+    version = _import(
+        dataset, _csv(slug, rows=_resource_with_param("case", "test", {"prepare": '"ONE"', "title": "Vienas"}))
+    )
+    app.set_user(_representative(dataset, Representative.OPEN_DATA_COORDINATOR).user)
+    owner = _resource_uuid(version)
+    param = param_uuid(owner, "test")
+    [line] = _item_rows(version)
+    param_before = _current_id(version, _param_type(), param)
+
+    form = app.get(reverse("param-update", args=[dataset.pk, version.pk, "case", "test"])).forms["param-form"]
+    form["title"] = "Atnaujintas"
+    form.submit()
+
+    assert _current_id(version, _param_type(), param) == param_before
+    row = _item_rows(version).get(uuid=line.uuid)
+    assert _translations(row.current)["title"] == {"lt": "Atnaujintas"}
+    assert (row.current.prepare, row.current.param_uuid) == ('"ONE"', param)

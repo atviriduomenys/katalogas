@@ -194,17 +194,23 @@ def test_structure_url_uses_the_current_version():
 
 @pytest.mark.django_db
 def test_dataset_page_shows_the_catalogue_title_and_description_without_a_metadata_row(app: DjangoTestApp):
-    dataset = DatasetFactory()
+    dataset = _uapi_dataset()
     dataset.set_current_language("lt")
     dataset.title = "Katalogo pavadinimas"
     dataset.description = "Katalogo aprašymas"
     dataset.save()
-    _draft(dataset)
+    version = _draft(dataset)
+    _model(version, "m-1", "datasets/zurnalas/Asmuo")
 
     html = app.get(reverse("dataset-detail", args=[dataset.pk])).follow().text
 
     assert "Katalogo pavadinimas" in html
     assert "Katalogo aprašymas" in html
+    download = reverse(
+        "dataset-dynamic-resource-download",
+        kwargs={"pk": dataset.pk, "version_id": version.pk, "distribution_name": "zurnalas", "format": "json"},
+    )
+    assert download in html
 
 
 @pytest.mark.django_db

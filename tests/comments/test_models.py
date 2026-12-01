@@ -1,13 +1,21 @@
 import pytest
+from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 from django.utils.html import escape
 
 from vitrina.comments.factories import CommentFactory
 from vitrina.comments.models import Comment
+from vitrina.datasets.factories import DatasetFactory
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.plans.factories import PlanFactory
+from vitrina.structure import VersionStatus
+from vitrina.structure.factories import ModelFactory, VersionFactory
+from vitrina.structure.models import Metadata, StructureComment, VersionElement
+from vitrina.templatetags import comment_tags
+from tests.structure.test_element_rows import add_element
 
 XSS_PAYLOAD = "<script>alert('xss')</script>"
+COMMENT_UUID = "5c1e0a8e-4444-4a6b-8f7a-000000000001"
 
 
 @pytest.mark.django_db
@@ -34,3 +42,47 @@ class TestCommentBodyTextXSS:
 
         assert XSS_PAYLOAD not in str(result)
         assert escape(XSS_PAYLOAD) in str(result)
+
+
+@pytest.mark.django_db
+def test_structure_comment_reads_prepare_and_uri_from_its_element_row():
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    element = StructureComment.objects.create(
+        uuid=COMMENT_UUID, uri="http://example.com/c", prepare='update(property: "id", type: "")'
+    )
+    row = add_element(version, element, COMMENT_UUID)
+    comment = CommentFactory(
+        type=Comment.STRUCTURE,
+        element_type=ContentType.objects.get_for_model(VersionElement),
+        element_id=row.pk,
+    )
+
+    assert not Metadata.objects.filter(content_type=ContentType.objects.get_for_model(Comment)).exists()
+    assert comment.prepare == 'update(property: "id", type: "")'
+    assert comment.uri == "http://example.com/c"
+
+
+def _structure_comment_of(model, version, access: str, uuid_: str) -> Comment:
+    element = StructureComment.objects.create(uuid=uuid_, access=access, prepare="")
+    row = add_element(version, element, uuid_)
+    return CommentFactory(
+        type=Comment.STRUCTURE,
+        content_type=ContentType.objects.get_for_model(model),
+        object_id=model.pk,
+        element_type=ContentType.objects.get_for_model(VersionElement),
+        element_id=row.pk,
+    )
+
+
+@pytest.mark.django_db
+def test_structure_comment_access_hides_a_private_comment_from_a_visitor():
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    model = ModelFactory(dataset=dataset, metadata_version=version)
+    private = _structure_comment_of(model, version, "private", COMMENT_UUID)
+    public = _structure_comment_of(model, version, "public", "5c1e0a8e-4444-4a6b-8f7a-000000000002")
+
+    result = comment_tags.comments({"request": None}, model, AnonymousUser(), True)
+
+    assert [comment for comment, _form, _child in result["comments"]] == [public]
+    assert private not in [comment for comment, _form, _child in result["comments"]]

@@ -511,3 +511,21 @@ def test_the_comment_uuid_is_the_parent_and_the_position():
 def test_the_parent_fields_are_major_changes():
     assert kind_of({"parent_uuid": {"old": "a", "new": "b"}}) == ChangeKind.MAJOR
     assert kind_of({"parent_element_type_id": {"old": 1, "new": 2}}) == ChangeKind.MAJOR
+
+
+@pytest.mark.django_db
+def test_the_comment_of_each_version_is_linked_to_its_own_element_row():
+    dataset = _dataset(_name("comment-link"))
+    csv = _csv(_name("comment-link"), rows=_with_comments(PERSON, _comment(ref="note"), id=PERSON_ID))
+    version = _released(_import(dataset, csv))
+    second = create_draft(dataset, version)
+    _import(dataset, csv, second)
+
+    for draft in (version, second):
+        [meta] = _legacy(draft)
+        [comment] = Comment.objects.filter(pk=meta.object_id)
+        [row] = _rows(draft)
+        assert comment.element_type == ContentType.objects.get_for_model(VersionElement)
+        assert comment.element_id == row.pk
+        assert row.uuid == meta.uuid
+    assert Comment.objects.filter(type=Comment.STRUCTURE).count() == 2

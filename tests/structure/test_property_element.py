@@ -477,3 +477,29 @@ def test_a_re_import_keeps_the_property_uuids_links_order_and_references_when_th
     assert _property_rows(version) == before
     assert _legacy(version, "place").object.ref_model is not None
     assert _legacy(version, "place.id").object.property.metadata.first().name == "place"
+    implicit = Property.objects.filter(metadata_version=version, given=False)
+    assert implicit.count() == 1
+    assert _legacy(version, "contact.name").object.property_id == implicit.get().pk
+
+
+@pytest.mark.django_db
+def test_a_re_import_keeps_one_implicit_parent_of_a_derived_property():
+    # The implicit parent has no element row, so it is found by the run, not by `Metadata` (spec 6.9, D-024).
+    dataset = _dataset(_name("implicit-parent"))
+    text = _csv(
+        _name("implicit-parent"),
+        rows=[
+            *_model("Person"),
+            {"property": "contact.name", "type": "string"},
+            {"property": "contact.id", "count": "5"},
+        ],
+    )
+    version = _import(dataset, text)
+    _import(dataset, text, version)
+    _import(dataset, text, version)
+
+    implicit = Property.objects.filter(metadata_version=version, given=False)
+    assert implicit.count() == 1
+    children = Property.objects.filter(metadata_version=version, given=True, property__isnull=False)
+    assert set(children.values_list("property_id", flat=True)) == {implicit.get().pk}
+    assert children.count() == 2

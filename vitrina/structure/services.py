@@ -42,6 +42,7 @@ from vitrina.orgs.services import (
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import ChangeKind, spinta as spinta_adapter
+from vitrina.structure import access as structure_access
 from vitrina.structure.changes import NOT_COMPARED, TRANSLATED_FIELDS, diff, kind_of
 from vitrina.structure.header import header_index, implied_header
 from vitrina.structure.helpers import get_type_repr, translation_map
@@ -3562,22 +3563,22 @@ def _parse_access(value: str):
     access = None
     if value:
         if value == "private":
-            access = Metadata.PRIVATE
+            access = structure_access.PRIVATE
         elif value == "protected":
-            access = Metadata.PROTECTED
+            access = structure_access.PROTECTED
         elif value == "public":
-            access = Metadata.PUBLIC
+            access = structure_access.PUBLIC
         elif value == "open":
-            access = Metadata.OPEN
+            access = structure_access.OPEN
     return access
 
 
 def _parse_visibility(value: str) -> int:
     visibility_mapper = {
-        "private": Metadata.PRIVATE,
-        "protected": Metadata.PROTECTED,
-        "package": Metadata.PACKAGE,
-        "public": Metadata.VISIBILITY_PUBLIC,
+        "private": structure_access.PRIVATE,
+        "protected": structure_access.PROTECTED,
+        "package": structure_access.PACKAGE,
+        "public": structure_access.VISIBILITY_PUBLIC,
     }
     return visibility_mapper.get(value)
 
@@ -4374,25 +4375,25 @@ def _to_relative_model_name(name: str, dataset: Dataset) -> str:
 
 
 def _get_access(acess: int) -> str:
-    if acess == Metadata.PRIVATE:
+    if acess == structure_access.PRIVATE:
         return "private"
-    elif acess == Metadata.PROTECTED:
+    elif acess == structure_access.PROTECTED:
         return "protected"
-    elif acess == Metadata.PUBLIC:
+    elif acess == structure_access.PUBLIC:
         return "public"
-    elif acess == Metadata.OPEN:
+    elif acess == structure_access.OPEN:
         return "open"
     return ""
 
 
 def _get_visibility(visibility: int) -> str:
-    if visibility == Metadata.PRIVATE:
+    if visibility == structure_access.PRIVATE:
         return "private"
-    elif visibility == Metadata.PROTECTED:
+    elif visibility == structure_access.PROTECTED:
         return "protected"
-    elif visibility == Metadata.PACKAGE:
+    elif visibility == structure_access.PACKAGE:
         return "package"
-    elif visibility == Metadata.VISIBILITY_PUBLIC:
+    elif visibility == structure_access.VISIBILITY_PUBLIC:
         return "public"
     return ""
 

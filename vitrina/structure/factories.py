@@ -4,6 +4,7 @@ import uuid
 from factory.django import DjangoModelFactory
 
 from vitrina.structure import VersionStatus
+from vitrina.structure import access as structure_access
 from vitrina.structure.services import open_root_draft
 from vitrina.structure.models import (
     Model,
@@ -53,8 +54,8 @@ class MetadataFactory(DjangoModelFactory):
     title = factory.Faker("catch_phrase")
     description = factory.Faker("catch_phrase")
     version = 1
-    access = Metadata.OPEN
-    visibility = Metadata.UNDEFINED
+    access = structure_access.OPEN
+    visibility = structure_access.UNDEFINED
 
     metadata_version = factory.LazyAttribute(lambda o: get_or_create_root_draft(o.dataset))
     type = ""

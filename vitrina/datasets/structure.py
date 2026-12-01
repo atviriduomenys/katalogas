@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from vitrina.structure.models import Metadata as StructureMetadata
+from vitrina.structure import access as structure_access
 
 import pathlib
 from dataclasses import dataclass, field
@@ -982,10 +982,10 @@ def _parse_int(v: str) -> int | None:
 
 def _parse_visibility(value: str) -> int:
     visibility_mapper = {
-        "private": StructureMetadata.PRIVATE,
-        "protected": StructureMetadata.PROTECTED,
-        "package": StructureMetadata.PACKAGE,
-        "public": StructureMetadata.VISIBILITY_PUBLIC,
+        "private": structure_access.PRIVATE,
+        "protected": structure_access.PROTECTED,
+        "package": structure_access.PACKAGE,
+        "public": structure_access.VISIBILITY_PUBLIC,
     }
     return visibility_mapper.get(value)
 

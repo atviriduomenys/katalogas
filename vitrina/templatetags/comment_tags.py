@@ -15,7 +15,8 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.orgs.models import Representative, Organization
 from vitrina.orgs.services import has_perm, Action
 from vitrina.requests.models import Request, RequestAssignment
-from vitrina.structure.models import Metadata, Model, Property
+from vitrina.structure import access as structure_access
+from vitrina.structure.models import Model, Property
 
 
 register = template.Library()
@@ -37,7 +38,9 @@ def comments(context, obj: "Model", user: SimpleLazyObject, is_structure: bool =
     if is_structure:
         can_manage_structure = has_perm(user, Action.STRUCTURE, Dataset, obj)
         if not can_manage_structure:
-            object_comments = object_comments.exclude(type=Comment.STRUCTURE, metadata__access__lt=Metadata.PUBLIC)
+            object_comments = object_comments.exclude(
+                type=Comment.STRUCTURE, metadata__access__lt=structure_access.PUBLIC
+            )
 
     comment_form_class = get_comment_form_class(obj, user)
     is_opened = obj.is_opened() if hasattr(obj, "is_opened") else None

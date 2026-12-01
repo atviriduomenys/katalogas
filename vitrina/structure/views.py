@@ -78,6 +78,7 @@ from vitrina.structure.models import (
     Manifest,
     ManifestState,
 )
+from vitrina.structure import access as structure_access
 from vitrina.structure.models import Version as _Version
 from vitrina.structure.element_reads import (
     enum_element,
@@ -1642,12 +1643,12 @@ def _legacy_object(version: _Version, model_cls: type, element_uuid: str):
     return row.object if row is not None else None
 
 
-# The element access text of a row, on the `Metadata` scale (`services._get_access`).
+# The element access text of a row, on the access scale (`services._get_access`).
 _ACCESS_CODES = {
-    "private": Metadata.PRIVATE,
-    "protected": Metadata.PROTECTED,
-    "public": Metadata.PUBLIC,
-    "open": Metadata.OPEN,
+    "private": structure_access.PRIVATE,
+    "protected": structure_access.PROTECTED,
+    "public": structure_access.PUBLIC,
+    "open": structure_access.OPEN,
 }
 
 

@@ -25,7 +25,8 @@ from vitrina.projects.models import Project
 from vitrina.requests.models import Request, RequestAssignment
 from vitrina.resources.models import DatasetDistribution
 from vitrina.smart_contracts.models import Agreement
-from vitrina.structure.models import Metadata, Model, Property, Enum as StructureEnum
+from vitrina.structure import access as structure_access
+from vitrina.structure.models import Model, Property, Enum as StructureEnum
 from vitrina.tasks.models import Task
 from vitrina.uapi.models import Agent, AgentEnvironment
 from vitrina.users.models import User
@@ -314,7 +315,7 @@ _dataset_request_history_view_acl: ACL = inherit_acl(
 _dataset_structure_create_acl: ACL = inherit_acl(_dataset_create_acl, new_model_class=DatasetStructure)
 
 MODEL_VISIBILITY_ACL = {
-    (Model, Metadata.UNDEFINED, Action.VIEW): {
+    (Model, structure_access.UNDEFINED, Action.VIEW): {
         Role.GLOBAL_MANAGER,
         Role.RESOURCE_COORDINATOR,
         Role.RESOURCE_MANAGER,
@@ -324,7 +325,7 @@ MODEL_VISIBILITY_ACL = {
         Role.AUTHENTICATED,
         Role.VISITOR,
     },
-    (Model, Metadata.VISIBILITY_PUBLIC, Action.VIEW): {
+    (Model, structure_access.VISIBILITY_PUBLIC, Action.VIEW): {
         Role.GLOBAL_MANAGER,
         Role.RESOURCE_COORDINATOR,
         Role.RESOURCE_MANAGER,
@@ -334,7 +335,7 @@ MODEL_VISIBILITY_ACL = {
         Role.AUTHENTICATED,
         Role.VISITOR,
     },
-    (Model, Metadata.PACKAGE, Action.VIEW): {
+    (Model, structure_access.PACKAGE, Action.VIEW): {
         Role.GLOBAL_MANAGER,
         Role.RESOURCE_COORDINATOR,
         Role.RESOURCE_MANAGER,
@@ -344,43 +345,43 @@ MODEL_VISIBILITY_ACL = {
         Role.AUTHENTICATED,
         Role.VISITOR,
     },
-    (Model, Metadata.PROTECTED, Action.VIEW): {
+    (Model, structure_access.PROTECTED, Action.VIEW): {
         Role.GLOBAL_MANAGER,
         Role.RESOURCE_COORDINATOR,
         Role.RESOURCE_MANAGER,
     },
-    (Model, Metadata.PRIVATE, Action.VIEW): {
+    (Model, structure_access.PRIVATE, Action.VIEW): {
         Role.GLOBAL_MANAGER,
         Role.RESOURCE_COORDINATOR,
         Role.RESOURCE_MANAGER,
     },
-    (Model, Metadata.UNDEFINED, Action.STRUCTURE): {
-        Role.GLOBAL_MANAGER,
-        Role.RESOURCE_COORDINATOR,
-        Role.RESOURCE_MANAGER,
-        Role.OPEN_DATA_COORDINATOR,
-        Role.OPEN_DATA_MANAGER,
-    },
-    (Model, Metadata.VISIBILITY_PUBLIC, Action.STRUCTURE): {
+    (Model, structure_access.UNDEFINED, Action.STRUCTURE): {
         Role.GLOBAL_MANAGER,
         Role.RESOURCE_COORDINATOR,
         Role.RESOURCE_MANAGER,
         Role.OPEN_DATA_COORDINATOR,
         Role.OPEN_DATA_MANAGER,
     },
-    (Model, Metadata.PACKAGE, Action.STRUCTURE): {
+    (Model, structure_access.VISIBILITY_PUBLIC, Action.STRUCTURE): {
         Role.GLOBAL_MANAGER,
         Role.RESOURCE_COORDINATOR,
         Role.RESOURCE_MANAGER,
         Role.OPEN_DATA_COORDINATOR,
         Role.OPEN_DATA_MANAGER,
     },
-    (Model, Metadata.PROTECTED, Action.STRUCTURE): {
+    (Model, structure_access.PACKAGE, Action.STRUCTURE): {
+        Role.GLOBAL_MANAGER,
+        Role.RESOURCE_COORDINATOR,
+        Role.RESOURCE_MANAGER,
+        Role.OPEN_DATA_COORDINATOR,
+        Role.OPEN_DATA_MANAGER,
+    },
+    (Model, structure_access.PROTECTED, Action.STRUCTURE): {
         Role.GLOBAL_MANAGER,
         Role.RESOURCE_COORDINATOR,
         Role.RESOURCE_MANAGER,
     },
-    (Model, Metadata.PRIVATE, Action.STRUCTURE): {
+    (Model, structure_access.PRIVATE, Action.STRUCTURE): {
         Role.GLOBAL_MANAGER,
         Role.RESOURCE_COORDINATOR,
         Role.RESOURCE_MANAGER,

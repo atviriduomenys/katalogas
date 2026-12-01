@@ -436,3 +436,44 @@ def test_backfill_gives_a_reference_row_the_keys_of_its_property_list():
     flags.backfill_element_flags(django_apps, None)
 
     assert _rows(version).get(uuid=_uuid(version, "continent")).current.ref_props == "id, code"
+
+
+def _property_rows(version: Version) -> set[tuple]:
+    """Each property row of `version`: uuid, model link, index, name, reference and derived names."""
+    return {
+        (row.uuid, row.current.model_uuid, row.index, row.current.name, row.current.ref, row.current.ref_props)
+        for row in _rows(version)
+    }
+
+
+@pytest.mark.django_db
+def test_a_re_import_keeps_the_property_uuids_links_order_and_references_when_the_metadata_rows_are_gone():
+    # The links of a property are read from its element rows, not from `Metadata` (spec 6.2, 6.4, 35-1-07).
+    dataset = _dataset(_name("prop-identity"))
+    rows = [
+        *_model("Place", title="Vieta"),
+        *_model("Person", title="Asmuo"),
+        {"property": "place", "type": "ref", "ref": "Place[id]"},
+        {"property": "place.id", "count": "5"},
+        {"property": "contact.name", "type": "string"},
+        {"property": "title", "type": "string", "title": "Pavadinimas"},
+    ]
+    text = _csv(_name("prop-identity"), rows=rows)
+    # The released version keeps `Dataset.name` for the re-import, as in test_services (spec 6.2).
+    released = _import(dataset, text)
+    Version.objects.filter(pk=released.pk).update(draft=False, major=1, minor=0, patch=0)
+    version = _import(dataset, text)
+    before = _property_rows(version)
+    assert {row[3] for row in before} == {"id", "place", "place.id", "contact.name", "title"}
+    [place] = [row for row in before if row[3] == "place"]
+    assert place[4].endswith("/Place") and place[5] == "id"
+    assert place[1] == _model_uuid(version, "Person")
+    derived = _legacy(version, "place.id").object
+    assert derived.property is not None
+
+    Metadata.objects.filter(metadata_version=version).delete()
+    _import(dataset, text, version)
+
+    assert _property_rows(version) == before
+    assert _legacy(version, "place").object.ref_model is not None
+    assert _legacy(version, "place.id").object.property.metadata.first().name == "place"

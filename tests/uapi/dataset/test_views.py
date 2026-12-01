@@ -23,7 +23,8 @@ from vitrina.orgs.models import Organization
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import MetadataFactory
 from vitrina.structure.manifest_build import build_manifest
-from vitrina.structure.models import Manifest, Metadata
+from vitrina.structure.element_reads import header_element
+from vitrina.structure.models import DatasetHeader, Manifest, Metadata, Version, VersionElement
 from vitrina.structure.services import create_structure_objects
 from vitrina.uapi.serializers.uapi_serializers import TYPE_PREFIX_TO_REMOVE
 
@@ -180,6 +181,64 @@ class TestCreate:
         assert response.json["subclass"] == subclass
         assert response.json["series"] == is_series
         assert response.json["service"] == is_service
+
+    def test_creates_the_root_draft_and_header(
+        self,
+        app: DjangoTestApp,
+        organization: Organization,
+        url_dataset: str,
+        valid_token: str,
+    ):
+        data = {
+            "name": "/datasets/gov/vssa/ror/dcat/uapi/Header",
+            "title": "DataSet 1",
+            "description": "DataSet 1 description",
+        }
+        response = app.post(url_dataset, data, extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"})
+
+        assert response.status_code == status.HTTP_201_CREATED
+        dataset = Dataset.objects.get(pk=response.json["id"])
+        draft = dataset.metadata.get().metadata_version
+        assert draft is not None and draft.draft
+        assert Version.objects.filter(dataset=dataset).count() == 1
+        header = header_element(draft)
+        assert header is not None
+        assert header.name == data["name"]
+        assert header.title == data["title"]
+        assert header.description == data["description"]
+
+    def test_structure_upload_keeps_one_header(
+        self,
+        app: DjangoTestApp,
+        organization: Organization,
+        url_dataset: str,
+        valid_token: str,
+    ):
+        name = "/datasets/gov/vssa/ror/dcat/uapi/Upload"
+        response = app.post(
+            url_dataset,
+            {"name": name, "title": "DataSet 1", "description": "DataSet 1 description"},
+            extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
+        )
+        dataset = Dataset.objects.get(pk=response.json["id"])
+        dsa = (
+            "id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,"
+            "uri,eli,title,description\n"
+            f",{name},,,,,,,,,,,,,,,,,\n"
+        )
+        upload = app.post(
+            _build_reverse_uapi_url("uapi-dataset-structure", pk=dataset.id),
+            dsa,
+            extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
+            content_type="text/csv",
+        )
+
+        assert upload.status_code == status.HTTP_204_NO_CONTENT
+        draft = Version.objects.get(dataset=dataset, draft=True)
+        headers = VersionElement.objects.filter(
+            version=draft, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
+        )
+        assert headers.count() == 1
 
     def test_specific_scope(
         self,

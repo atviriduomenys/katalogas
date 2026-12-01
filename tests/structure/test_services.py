@@ -29,10 +29,12 @@ from vitrina.structure.models import (
     EnumItem,
     Metadata,
     Model,
+    ModelElement,
     Param,
     ParamItem,
     Prefix,
     Property,
+    PropertyElement,
     PropertyList,
     Version,
     VersionElement,
@@ -3949,3 +3951,45 @@ def test_a_re_import_keeps_the_element_rows_when_the_legacy_enum_and_param_rows_
     assert not Comment.objects.filter(object_id=version.pk, type=Comment.STRUCTURE_ERROR).exists()
     assert _element_rows(version) == before
     assert _legacy_loader_counts(version) == legacy_before
+
+
+def _model_and_property_rows(version: Version) -> set[tuple]:
+    rows = VersionElement.objects.filter(version=version, current_id__isnull=False)
+    model_type = ContentType.objects.get_for_model(ModelElement)
+    property_type = ContentType.objects.get_for_model(PropertyElement)
+    result = set()
+    for row in rows:
+        if row.element_type_id == model_type.pk:
+            result.add(("model", row.uuid, row.current.name, row.index))
+        elif row.element_type_id == property_type.pk:
+            result.add(("property", row.uuid, row.current.name, row.current.model_uuid, row.index))
+    return result
+
+
+@pytest.mark.django_db
+def test_a_re_import_keeps_the_model_and_property_uuids_parents_and_order_when_the_metadata_rows_are_gone():
+    # The models and properties have no id cell, so their uuids come from the element rows of their names and of their
+    # model (spec 6.2, 35-1-07). The released version keeps `Dataset.name` working, as in the test above.
+    dataset = _dataset(_name("model-identity"))
+    csv = _csv(
+        _name("model-identity"),
+        rows=[
+            {"model": "Person", "ref": "id", "title": "Asmuo"},
+            {"property": "id", "type": "integer", "count": "5"},
+            {"property": "name", "type": "string"},
+            {"model": "Place", "ref": "code", "title": "Vieta"},
+            {"property": "code", "type": "string", "count": "3"},
+            {"property": "label", "type": "string"},
+        ],
+    )
+    released = _import(dataset, csv)
+    Version.objects.filter(pk=released.pk).update(draft=False, major=1, minor=0, patch=0)
+    version = _import(dataset, csv)
+    before = _model_and_property_rows(version)
+    assert {row[2].rsplit("/", 1)[-1] for row in before if row[0] == "model"} == {"Person", "Place"}
+    assert len([row for row in before if row[0] == "property"]) == 4
+
+    Metadata.objects.filter(metadata_version=version).delete()
+    _import(dataset, csv, version)
+
+    assert _model_and_property_rows(version) == before

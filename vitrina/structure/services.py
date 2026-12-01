@@ -1503,10 +1503,16 @@ def write_distribution_element(version: Version, distribution: DatasetDistributi
         "title": {language: distribution.title or ""},
         "description": {language: distribution.description or ""},
     }
-    if VersionElement.objects.filter(version=version, uuid=uuid_, current_id__isnull=False).exists():
-        edit_element(version, uuid_, values)
+    if VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        edit_element(version, uuid_, values, index=end_index(version))  # a deleted row is restored at the end (D-050)
     else:
         add_element(version, DistributionElement, values, element_uuid=uuid_)
+
+
+def end_index(version: Version) -> int:
+    """One more than the highest index of the current rows of the draft `version` (1 when none, D-050)."""
+    top = VersionElement.objects.filter(version=version, current_id__isnull=False).aggregate(top=Max("index"))["top"]
+    return (top or 0) + 1
 
 
 def delete_distribution_element(version: Version | None, uuid_: str) -> None:

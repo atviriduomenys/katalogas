@@ -8,6 +8,7 @@ import importlib
 import pytest
 from django.apps import apps as django_apps
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from django.db import connection
 
 from tests.structure.test_dataset_header import _csv, _model, _name
@@ -24,10 +25,11 @@ from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import (
     DistributionElement,
     Metadata,
+    Model,
     Version,
     VersionElement,
 )
-from vitrina.structure.services import create_draft, edit_element, sync_distribution_element
+from vitrina.structure.services import create_draft, create_or_get_uapi_format, edit_element, sync_distribution_element
 
 backfill = importlib.import_module("vitrina.structure.migrations.0049_distribution_element_backfill")
 
@@ -489,3 +491,83 @@ def test_the_element_holds_no_owner_link_and_the_legacy_fk_is_nullable():
     assert "dataset" not in names
     assert "version" not in names
     assert DatasetDistribution._meta.get_field("dataset").null
+
+
+def _with_model(dataset_name: str, *layout: tuple[str, str]) -> str:
+    """A structure of resources, each with the model it holds: `layout` is (resource, model) in row order."""
+    rows: list[dict] = []
+    for resource, model in layout:
+        rows.append(_resource(resource))
+        if model:
+            rows.extend(_model(model))
+    return _csv(_name(dataset_name), rows=rows)
+
+
+def _distribution_by_url(dataset: Dataset, name: str) -> DatasetDistribution:
+    """The legacy distribution of resource `name` (its version is read from the row, a released one has none)."""
+    return DatasetDistribution.objects.get(dataset=dataset, download_url=f"http://example.com/{name}.csv")
+
+
+@pytest.mark.django_db
+def test_a_model_moved_to_another_resource_releases_the_old_one_when_it_has_no_models():
+    dataset = _dataset(_name("res-move"))
+    version = _import(dataset, _with_model("res-move", ("r1", "M"), ("r2", "")))
+
+    _import(dataset, _with_model("res-move", ("r1", ""), ("r2", "M")), version)
+
+    assert _distribution_by_url(dataset, "r1").metadata_version is None
+    assert Model.objects.get(dataset=dataset, metadata_version=version).distribution.download_url.endswith("/r2.csv")
+    assert _rows(version).count() == 2
+
+
+@pytest.mark.django_db
+def test_a_model_moved_away_keeps_its_resource_while_another_model_is_on_it():
+    dataset = _dataset(_name("res-move-keep"))
+    version = _import(dataset, _with_model("res-move-keep", ("r1", "M"), ("r1", "N"), ("r2", "")))
+
+    _import(dataset, _with_model("res-move-keep", ("r1", "N"), ("r2", "M")), version)
+
+    assert _distribution_by_url(dataset, "r1").metadata_version == version
+
+
+@pytest.mark.django_db
+def test_a_resource_is_not_released_by_the_first_import_of_a_new_draft():
+    dataset = _dataset(_name("res-move-draft"))
+    version = _import(dataset, _with_model("res-move-draft", ("r1", "M"), ("r2", "")))
+    _released(version)
+
+    second = _import(dataset, _with_model("res-move-draft", ("r1", ""), ("r2", "M")))
+
+    assert second.pk != version.pk
+    first_draft_row = DatasetDistribution.objects.get(
+        dataset=dataset, download_url="http://example.com/r1.csv", metadata_version=second
+    )
+    assert first_draft_row.metadata_version == second
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "layout",
+    [(("r1", ""), ("r2", "M")), (("r2", "M"), ("r1", ""))],
+    ids=["old-resource-first", "old-resource-last"],
+)
+def test_the_release_does_not_depend_on_the_resource_order(layout):
+    dataset = _dataset(_name("res-move-order"))
+    version = _import(dataset, _with_model("res-move-order", ("r1", "M"), ("r2", "")))
+
+    _import(dataset, _with_model("res-move-order", *layout), version)
+
+    assert _distribution_by_url(dataset, "r1").metadata_version is None
+    assert _distribution_by_url(dataset, "r2").metadata_version == version
+
+
+@pytest.mark.django_db
+def test_a_model_is_not_moved_onto_a_uapi_distribution():
+    dataset = _dataset(_name("res-move-uapi"))
+    version = _import(dataset, _with_model("res-move-uapi", ("r1", "M"), ("r2", "")))
+    DatasetDistribution.objects.filter(pk=_distribution_by_url(dataset, "r2").pk).update(
+        format=create_or_get_uapi_format()
+    )
+
+    with pytest.raises(ValidationError):
+        _import(dataset, _with_model("res-move-uapi", ("r1", ""), ("r2", "M")), version)

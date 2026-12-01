@@ -24,7 +24,7 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.resources.view_helpers import get_default_distribution_name
 from vitrina.structure.element_reads import element_child, param_elements, param_lines
 from vitrina.structure.models import DistributionElement, Version
-from vitrina.structure.services import sync_distribution_element
+from vitrina.structure.services import _get_access, sync_distribution_element
 from vitrina.structure.views import DatasetStructureMixin, ModelCreateView
 from vitrina.views import HistoryMixin
 
@@ -226,7 +226,19 @@ class ResourceUpdateView(LoginRequiredMixin, PermissionRequiredMixin, Translatab
             metadata.level_given = form.cleaned_data.get("level")
             metadata.version += 1
             metadata.save()
-            sync_distribution_element(metadata)
+
+        access = form.cleaned_data.get("access")
+        sync_distribution_element(
+            resource.metadata_version,
+            resource.element_uuid,
+            {
+                "name": name,
+                "access": _get_access(int(access)) if access else "",
+                "level_given": form.cleaned_data.get("level"),
+                "title": form.cleaned_data.get("title"),
+                "description": form.cleaned_data.get("description"),
+            },
+        )
 
         if "applicable_legislation" in form.changed_data:
             resource.update_applicable_legislation(applicable_legislation_urls)

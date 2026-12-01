@@ -1294,7 +1294,9 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 owner_uuid=metadata.uuid,
                 index=index,
             )
-            _link_distributions(meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index)
+            _link_distributions(
+                meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index, legacy_models=legacy_models
+            )
             _link_models(
                 dataset,
                 meta,
@@ -1398,19 +1400,18 @@ def sync_draft_headers(dataset: Dataset, dataset_name: str) -> None:
             edit_element(row.version, row.uuid, values)
 
 
-def sync_distribution_element(metadata: Metadata) -> None:
-    """Writes the resource row of the distribution's version, after the resource form changed it (spec 6.9, task 34).
+def sync_distribution_element(version: Version, uuid_: str, values: dict) -> None:
+    """Writes the resource row `uuid_` of `version` from the form values after the resource form changed them (spec 6.9).
 
-    The import writes the row; a form edit changes the legacy row and the `Metadata` row, so the element row follows.
-    A version that is not a draft, and a distribution with no row (created outside the import), keep what they have.
+    `values` holds `name`, `access` (the codename), `level_given`, `title` and `description`. The import writes the row; the
+    form edit follows it. A version that is not a draft, and a distribution with no row, keep what they have.
     """
-    version = metadata.metadata_version
     if version is None or not version.is_draft():
         return
     row = VersionElement.objects.filter(
         version=version,
         element_type=ContentType.objects.get_for_model(DistributionElement),
-        uuid=metadata.uuid,
+        uuid=uuid_,
         current_id__isnull=False,
     ).first()
     if row is None:
@@ -1418,13 +1419,13 @@ def sync_distribution_element(metadata: Metadata) -> None:
     language = get_language() or settings.LANGUAGE_CODE
     edit_element(
         version,
-        metadata.uuid,
+        uuid_,
         {
-            "name": metadata.name or "",
-            "access": _get_access(metadata.access),
-            "level_given": metadata.level_given,
-            "title": {language: metadata.title or ""},
-            "description": {language: metadata.description or ""},
+            "name": values.get("name") or "",
+            "access": values.get("access") or "",
+            "level_given": values.get("level_given"),
+            "title": {language: values.get("title") or ""},
+            "description": {language: values.get("description") or ""},
         },
     )
 
@@ -2607,11 +2608,17 @@ def _link_distributions(
     metadata_cache: MetadataCache = None,
     *,
     index: _ProvisionalIndex,
+    legacy_models: dict[str, int],
 ):
     """Link distribution metadata to dataset distributions."""
     if dataset_meta.resources:
         _link_resource_distributions(
-            dataset_meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index
+            dataset_meta,
+            dataset,
+            metadata_version,
+            metadata_cache=metadata_cache,
+            index=index,
+            legacy_models=legacy_models,
         )
 
 
@@ -2622,43 +2629,36 @@ def _link_resource_distributions(
     metadata_cache: MetadataCache = None,
     *,
     index: _ProvisionalIndex,
+    legacy_models: dict[str, int],
 ):
-    """Link each resource as a separate distribution."""
-    distribution_content_type = ContentType.objects.get_for_model(DatasetDistribution)
+    """Link each resource as a separate distribution (spec 6.2, D-028).
 
+    A resource's uuid is its manifest id, else the uuid of the resource row of the version with its name. Its legacy
+    distribution is the one of the dataset in the version whose `element_uuid` is that uuid, so no `Metadata` is read.
+    """
     resources = list(dataset_meta.resources.values())
     if not resources:
         return
 
-    resource_sources = [resource.source for resource in resources]
-    resource_names = [resource.name for resource in resources]
-
-    # Batch fetch all matching distributions in one query — eliminates N+1
-    existing_distributions = (
-        DatasetDistribution.objects.filter(
-            dataset=dataset,
-            download_url__in=resource_sources,
-            metadata_version=metadata_version,
-        )
-        .filter(
-            Q(metadata__name__in=resource_names, metadata__content_type=distribution_content_type)
-            | Q(metadata__isnull=True)
-        )
-        .prefetch_related("metadata")
+    uuid_by_name = _current_uuids(
+        metadata_version, DistributionElement, DistributionElement.objects.all(), lambda element: element.name
     )
-    distribution_map = {}
-    existing_distribution_ids: set[int] = set()
-    for dist in existing_distributions:
-        meta_names = [metadata.name for metadata in dist.metadata.all()]
-        existing_distribution_ids.add(dist.pk)
-        for name in meta_names:
-            distribution_map[(dist.download_url, name)] = dist
-        if not meta_names:
-            distribution_map[(dist.download_url, None)] = dist
+    for resource_meta in resources:
+        if not resource_meta.id and (uuid_ := uuid_by_name.get(resource_meta.name)):
+            resource_meta.id = uuid_
+
+    distribution_by_uuid: dict[str, DatasetDistribution] = {}
+    keys = [_metadata_uuid_key(resource_meta.id) for resource_meta in resources if resource_meta.id]
+    if keys:
+        for distribution in DatasetDistribution.objects.filter(
+            dataset=dataset, metadata_version=metadata_version, element_uuid__in=keys
+        ).order_by("pk"):
+            distribution_by_uuid.setdefault(distribution.element_uuid, distribution)
 
     loaded_element_uuids: set[str] = set()
 
     distribution_comments_by_object_id: dict[int, list[Comment]] = {}
+    existing_distribution_ids = {distribution.pk for distribution in distribution_by_uuid.values()}
     if existing_distribution_ids:
         distribution_comment_ct = ContentType.objects.get_for_model(DatasetDistribution)
         existing_distribution_comments = Comment.objects.filter(
@@ -2672,10 +2672,8 @@ def _link_resource_distributions(
     for i, resource_meta in enumerate(resources):
         title = resource_meta.title or dataset_meta.title or resource_meta.name
 
-        distribution = distribution_map.get((resource_meta.source, resource_meta.name)) or distribution_map.get(
-            (resource_meta.source, None)
-        )
-        if not distribution:
+        distribution = distribution_by_uuid.get(_metadata_uuid_key(resource_meta.id)) if resource_meta.id else None
+        if distribution is None:
             distribution = _create_distribution_with_status_update(
                 dataset=dataset,
                 download_url=resource_meta.source,
@@ -2683,14 +2681,11 @@ def _link_resource_distributions(
                 description=resource_meta.description,
                 metadata_version=metadata_version,
             )
+        else:
+            distribution.download_url = resource_meta.source
 
         distribution.set_current_language("lt")
         distribution.title = title
-
-        if not resource_meta.id:
-            first_meta = next(iter(distribution.metadata.all()), None)
-            if first_meta:
-                resource_meta.id = first_meta.uuid
 
         distribution, metadata = _create_or_update_metadata(
             dataset,
@@ -2700,11 +2695,12 @@ def _link_resource_distributions(
             metadata_version=metadata_version,
             metadata_cache=metadata_cache,
         )
+        distribution.element_uuid = metadata.uuid
         loaded_element_uuids.add(
             _load_distribution_element(
                 metadata_version,
                 resource_meta,
-                metadata,
+                metadata.uuid,
                 distribution,
                 dataset_meta,
                 index.take(),
@@ -2733,7 +2729,12 @@ def _link_resource_distributions(
             index=index,
         )
         _link_models_to_distribution(
-            dataset, resource_meta, distribution, metadata.uuid, metadata_version, metadata_cache=metadata_cache
+            dataset,
+            resource_meta,
+            distribution,
+            metadata.uuid,
+            metadata_version,
+            legacy_models=legacy_models,
         )
 
         distribution.save()
@@ -2747,18 +2748,17 @@ def _link_resource_distributions(
 def _load_distribution_element(
     version: Version,
     meta: struct.Resource,
-    metadata: Metadata,
+    uuid_: str,
     distribution: DatasetDistribution,
     dataset_meta: struct.Dataset,
     index: int,
 ) -> str:
-    """Writes the resource row of `version` from the manifest row `meta`, with the content `Metadata` holds
-    (spec 6.2, 6.9).
+    """Writes the resource row of `version` from the manifest row `meta` (spec 6.2, 6.9).
 
-    The uuid of the row is the uuid of the distribution's `Metadata` row, the same in every version. `title` and
-    `description` are the distribution's rendered texts, not the manifest cells: the export writes the distribution's
-    translation, which the import fills with `meta.title` or the dataset's (spec 6.9). The text goes in the language
-    the import runs in, as `_load_model_element`. Returns the uuid of the row.
+    `uuid_` is the uuid of the resource, the same in every version (the manifest id, else the row of its name, D-028).
+    `title` and `description` are the distribution's rendered texts, not the manifest cells: the export writes the
+    distribution's translation, which the import fills with `meta.title` or the dataset's (spec 6.9). The text goes in the
+    language the import runs in, as `_load_model_element`. Returns `uuid_`.
     """
     language = get_language() or settings.LANGUAGE_CODE
     title = meta.title or dataset_meta.title or meta.name or ""
@@ -2775,28 +2775,26 @@ def _load_distribution_element(
         "title": {language: title},
         "description": {language: description},
     }
-    if not VersionElement.objects.filter(version=version, uuid=metadata.uuid).exists():
-        add_element(version, DistributionElement, values, index=index, element_uuid=metadata.uuid)
+    if not VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        add_element(version, DistributionElement, values, index=index, element_uuid=uuid_)
     else:
-        row = edit_element(version, metadata.uuid, values, index=index)
+        row = edit_element(version, uuid_, values, index=index)
         if row.index != index:
-            reorder(version, metadata.uuid, index)
-    return metadata.uuid
+            reorder(version, uuid_, index)
+    return uuid_
 
 
 def _remove_stale_distribution_rows(dataset: Dataset, version: Version, loaded: set[str]) -> None:
-    """Removes the resource rows of `version` whose distribution has no `Metadata` row in it any more (spec 6.2).
+    """Removes the resource rows of `version` whose distribution has left it (spec 6.2, D-028).
 
-    A distribution the import no longer has keeps its legacy row and its `Metadata`, so the render still shows it; only
-    the rows of distributions that lost their `Metadata` row (a model re-linking, `Model.save`) go.
+    A distribution the import no longer lists keeps its row, as its legacy row stays in the version. A distribution that
+    leaves the version (its last model is dropped, `delete_resource_metadata_if_has_no_models`) takes its row with it.
     """
     kept = (
         set(
-            Metadata.objects.filter(
-                content_type=ContentType.objects.get_for_model(DatasetDistribution),
-                dataset=dataset,
-                metadata_version=version,
-            ).values_list("uuid", flat=True)
+            DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version).values_list(
+                "element_uuid", flat=True
+            )
         )
         | loaded
     )
@@ -2816,7 +2814,11 @@ def _create_distribution_with_status_update(
 ) -> DatasetDistribution:
     """Create a distribution and update dataset status if needed."""
 
-    if not dataset.datasetdistribution_set.exists() and dataset.is_public:
+    distribution_ct = ContentType.objects.get_for_model(DistributionElement)
+    has_distribution = VersionElement.objects.filter(
+        version__dataset=dataset, element_type=distribution_ct, current_id__isnull=False
+    ).exists()
+    if not has_distribution and dataset.is_public:
         dataset.status = Dataset.HAS_DATA
         dataset.save()
 
@@ -2852,38 +2854,26 @@ def _link_models_to_distribution(
     distribution: DatasetDistribution,
     distribution_uuid: str,
     metadata_version: Version = None,
-    metadata_cache: MetadataCache | None = None,
+    *,
+    legacy_models: dict[str, int],
 ):
-    """Link models to the given distribution."""
-    model_ids = [_metadata_uuid_key(meta.id) for meta in meta_with_models.models.values() if meta.id]
-    models_by_uuid = {}
-    if model_ids:
-        model_ct = ContentType.objects.get_for_model(Model)
-        # Always query the DB: this runs after _load_models has created/updated rows,
-        # so newly inserted models are absent from the pre-built cache.
-        model_metadata = list(
-            Metadata.objects.filter(
-                content_type=model_ct,
-                uuid__in=model_ids,
-                dataset=dataset,
-                metadata_version=metadata_version,
-            ).only("uuid", "object_id")
-        )
-        model_ids_to_obj = {_metadata_uuid_key(md.uuid): md.object_id for md in model_metadata}
-        models = Model.objects.in_bulk(list(model_ids_to_obj.values()))
-        models_by_uuid = {uid: models.get(obj_id) for uid, obj_id in model_ids_to_obj.items() if models.get(obj_id)}
+    """Link the models of the resource to the given distribution (spec 6.2).
 
+    The legacy pk of each model is the one `_load_models` wrote (`legacy_models`), so no `Metadata` is read.
+    """
+    pk_by_uuid = {}
     for model_meta in meta_with_models.models.values():
-        if not model_meta.id:
-            continue
-        if model := models_by_uuid.get(_metadata_uuid_key(model_meta.id)):
+        if model_meta.id and (pk := legacy_models.get(_metadata_uuid_key(model_meta.id))):
+            pk_by_uuid[_metadata_uuid_key(model_meta.id)] = pk
+    models_by_pk = Model.objects.in_bulk(list(pk_by_uuid.values())) if pk_by_uuid else {}
+
+    for uuid_, pk in pk_by_uuid.items():
+        if model := models_by_pk.get(pk):
             model.distribution = distribution
             model.save(update_fields=["distribution"])
             # A model with no row in the version (its errors) has none to write.
-            if VersionElement.objects.filter(version=metadata_version, uuid=_metadata_uuid_key(model_meta.id)).exists():
-                edit_element(
-                    metadata_version, _metadata_uuid_key(model_meta.id), {"distribution_uuid": distribution_uuid}
-                )
+            if VersionElement.objects.filter(version=metadata_version, uuid=uuid_).exists():
+                edit_element(metadata_version, uuid_, {"distribution_uuid": distribution_uuid})
 
 
 def _link_models(

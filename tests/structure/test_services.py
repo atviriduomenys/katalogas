@@ -623,7 +623,11 @@ def test_structure_with_resource_and_existing_distribution(app: DjangoTestApp):
     structure = DatasetStructureFactory(file=FilerFileFactory(file=FileField(filename="file.csv", data=manifest)))
     metadata_version = VersionFactory(dataset=structure.dataset)
     distribution = DatasetDistributionFactory(
-        dataset=structure.dataset, type="URL", download_url="http://www.example.com", metadata_version=metadata_version
+        dataset=structure.dataset,
+        type="URL",
+        download_url="http://www.example.com",
+        metadata_version=metadata_version,
+        element_uuid="1",
     )
 
     structure.dataset.current_structure = structure
@@ -657,6 +661,7 @@ def test_structure_with_resource_and_existing_distribution_without_title(app: Dj
         download_url="http://www.example.com",
         title="",
         metadata_version=metadata_version,
+        element_uuid="1",
     )
 
     structure.dataset.current_structure = structure

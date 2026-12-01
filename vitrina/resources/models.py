@@ -447,6 +447,8 @@ class DatasetDistribution(TranslatableModel):
         blank=True,
         null=True,
     )
+    # The uuid of the resource's element row (spec 6.2, D-028): the key the import finds this row by.
+    element_uuid = models.CharField(_("Pateikties id"), max_length=255, blank=True, default="", db_index=True)
 
     access = models.IntegerField(
         _("Prieiga"),
@@ -635,7 +637,7 @@ class DatasetDistribution(TranslatableModel):
             metadata_instance.save(update_fields=["metadata_version"])
         else:
             metadata_instance = Metadata.objects.create(
-                uuid=str(uuid.uuid4()),
+                uuid=self.element_uuid or str(uuid.uuid4()),
                 dataset=self.dataset,
                 content_type=ContentType.objects.get_for_model(DatasetDistribution),
                 object_id=self.pk,
@@ -649,6 +651,9 @@ class DatasetDistribution(TranslatableModel):
                 metadata_version=metadata_version,
             )
 
+        if self.element_uuid != metadata_instance.uuid:
+            self.element_uuid = metadata_instance.uuid
+            self.save(update_fields=["element_uuid"])
         return metadata_instance
 
     def delete_resource_metadata_if_has_no_models(self):

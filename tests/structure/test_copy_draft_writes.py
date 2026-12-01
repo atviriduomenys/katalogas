@@ -205,7 +205,8 @@ def test_property_create_on_a_copy_writes_the_property_row_and_no_legacy_row(app
 
     assert response.status_code == 302
     prop_type = ContentType.objects.get_for_model(PropertyElement)
-    assert VersionElement.objects.filter(version=draft, element_type=prop_type, current_id__isnull=False).count() == 1
+    rows = VersionElement.objects.filter(version=draft, element_type=prop_type, current_id__isnull=False)
+    assert sorted(row.current.name for row in rows) == ["code", "id"]  # the key `id` of the model was there before
     assert not Metadata.objects.filter(metadata_version=draft).exists()
 
 
@@ -304,7 +305,7 @@ def test_base_property_delete_on_a_copy_deletes_only_its_own_row(app: DjangoTest
     own = next(
         row.uuid
         for row in VersionElement.objects.filter(version=draft, element_type=prop_type, current_id__isnull=False)
-        if row.current.model_uuid == child
+        if row.current.model_uuid == child and row.current.name == "code"
     )
     before = _current_id(released, prop_type, own)
 

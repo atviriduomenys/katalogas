@@ -316,3 +316,38 @@ def test_index_name_reads_do_not_grow_with_the_element_count():
     many = _count_queries(read_names)
 
     assert many == few, f"the names cost {few} queries with 1 element each and {many} with 4"
+
+
+LEGACY_STRUCTURE_TABLES = ('"model"', '"property"', '"base"', '"property_list"', '"vitrina_structure_modelscope"')
+
+
+@pytest.mark.django_db
+def test_index_text_holds_the_model_and_property_names_of_element_rows():
+    dataset = DatasetFactory()
+    _add_structure(VersionFactory(dataset=dataset), models=1, properties=1)
+
+    index_dataset(dataset_index_queryset().get(pk=dataset.pk))
+
+    text = DatasetSearchDoc.objects.get(dataset=dataset).text
+    assert "datasets/x/Model0" in text
+    assert "Modelis 0" in text
+    assert "Savybė 0-0" in text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source", ["index_queryset", "plain_dataset"])
+def test_index_reads_no_legacy_structure_table(source):
+    dataset = DatasetFactory()
+    _add_structure(VersionFactory(dataset=dataset), models=2, properties=2)
+    if source == "index_queryset":
+        instance = dataset_index_queryset().get(pk=dataset.pk)
+    else:
+        instance = Dataset.objects.get(pk=dataset.pk)
+
+    with CaptureQueriesContext(connection) as ctx:
+        index_dataset(instance)
+
+    sql = " ".join(query["sql"] for query in ctx.captured_queries)
+    assert sql, "the index wrote nothing"
+    for table in LEGACY_STRUCTURE_TABLES:
+        assert table not in sql, f"indexing read the legacy table {table}"

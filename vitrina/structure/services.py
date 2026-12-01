@@ -1416,8 +1416,11 @@ def ensure_dataset_header(version: Version) -> None:
 def sync_draft_headers(dataset: Dataset, dataset_name: str) -> None:
     """Writes the catalogue name, title and description of `dataset` to the header of each of its drafts (spec 6.9).
 
-    A draft shows the catalogue's values, so a catalogue edit reaches it at once. A published version keeps its own.
+    A draft shows the catalogue's values, so a catalogue edit reaches it at once. A draft with no header gets one (D-047).
+    A published version keeps its own.
     """
+    for draft in Version.objects.filter(dataset=dataset, status=VersionStatus.DRAFT):
+        ensure_dataset_header(draft)
     header_type = ContentType.objects.get_for_model(DatasetHeader)
     rows = VersionElement.objects.filter(
         version__dataset=dataset,

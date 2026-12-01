@@ -57,7 +57,7 @@ from vitrina.orgs.services import Action, has_perm
 from vitrina.structure.element_reads import dataset_model_rows
 from vitrina.structure.models import Metadata, Model
 from vitrina.structure.views import _legacy_metadata
-from vitrina.structure.services import create_draft, ensure_dataset_header, get_model_name
+from vitrina.structure.services import create_draft, ensure_dataset_header, get_model_name, sync_draft_headers
 
 
 DCAT_SUBCLASS_FORM_MAP = {
@@ -568,6 +568,7 @@ class DcatDatasetUpdateView(
 
         create_tasks_and_notify_subscribers_about_dataset_update(self.request, self.object)
         self.object.save()
+        sync_draft_headers(self.object, dataset_name)
 
         save_dataset_relations(self.request, self.object, form)
         save_dataset_attribution(self.request, self.object, form)

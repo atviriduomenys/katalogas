@@ -1877,6 +1877,7 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
         self.object: EnumItem = form.save()
         value = form.cleaned_data.get("value")
         old_metadata = self.object.metadata.first()
+        status = form.cleaned_data.get("status")
 
         if metadata := self.object.metadata.first():
             metadata.prepare = value
@@ -1906,20 +1907,22 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
             if self.should_reset_to_default_status(old_metadata, metadata):
                 metadata.status = Status.objects.filter(is_default=True).first()
             metadata.save()
-            edit_element(
-                self.metadata_version,
-                self.item.uuid,
-                inline_item_values(
-                    prepare=metadata.prepare,
-                    source=metadata.source,
-                    access=metadata.access,
-                    visibility=metadata.visibility,
-                    status=metadata.status,
-                    eli=metadata.eli,
-                    title=metadata.title,
-                    description=metadata.description,
-                ),
-            )
+            status = metadata.status
+        # The element row is written with or without the legacy row, so the same values reach it (spec 6.3).
+        edit_element(
+            self.metadata_version,
+            self.item.uuid,
+            inline_item_values(
+                prepare=value,
+                source=form.cleaned_data.get("source"),
+                access=form.cleaned_data.get("access") or None,
+                visibility=form.cleaned_data.get("visibility"),
+                status=status,
+                eli=form.cleaned_data.get("eli"),
+                title=form.cleaned_data.get("title"),
+                description=form.cleaned_data.get("description"),
+            ),
+        )
         # Save history
         legacy_prop.save()
 

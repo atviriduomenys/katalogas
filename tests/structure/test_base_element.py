@@ -342,3 +342,35 @@ def test_a_base_of_a_released_model_resolves_through_the_released_version():
 def test_the_legacy_base_model_link_is_nullable_for_rows_the_new_code_writes():
     assert Base._meta.get_field("model").null
     assert BaseElement._meta.get_field("model_uuid").blank
+
+
+def _model_and_base_rows(version: Version) -> set[tuple]:
+    model_type = ContentType.objects.get_for_model(ModelElement)
+    result = set()
+    for row in VersionElement.objects.filter(version=version, current_id__isnull=False):
+        if row.element_type_id == model_type.pk:
+            result.add(("model", row.uuid, row.current.name, row.index))
+        elif row.element_type_id == _base_type().pk:
+            result.add(("base", row.uuid, row.current.model_uuid, row.current.name, row.index))
+    return result
+
+
+@pytest.mark.django_db
+def test_a_re_import_keeps_the_model_and_base_uuids_parents_and_order_when_the_metadata_rows_are_gone():
+    # The base uuid is the uuid of its base row in the version, not of a `Metadata` row (spec 5.8, 6.2, 35-1-07).
+    dataset = _dataset(_name("base-identity"))
+    rows = [*_model("Person"), *_model("Place"), *_child("Child")]
+    # The released version keeps `Dataset.name` for the re-import, as in test_services (spec 6.2).
+    _released(_import(dataset, _csv(_name("base-identity"), rows=rows)))
+    version = _import(dataset, _csv(_name("base-identity"), rows=rows))
+    before = _model_and_base_rows(version)
+    assert {row[0] for row in before} == {"model", "base"}
+    [base] = [row for row in before if row[0] == "base"]
+    child_uuid = _model_uuid(version, _name("base-identity"), "Child")
+    assert base[2] == child_uuid
+
+    Metadata.objects.filter(metadata_version=version).delete()
+    _import(dataset, _csv(_name("base-identity"), rows=rows), version)
+
+    assert _model_and_base_rows(version) == before
+    assert Model.objects.filter(dataset=dataset, metadata_version=version, base__isnull=False).exists()

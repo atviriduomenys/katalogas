@@ -1466,6 +1466,39 @@ def sync_distribution_element(version: Version, uuid_: str, values: dict) -> Non
     )
 
 
+def write_distribution_element(version: Version, distribution: DatasetDistribution, uuid_: str) -> None:
+    """Writes the resource row `uuid_` of the draft `version` from the distribution's own fields (spec 6.2, 6.9).
+
+    The values are those its `Metadata` row gets: name, access, level, title and description. A row of the draft is edited,
+    a missing one is added. A version that is not a draft keeps what it has.
+    """
+    if not version.is_draft():
+        return
+    language = get_language() or settings.LANGUAGE_CODE
+    values = {
+        "name": distribution.name or "",
+        "access": _get_access(distribution.access),
+        "level_given": distribution.level,
+        "title": {language: distribution.title or ""},
+        "description": {language: distribution.description or ""},
+    }
+    if VersionElement.objects.filter(version=version, uuid=uuid_, current_id__isnull=False).exists():
+        edit_element(version, uuid_, values)
+    else:
+        add_element(version, DistributionElement, values, element_uuid=uuid_)
+
+
+def delete_distribution_element(version: Version | None, uuid_: str) -> None:
+    """Removes the resource row `uuid_` from the draft `version`, when it has one (spec 6.3, 6.9).
+
+    A version that is not a draft keeps its row, as it keeps every element.
+    """
+    if version is None or not version.is_draft() or not uuid_:
+        return
+    if VersionElement.objects.filter(version=version, uuid=uuid_, current_id__isnull=False).exists():
+        delete_element(version, uuid_)
+
+
 def _get_manifest_datasets_to_process(state: struct.State, dataset: Dataset) -> list[tuple[int, struct.Dataset]]:
     """
     Get manifest datasets to process, accounting for dependency exports.

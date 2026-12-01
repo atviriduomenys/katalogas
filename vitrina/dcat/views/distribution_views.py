@@ -28,6 +28,7 @@ from vitrina.dcat.view_helpers import (
 from vitrina.dcat.views.dataset_views import _render_dataset_fragment
 from vitrina.resources.view_helpers import get_default_distribution_name
 from vitrina.structure.models import Version
+from vitrina.structure.services import delete_distribution_element
 
 
 class DcatDistributionCreateView(LoginRequiredMixin, PermissionRequiredMixin, TranslatableCreateView):
@@ -279,6 +280,7 @@ class DcatDistributionDeleteView(LoginRequiredMixin, PermissionRequiredMixin, De
 
     def form_valid(self, form) -> HttpResponseBase:
         dataset = self.object.dataset
+        delete_distribution_element(self.object.metadata_version, self.object.element_uuid)
         self.object.metadata.all().delete()
         self.object.delete()
         messages.success(self.request, _("Pateiktis ištrinta sėkmingai!"))

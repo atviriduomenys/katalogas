@@ -658,6 +658,9 @@ class DatasetDistribution(TranslatableModel):
 
     def delete_resource_metadata_if_has_no_models(self):
         if not self.model_set.exists():
+            from vitrina.structure.services import delete_distribution_element
+
+            delete_distribution_element(self.metadata_version, self.element_uuid)
             self.metadata_version = None
             self.save()
             self.metadata.all().delete()

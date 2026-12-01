@@ -2,7 +2,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db.models import QuerySet
 from django.db.utils import IntegrityError
-from django.http import HttpRequest
+from django.http import Http404, HttpRequest
 from django.http import HttpResponse
 from django.templatetags.static import static
 from django.utils import timezone
@@ -52,7 +52,8 @@ from vitrina.classifiers.models import Category, Licence
 from vitrina.datasets.models import Dataset, DatasetStructure
 from vitrina.resources.models import DatasetDistribution
 from vitrina.statistics.models import ModelDownloadStats
-from vitrina.structure.models import Metadata
+from vitrina.structure.element_reads import element_child
+from vitrina.structure.models import DistributionElement
 from vitrina.structure.services import (
     _resource_models_to_tabular,
     create_or_get_uapi_format,
@@ -551,14 +552,17 @@ class DistributionCreateAfterUploadToStorage(ModelViewSet):
         distribution_id = kwargs.get("distributionId")
         dataset_id = request.data.get("dataset_id")
 
-        metadata = Metadata.objects.get(object_id=distribution_id)
+        distribution = get_object_or_404(DatasetDistribution, id=distribution_id)
+        element = element_child(distribution.metadata_version, DistributionElement, distribution.element_uuid)
+        if element is None:
+            raise Http404("Distribution has no resource row")
         format_obj = create_or_get_uapi_format()
         dataset = Dataset.objects.get(id=dataset_id)
 
-        if not metadata.source and metadata.name.startswith("datasets/gov") or "datasets/gov" in metadata.name:
-            url = f"https://get.data.gov.lt/{metadata.name}/:ns"
-        elif metadata.source:
-            url = metadata.source
+        if not element.source and element.name.startswith("datasets/gov") or "datasets/gov" in element.name:
+            url = f"https://get.data.gov.lt/{element.name}/:ns"
+        elif element.source:
+            url = element.source
         else:
             url = None
 
@@ -566,7 +570,7 @@ class DistributionCreateAfterUploadToStorage(ModelViewSet):
             dataset=dataset,
             download_url=url,
             format=format_obj,
-            title=metadata.name,
+            title=element.name,
             type="URL",
             upload_to_storage=True,
         )

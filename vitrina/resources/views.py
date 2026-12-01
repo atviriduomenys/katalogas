@@ -25,7 +25,7 @@ from vitrina.resources.view_helpers import get_default_distribution_name
 from vitrina.structure.element_reads import element_child, param_elements, param_lines
 from vitrina.structure.element_rows import ModelRow, model_rows
 from vitrina.structure.models import DistributionElement, Version
-from vitrina.structure.services import _get_access, sync_distribution_element
+from vitrina.structure.services import _get_access, delete_distribution_element, sync_distribution_element
 from vitrina.structure.views import DatasetStructureMixin, ModelCreateView
 from vitrina.views import HistoryMixin
 
@@ -294,6 +294,7 @@ class ResourceDeleteView(LoginRequiredMixin, PermissionRequiredMixin, DeleteView
         resource = get_object_or_404(DatasetDistribution, id=self.kwargs["pk"])
         dataset = get_object_or_404(Dataset, id=resource.dataset_id)
         add_to_revision(resource)
+        delete_distribution_element(resource.metadata_version, resource.element_uuid)
         resource.delete()
         resource.metadata.all().delete()
 

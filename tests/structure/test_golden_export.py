@@ -23,7 +23,7 @@ from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetFactory, DatasetStructureFactory
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
-from vitrina.structure.models import DatasetHeader, Metadata
+from vitrina.structure.models import DatasetHeader, Metadata, Version
 from vitrina.structure.services import DATASET, add_element, create_structure_objects, datasets_to_tabular
 
 GOLDEN_DIR = Path(__file__).parent / "golden"
@@ -134,7 +134,11 @@ def test_golden_export__resource_params():
 
 @pytest.mark.django_db
 def test_golden_export__cross_dataset_reference():
-    _import("cross_dataset_provider", "datasets/gov/golden/provider", "Provider", "Provider description")
+    _, provider_version = _import(
+        "cross_dataset_provider", "datasets/gov/golden/provider", "Provider", "Provider description"
+    )
+    # The reference target is in a released version of its dataset (spec 6.4, D-025).
+    Version.objects.filter(pk=provider_version.pk).update(draft=False, major=1, minor=0, patch=0)
     consumer, consumer_version = _import(
         "cross_dataset_consumer", "datasets/gov/golden/consumer", "Consumer", "Consumer description"
     )

@@ -420,6 +420,8 @@ def test_structure_with_property_ref_two_manifests(app: DjangoTestApp):
     ref_object_structure.dataset.current_structure = ref_object_structure
     ref_object_structure.dataset.save()
     version = create_structure_objects(ref_object_structure)
+    # The reference target is in a released version of its dataset, as in production (spec 6.4, D-023).
+    Version.objects.filter(pk=version.pk).update(draft=False, major=1, minor=0, patch=0)
 
     manifest_with_ref = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -440,7 +442,7 @@ def test_structure_with_property_ref_two_manifests(app: DjangoTestApp):
 
     structure_with_ref.dataset.current_structure = structure_with_ref
     structure_with_ref.dataset.save()
-    create_structure_objects(structure_with_ref, version)
+    create_structure_objects(structure_with_ref)
 
     county = Model.objects.filter(metadata__uuid="1").first()
     municipality = Model.objects.filter(metadata__uuid="2").first()

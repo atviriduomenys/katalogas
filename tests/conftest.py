@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import builtins
 import csv
+import hashlib
 import io
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from django import get_version
 from django.apps import apps
+from django.db import connections
+from django.test.utils import setup_databases, teardown_databases
 from pprintpp import pprint as pp
 
 from vitrina.datasets.factories import DatasetFactory
@@ -19,6 +24,63 @@ def _normalize_csv(csv_string: str) -> list[list[str]]:
     reader = csv.reader(io.StringIO(csv_string))
     rows = [row for row in reader if any(col.strip() for col in row)]
     return rows
+
+
+def _migration_fingerprint() -> str:
+    digest = hashlib.sha256(get_version().encode())
+    for app in sorted(apps.get_app_configs(), key=lambda app: app.label):
+        for path in sorted(Path(app.path, "migrations").glob("*.py")):
+            digest.update(f"{app.label}/{path.name}".encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+@pytest.fixture(scope="session")
+def django_db_setup(
+    request,
+    django_test_environment,
+    django_db_blocker,
+    django_db_use_migrations,
+    django_db_keepdb,
+    django_db_createdb,
+    django_db_modify_db_settings,
+):
+    """Create the test DB as a copy of a migrated template DB, built on the first run (D-019)."""
+    if not django_db_use_migrations:
+        from pytest_django.fixtures import _disable_migrations
+
+        _disable_migrations()
+
+    connection = connections["default"]
+    test_name = connection.creation._get_test_db_name()
+    template = f"{test_name}_tpl_{_migration_fingerprint()}"
+    keepdb = django_db_keepdb and not django_db_createdb
+
+    with django_db_blocker.unblock():
+        with connection._nodb_cursor() as cursor:
+            cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", [template])
+            template_exists = cursor.fetchone() is not None
+        if template_exists:
+            connection.settings_dict["TEST"]["TEMPLATE"] = template
+        try:
+            db_cfg = setup_databases(
+                verbosity=request.config.option.verbose,
+                interactive=False,
+                keepdb=keepdb,
+            )
+        finally:
+            connection.settings_dict["TEST"].pop("TEMPLATE", None)
+        if not template_exists:
+            connection.close()
+            with connection._nodb_cursor() as cursor:
+                quote = connection.ops.quote_name
+                cursor.execute(f"CREATE DATABASE {quote(template)} WITH TEMPLATE {quote(test_name)}")
+
+    yield
+
+    if not keepdb:
+        with django_db_blocker.unblock():
+            teardown_databases(db_cfg, verbosity=request.config.option.verbose)
 
 
 @pytest.fixture(scope="session", autouse=True)

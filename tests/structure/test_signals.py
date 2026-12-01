@@ -143,3 +143,24 @@ def test_save_of_an_element_outdates_the_uml_diagram_of_its_draft():
     uml_diagram.refresh_from_db()
     assert uml_diagram.version_counter == 1
     assert uml_diagram.status == UMLDiagramStatus.OUTDATED
+
+
+@pytest.mark.django_db
+def test_save_of_an_element_a_draft_replaced_marks_the_draft_stale():
+    draft = VersionFactory(status=VersionStatus.DRAFT)
+    released = VersionFactory(dataset=draft.dataset, status=VersionStatus.STABLE)
+    model = ModelElement.objects.create(uuid="m-1", name="datasets/x/Person")
+    _link(released, model, "m-1")
+    VersionElement.objects.create(
+        version=draft,
+        element_type=ContentType.objects.get_for_model(model),
+        uuid="m-1",
+        name=model.name,
+        previous_id=model.pk,
+        origin=released,
+    )
+    _settle(draft)
+
+    model.save()
+
+    assert _stale(draft) is True

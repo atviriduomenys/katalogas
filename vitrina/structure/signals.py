@@ -1,24 +1,38 @@
 from typing import Any
 
-from django.db.models import Model as DjangoModel
+from django.contrib.contenttypes.models import ContentType
+from django.db.models import Model as DjangoModel, Q
 from django.db.models.signals import post_save, post_delete
 
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure.manifest_build import schedule_manifest_job
 from vitrina.structure import VersionStatus
 from vitrina.structure.models import (
+    Base,
+    BaseElement,
+    DatasetHeader,
+    DistributionElement,
+    Enum,
+    EnumElement,
+    EnumItem,
+    EnumItemElement,
     Manifest,
     Metadata,
     Model,
-    Property,
-    Base,
-    Enum,
-    EnumItem,
+    ModelElement,
+    ModelScopeElement,
     Param,
+    ParamElement,
     ParamItem,
+    ParamItemElement,
     Prefix,
+    PrefixElement,
+    Property,
+    PropertyElement,
     PropertyList,
+    StructureComment,
     UMLDiagram,
+    VersionElement,
 )
 
 METADATA_STRUCTURE_FIELDS = {
@@ -28,6 +42,22 @@ METADATA_STRUCTURE_FIELDS = {
     "visibility",
     "required",
 }
+
+# The concrete element tables (spec 6.2). A save or delete of one of their rows changes the versions that hold it.
+ELEMENT_MODELS = (
+    DatasetHeader,
+    ModelElement,
+    PropertyElement,
+    EnumElement,
+    EnumItemElement,
+    ParamElement,
+    ParamItemElement,
+    BaseElement,
+    PrefixElement,
+    ModelScopeElement,
+    DistributionElement,
+    StructureComment,
+)
 
 STRUCTURE_MODELS = (
     Metadata,
@@ -41,17 +71,29 @@ STRUCTURE_MODELS = (
     Prefix,
     PropertyList,
     DatasetDistribution,
+    *ELEMENT_MODELS,
+    VersionElement,
 )
 
 
-def _bump_uml_version(instance: DjangoModel) -> None:
+def _versions_of(instance: DjangoModel) -> set[int]:
+    """The versions of a row: its own version, or for an element row the versions that hold it (spec 6.5)."""
+    if isinstance(instance, VersionElement):
+        return {instance.version_id}
+    if isinstance(instance, ELEMENT_MODELS):
+        holders = VersionElement.objects.filter(element_type=ContentType.objects.get_for_model(instance))
+        holders = holders.filter(Q(current_id=instance.pk) | Q(previous_id=instance.pk))
+        return set(holders.values_list("version_id", flat=True))
     metadata_version_id = getattr(instance, "metadata_version_id", None)
-    if not metadata_version_id:
-        return
-    try:
-        UMLDiagram.objects.get(metadata_version_id=metadata_version_id).invalidate()
-    except UMLDiagram.DoesNotExist:
-        pass
+    return {metadata_version_id} if metadata_version_id else set()
+
+
+def _bump_uml_version(instance: DjangoModel) -> None:
+    for version_id in _versions_of(instance):
+        try:
+            UMLDiagram.objects.get(metadata_version_id=version_id).invalidate()
+        except UMLDiagram.DoesNotExist:
+            pass
 
 
 def _on_save(
@@ -75,10 +117,9 @@ def _on_delete(
 
 def _on_change(sender: type[DjangoModel], instance: DjangoModel, **kwargs: Any) -> None:
     """A change of a draft makes its Manifest stale and starts the post-processing job after commit (spec 6.5)."""
-    if (version_id := getattr(instance, "metadata_version_id", None)) is None:
-        return
-    Manifest.objects.filter(version_id=version_id, version__status=VersionStatus.DRAFT).update(stale=True)
-    schedule_manifest_job(version_id)
+    for version_id in _versions_of(instance):
+        Manifest.objects.filter(version_id=version_id, version__status=VersionStatus.DRAFT).update(stale=True)
+        schedule_manifest_job(version_id)
 
 
 for _model in STRUCTURE_MODELS:

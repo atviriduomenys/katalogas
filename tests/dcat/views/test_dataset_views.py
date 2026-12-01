@@ -57,6 +57,7 @@ from vitrina.identifiers.factories import IdentifierFactory
 from vitrina.identifiers.models import Identifier, Agency
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.orgs.models import Representative
+from vitrina.structure.element_reads import header_element
 from vitrina.structure.models import Metadata, Version
 from vitrina.users.factories import UserFactory
 
@@ -207,6 +208,30 @@ class TestDcatDatasetCreateView:
         dataset = Dataset.objects.filter(translations__title="Test Redirect").first()
         assert dataset is not None
         assert response.status_code == 200
+
+    def test_post_dataset_writes_the_dataset_header(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.DATASET)
+        frequency = FrequencyFactory()
+        user = UserFactory(is_staff=True)
+        app.set_user(user)
+
+        url = reverse("dcat-dataset-create", kwargs={"organization_id": org.pk, "subclass_uuid": subclass.pk})
+        form = app.get(url).forms["wizard-fragment-form"]
+        form["title"] = "Dataset Header Test"
+        form["description"] = "Header description"
+        form["name"] = "headertest"
+        form["organization"].force_value(str(org.pk))
+        form["frequency"] = frequency.pk
+        form["version_notes"] = "v1"
+        form.submit()
+
+        dataset = Dataset.objects.filter(translations__title="Dataset Header Test").first()
+        header = header_element(dataset.metadata.get().metadata_version)
+        assert header is not None
+        assert header.name == dataset.name != ""
+        assert header.title == "Dataset Header Test"
+        assert header.description == "Header description"
 
     def test_post_information_system_saves_all_fields(self, app: DjangoTestApp):
         org = OrganizationFactory()

@@ -12,6 +12,7 @@ from django_webtest import DjangoTestApp
 from reversion.models import Version
 
 from vitrina.structure import VersionStatus
+from vitrina.structure.element_reads import header_element
 from vitrina.testing.templates import strip_empty_lines
 from vitrina.api.exceptions import DuplicateAPIKeyException
 from vitrina.api.factories import APIKeyFactory
@@ -555,6 +556,27 @@ def test_get_non_public_dataset_with_dataset_internal_id_open_data_representativ
 def test_create_dataset_without_api_key(app: DjangoTestApp):
     res = app.post(reverse("api-dataset"), {"title": "New dataset"}, expect_errors=True)
     assert res.status_code == 403
+
+
+@pytest.mark.django_db
+def test_create_dataset_writes_the_dataset_header(app: DjangoTestApp):
+    organization = OrganizationFactory()
+    representative = RepresentativeFactory(
+        content_type=ContentType.objects.get_for_model(organization),
+        object_id=organization.pk,
+    )
+    APIKeyFactory(representative=representative)
+    app.extra_environ.update({"HTTP_AUTHORIZATION": "ApiKey test"})
+
+    app.post(reverse("api-dataset"), {"title": "Test dataset", "description": "Test dataset"})
+
+    dataset = Dataset.objects.exclude(id=1).get()
+    draft = dataset.metadata.get().metadata_version
+    header = header_element(draft)
+    assert header is not None
+    assert header.name == dataset.name != ""
+    assert header.title == dataset.title == "Test dataset"
+    assert header.description == dataset.description == "Test dataset"
 
 
 @pytest.mark.django_db

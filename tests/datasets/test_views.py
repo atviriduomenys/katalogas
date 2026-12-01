@@ -26,6 +26,7 @@ from vitrina.classifiers.factories import LicenceFactory, ApplicableLegislationF
 from vitrina.classifiers.models import Category, AreaOfManagement, ConceptSchema, Concept
 from vitrina.comments.factories import CommentFactory
 from vitrina.comments.models import Comment
+from vitrina.structure.element_reads import header_element
 from vitrina.datasets.factories import (
     DatasetFactory,
     DatasetGroupFactory,
@@ -1989,6 +1990,27 @@ class TestDatasetCreateView:
         assert added_dataset.first().is_public is True
         assert added_dataset.first().published is not None
         assert added_dataset.first().access_rights == Dataset.PUBLIC
+
+    def test_dataset_create_writes_the_dataset_header(self, app: DjangoTestApp):
+        FrequencyFactory(is_default=True)
+        organization = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory()
+        app.set_user(UserFactory(is_staff=True))
+        form = app.get(reverse("dataset-add", kwargs={"pk": organization.id, "subclass_uuid": subclass.pk})).forms[
+            "dataset-form"
+        ]
+        form["title"] = "Test header dataset"
+        form["description"] = "Test header description"
+        form["is_public"] = False
+        form["access_rights"] = Dataset.PUBLIC
+        form.submit()
+
+        dataset = Dataset.objects.filter(translations__title="Test header dataset").first()
+        header = header_element(dataset.metadata.get().metadata_version)
+        assert header is not None
+        assert header.name == dataset.name != ""
+        assert header.title == "Test header dataset"
+        assert header.description == "Test header description"
 
     def test_child_dataset_create_public(self, app: DjangoTestApp):
         FrequencyFactory(is_default=True)

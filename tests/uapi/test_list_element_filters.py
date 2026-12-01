@@ -63,6 +63,8 @@ def test_dataset_with_a_header_only_in_an_older_version_is_not_listed(
 ):
     from vitrina.datasets.factories import DatasetFactory
 
+    listed = DatasetFactory(organization=organization)
+    add_header_element(VersionFactory(dataset=listed, draft=True, status=VersionStatus.DRAFT), "test/listed")
     dataset = DatasetFactory(organization=organization)
     older = VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, major=1, minor=0, patch=0)
     add_header_element(older, "test/dataset")
@@ -71,7 +73,7 @@ def test_dataset_with_a_header_only_in_an_older_version_is_not_listed(
     response = _dataset_list(app, valid_token)
 
     assert response.status_code == status.HTTP_200_OK
-    assert str(dataset.id) not in _ids(response)
+    assert _ids(response) == [str(listed.id)]
 
 
 def test_distribution_is_listed_by_its_own_version_resource_row_without_a_metadata_row(

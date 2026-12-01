@@ -12,7 +12,7 @@ from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.orgs.models import Organization, Representative
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import VersionFactory
-from vitrina.structure.models import Model, Property, PropertyElement, StructureComment, VersionElement
+from vitrina.structure.models import Model, Property, PropertyElement, VersionElement
 from vitrina.templatetags.comment_tags import get_author_name
 from vitrina.users.factories import UserFactory
 
@@ -54,7 +54,7 @@ def test_model_comment_linked_to_its_element_row_shows_the_author_to_a_coordinat
         type=Comment.STRUCTURE,
         content_type=ContentType.objects.get_for_model(Model),
         object_id=NOT_LEGACY_PK,
-        element_type=ContentType.objects.get_for_model(StructureComment),
+        element_type=ContentType.objects.get_for_model(VersionElement),
         element_id=row.pk,
         user=_author(),
     )
@@ -71,7 +71,7 @@ def test_property_comment_linked_to_its_element_row_shows_the_author_to_a_coordi
         type=Comment.STRUCTURE,
         content_type=ContentType.objects.get_for_model(Property),
         object_id=NOT_LEGACY_PK,
-        element_type=ContentType.objects.get_for_model(StructureComment),
+        element_type=ContentType.objects.get_for_model(VersionElement),
         element_id=row.pk,
         user=_author(),
     )
@@ -99,7 +99,7 @@ def test_reply_under_a_linked_structure_comment_shows_the_author_to_a_coordinato
         type=Comment.STRUCTURE,
         content_type=ContentType.objects.get_for_model(VersionElement),
         object_id=row.pk,
-        element_type=ContentType.objects.get_for_model(StructureComment),
+        element_type=ContentType.objects.get_for_model(VersionElement),
         element_id=row.pk,
         user=_author("Pirmas", "Autorius"),
     )

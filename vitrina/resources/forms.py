@@ -13,6 +13,7 @@ from vitrina.datasets.models import Dataset
 from vitrina.fields import FilerFileField, StringListField, URIFormField
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.structure import AccessType
+from vitrina.structure.element_reads import access_level, resource_element
 from django.db.models import Case, When, IntegerField
 
 CODE_ORDER = ["COMPLETED", "DEVELOP", "PLANNED", "DEPRECATED", "WITHDRAWN"]
@@ -221,11 +222,11 @@ class DatasetResourceForm(TranslatableModelForm):
                 self.resource.applicable_legislation.values_list("url", flat=True)
             )
 
-        if self.resource and self.resource.metadata.first():
-            metadata = self.resource.metadata.first()
-            self.initial["access"] = metadata.access
-            self.initial["name"] = metadata.name
-            self.initial["level"] = metadata.level_given if metadata.level_given is not None else "None"
+        row = resource_element(self.resource.metadata_version, self.resource.element_uuid) if self.resource else None
+        if row is not None:
+            self.initial["access"] = access_level(row.access)
+            self.initial["name"] = row.name
+            self.initial["level"] = row.level_given if row.level_given is not None else "None"
         else:
             self.initial["level"] = "None"
 

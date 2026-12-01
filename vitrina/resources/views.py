@@ -23,10 +23,20 @@ from vitrina.resources.forms import DatasetResourceForm
 from vitrina.resources.models import DatasetDistribution
 from vitrina.resources.view_helpers import get_default_distribution_name
 from vitrina.structure.element_reads import element_child, param_elements, param_lines
+from vitrina.structure.element_rows import ModelRow, model_rows
 from vitrina.structure.models import DistributionElement, Version
 from vitrina.structure.services import _get_access, sync_distribution_element
 from vitrina.structure.views import DatasetStructureMixin, ModelCreateView
 from vitrina.views import HistoryMixin
+
+
+def _resource_models(resource: DatasetDistribution) -> list[ModelRow]:
+    """The models whose element row points at the resource's element row in its version (spec 6.2, D-029)."""
+    if resource.metadata_version is None or not resource.element_uuid:
+        return []
+    return [
+        row for row in model_rows(resource.metadata_version) if row.element.distribution_uuid == resource.element_uuid
+    ]
 
 
 class ResourceDetailView(PermissionRequiredMixin, HistoryMixin, DatasetStructureMixin, DetailView):
@@ -68,7 +78,7 @@ class ResourceDetailView(PermissionRequiredMixin, HistoryMixin, DatasetStructure
         # TODO: do not change to True until inspect is finished and html is correct
         context["structure_acceptable"] = False
         context.update(self._param_context())
-        context["models"] = self.object.model_set.all()
+        context["models"] = _resource_models(self.object)
         context["is_disabled"] = (
             self.object.metadata_version is not None and not self.object.metadata_version.is_draft()
         )
@@ -80,11 +90,7 @@ class ResourceDetailView(PermissionRequiredMixin, HistoryMixin, DatasetStructure
         """
         version = self.object.metadata_version
         context = {"params_version": version, "params_resource": None, "params": []}
-        uuid = (
-            self.object.metadata.filter(metadata_version=version).values_list("uuid", flat=True).first()
-            if version
-            else None
-        )
+        uuid = self.object.element_uuid if version else None
         element = element_child(version, DistributionElement, uuid) if uuid else None
         if element is not None:
             context["params_resource"] = element.name

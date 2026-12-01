@@ -54,7 +54,9 @@ from vitrina.dcat.forms.dataset_forms import (
 from vitrina.identifiers.models import Agency, Identifier
 from vitrina.orgs.models import Organization
 from vitrina.orgs.services import Action, has_perm
-from vitrina.structure.models import Metadata
+from vitrina.structure.element_reads import dataset_model_rows
+from vitrina.structure.models import Metadata, Model
+from vitrina.structure.views import _legacy_metadata
 from vitrina.structure.services import create_draft, get_model_name
 
 
@@ -558,9 +560,9 @@ class DcatDatasetUpdateView(
             metadata.save()
 
             # Update model names
-            for model in self.object.model_set.all():
-                if model_meta := model.metadata.first():
-                    model_meta.name = get_model_name(self.object, model.name)
+            for row in dataset_model_rows(self.object):
+                if model_meta := _legacy_metadata(row.version, Model, row.uuid):
+                    model_meta.name = get_model_name(self.object, row.name.split("/")[-1])
                     model_meta.save()
 
         create_tasks_and_notify_subscribers_about_dataset_update(self.request, self.object)

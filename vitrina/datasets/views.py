@@ -22,7 +22,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.core.paginator import Paginator
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
-from django.db.models import QuerySet, Count, Q, Avg, Sum, Func, F, Value, TextField
+from django.db.models import QuerySet, Count, Q, Avg, Sum, F
 from django.db.models.functions import Coalesce
 from django.forms import BaseForm
 from django.http import (
@@ -92,7 +92,8 @@ from vitrina.datasets.helpers import (
     should_count_download,
 )
 from vitrina.structure import VersionStatus
-from vitrina.structure.views import DatasetStructureMixin
+from vitrina.structure.views import DatasetStructureMixin, _legacy_metadata
+from vitrina.structure.element_reads import current_model_names, dataset_model_rows, model_element
 
 from vitrina.tasks.models import Task
 from vitrina.uapi.models import Agent
@@ -165,7 +166,6 @@ from vitrina.structure.services import (
     create_draft,
     create_structure_objects,
     get_model_name,
-    get_allowed_visibilities,
     sync_draft_headers,
 )
 from vitrina.projects.services import get_projects, get_projects_linkable_to_dataset, can_manage_datasets
@@ -205,7 +205,6 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
         "category__datasetgroupcategoryuri_set",
         "excluded_groups",
         "metadata",
-        "model_set",
         "datasetdistribution_set__format",
     )
     paginate_by = 20
@@ -687,38 +686,12 @@ class DatasetDetailView(
             return dataset.get_json_ld(None)
 
         model_name = data_url.rstrip("/").split("/")[-1]
-        model_exists = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=dataset)
-            .exists()
-        )
-
-        if not model_exists:
+        version = dataset.latest_version()
+        model = model_element(version, model_name) if version else None
+        if model is None:
             return dataset.get_json_ld(None)
 
-        model = (
-            Model.objects.annotate(
-                model_name=Func(
-                    F("metadata__name"),
-                    Value("/"),
-                    Value(-1),
-                    function="split_part",
-                    output_field=TextField(),
-                )
-            )
-            .filter(model_name=model_name, dataset=dataset)
-            .first()
-        )
-
-        return dataset.get_json_ld(f"{SPINTA_SERVER_URL}/{model}")
+        return dataset.get_json_ld(f"{SPINTA_SERVER_URL}/{model.name}")
 
 
 class DatasetDeleteView(PermissionRequiredMixin, DeleteView):
@@ -1358,9 +1331,9 @@ class DatasetUpdateView(
             metadata.save()
 
             # Update model names
-            for model in self.object.model_set.all():
-                if model_meta := model.metadata.first():
-                    model_meta.name = get_model_name(self.object, model.name)
+            for row in dataset_model_rows(self.object):
+                if model_meta := _legacy_metadata(row.version, Model, row.uuid):
+                    model_meta.name = get_model_name(self.object, row.name.split("/")[-1])
                     model_meta.save()
 
         create_tasks_and_notify_subscribers_about_dataset_update(self.request, self.object)
@@ -1399,36 +1372,6 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
         return context
 
     def get_history_objects(self):
-        allowed_model_visibilities = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
-        allowed_prop_visibilities = get_allowed_visibilities(
-            self.request.user, self.object, Action.VIEW, model_class=Property
-        )
-        visibility_filter_model = Q(metadata__visibility__in=allowed_model_visibilities) | Q(
-            metadata__visibility__isnull=True
-        )
-        visibility_filter_property = Q(metadata__visibility__in=allowed_prop_visibilities) | Q(
-            metadata__visibility__isnull=True
-        )
-        model_ids = self.models.filter(visibility_filter_model).values_list("pk", flat=True)
-        if self.can_manage_structure:
-            property_ids = (
-                Property.objects.filter(model__pk__in=model_ids, given=True)
-                .filter(visibility_filter_property)
-                .values_list("pk", flat=True)
-            )
-        else:
-            property_ids = (
-                Property.objects.filter(
-                    model__pk__in=model_ids,
-                    given=True,
-                    metadata__access__gte=Metadata.PUBLIC,
-                )
-                .filter(visibility_filter_property)
-                .values_list("pk", flat=True)
-            )
-
-        property_history_objects = Version.objects.get_for_model(Property).filter(object_id__in=list(property_ids))
-        model_history_objects = Version.objects.get_for_model(Model).filter(object_id__in=list(model_ids))
         dataset_history_objects = Version.objects.get_for_object(self.object)
 
         dataset_plan_ids = PlanDataset.objects.filter(dataset=self.object).values_list("plan_id", flat=True)
@@ -1449,9 +1392,7 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
         )
 
         history_objects = (
-            property_history_objects
-            | model_history_objects
-            | dataset_history_objects
+            dataset_history_objects
             | plan_history_objects
             | dataset_distribution_history_objects
             | attribution_history_objects
@@ -2278,10 +2219,7 @@ class DatasetStatsMixin(StatsMixin):
             else:
                 data = data.annotate(count=Sum(field))
         elif field := MODEL_INDICATOR_FIELDS.get(indicator):
-            model_names = Metadata.objects.filter(
-                content_type=ContentType.objects.get_for_model(Model),
-                dataset__pk__in=filter_queryset.values_list("pk", flat=True),
-            ).values_list("name", flat=True)
+            model_names = current_model_names(filter_queryset.values_list("pk", flat=True))
             data = ModelDownloadStats.objects.filter(model__in=model_names).values(*values).annotate(count=Sum(field))
         else:
             data = filter_queryset.order_by().values(*values).annotate(count=Count("pk"))
@@ -2714,7 +2652,7 @@ class JurisdictionStatsView(DatasetListView):
                     single_dict = sorted(single_dict, key=lambda dd: dd["count"], reverse=False)
                 elif indicator != "dataset-count":
                     if indicator == "download-request-count" or indicator == "download-object-count":
-                        models = Model.objects.filter(dataset_id__in=v).values_list("metadata__name", flat=True)
+                        models = current_model_names(v)
                         total = 0
                         if len(models) > 0:
                             for m in models:
@@ -2815,9 +2753,7 @@ class CategoryStatsView(DatasetListView):
                 id_list = id_list_by_display_value.get(cat.get("display_value"), [])
                 if len(id_list) > 0:
                     if indicator == "download-request-count" or indicator == "download-object-count":
-                        model_names = Model.objects.filter(dataset_id__in=id_list).values_list(
-                            "metadata__name", flat=True
-                        )
+                        model_names = current_model_names(id_list)
                         totals = ModelDownloadStats.objects.filter(model__in=model_names).aggregate(
                             request_total=Sum("model_requests"),
                             object_total=Sum("model_objects"),
@@ -2932,9 +2868,7 @@ class PublicationStatsView(DatasetStatsMixin, DatasetListView):
 
             if indicator == "download-request-count" or indicator == "download-object-count":
                 for year, dataset_ids in year_to_dataset_ids.items():
-                    model_names = Model.objects.filter(dataset_id__in=dataset_ids).values_list(
-                        "metadata__name", flat=True
-                    )
+                    model_names = current_model_names(dataset_ids)
                     totals = ModelDownloadStats.objects.filter(model__in=model_names).aggregate(
                         request_total=Sum("model_requests"),
                         object_total=Sum("model_objects"),
@@ -3079,9 +3013,7 @@ class YearStatsView(DatasetListView):
 
             if indicator == "download-request-count" or indicator == "download-object-count":
                 for quarter_key, dataset_ids in quarter_to_dataset_ids.items():
-                    model_names = Model.objects.filter(dataset_id__in=dataset_ids).values_list(
-                        "metadata__name", flat=True
-                    )
+                    model_names = current_model_names(dataset_ids)
                     totals = ModelDownloadStats.objects.filter(model__in=model_names).aggregate(
                         request_total=Sum("model_requests"),
                         object_total=Sum("model_objects"),
@@ -3160,9 +3092,7 @@ class QuarterStatsView(DatasetListView):
 
             if indicator == "download-request-count" or indicator == "download-object-count":
                 for month_key, dataset_ids in month_to_dataset_ids.items():
-                    model_names = Model.objects.filter(dataset_id__in=dataset_ids).values_list(
-                        "metadata__name", flat=True
-                    )
+                    model_names = current_model_names(dataset_ids)
                     totals = ModelDownloadStats.objects.filter(model__in=model_names).aggregate(
                         request_total=Sum("model_requests"),
                         object_total=Sum("model_objects"),

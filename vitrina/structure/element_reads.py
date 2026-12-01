@@ -332,3 +332,42 @@ def datasets_with_models(dataset_pks: Iterable[int]) -> set[int]:
     ).values_list("version_id", flat=True)
     dataset_of = {version_id: dataset_id for dataset_id, version_id in latest.items()}
     return {dataset_of[version_id] for version_id in with_models.distinct()}
+
+
+def current_version_ids(dataset_pks: Iterable[int]) -> dict[int, int]:
+    """The current version of each dataset among `dataset_pks`: `Dataset.latest_version` (D-030), by dataset id. One query."""
+    ids: dict[int, int] = {}
+    versions = Version.objects.filter(dataset_id__in=dataset_pks).order_by(
+        "dataset_id", "-major", "-minor", "-patch", "-id"
+    )
+    for version_id, dataset_id in versions.values_list("id", "dataset_id"):
+        ids.setdefault(dataset_id, version_id)
+    return ids
+
+
+def current_model_names(dataset_pks: Iterable[int]) -> list[str]:
+    """The full names of the models of the current version of each dataset (D-030), from the element rows."""
+    version_ids = list(current_version_ids(dataset_pks).values())
+    return list(
+        VersionElement.objects.filter(
+            version_id__in=version_ids,
+            element_type=ContentType.objects.get_for_model(ModelElement),
+            current_id__isnull=False,
+        ).values_list("name", flat=True)
+    )
+
+
+def dataset_model_rows(dataset) -> models.QuerySet:
+    """The model rows of every version of `dataset` (current rows only), with their version."""
+    return VersionElement.objects.filter(
+        version__dataset=dataset,
+        element_type=ContentType.objects.get_for_model(ModelElement),
+        current_id__isnull=False,
+    ).select_related("version")
+
+
+def resource_element(version: Version | None, uuid: str | None) -> DistributionElement | None:
+    """The resource row of `version` with the element uuid `uuid` (the `DatasetDistribution.element_uuid`, D-028)."""
+    if version is None or not uuid:
+        return None
+    return element_child(version, DistributionElement, uuid)

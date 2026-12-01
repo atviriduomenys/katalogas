@@ -583,7 +583,7 @@ class DynamicResourceService:
         self, dataset_pk: int, metadata_version: Version, resource_name: str, distribution_format: str
     ) -> dict:
         dataset = Dataset.objects.get(pk=dataset_pk)
-        models = dataset.model_set.filter(metadata_version=metadata_version)
+        models = model_rows(metadata_version)
 
         if distribution_format in [self.JSON_FORMAT, self.JSONL_FORMAT, self.RDF_FORMAT]:
             full_name_parts = (

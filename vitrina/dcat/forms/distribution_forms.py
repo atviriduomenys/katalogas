@@ -16,6 +16,7 @@ from vitrina.resources.models import (
     DISTRIBUTION_STANDARD_URI,
     DISTRIBUTION_AVAILABILITY_SCHEMA_URI,
 )
+from vitrina.structure.element_reads import resource_element
 
 from django.utils.translation import gettext_lazy as _
 
@@ -169,8 +170,8 @@ class DatasetDistributionForm(TranslatableModelForm):
             self.initial["documentation"] = list(
                 self.resource.documentation.values_list("documentation_link", flat=True)
             )
-            if resource_metadata := self.resource.metadata.first():
-                self.initial["name"] = resource_metadata.name
+            if row := resource_element(self.resource.metadata_version, self.resource.element_uuid):
+                self.initial["name"] = row.name
 
         apply_dynamic_help_texts(self, FormFieldText.DCAT_DISTRIBUTION)
 

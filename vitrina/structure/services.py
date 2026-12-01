@@ -1519,7 +1519,7 @@ def _load_prefixes(
 
 
 def _load_prefix_element(version: Version, meta: struct.Prefix, uuid_: str, owner_uuid: str, index: int) -> str:
-    """Writes the prefix row of `version` from the manifest row `meta`, as `Metadata` holds it (spec 6.2, task 32).
+    """Writes the prefix row of `version` from the manifest row `meta`, with its content (spec 6.2, task 32).
 
     The text goes in the language the import runs in, as `_load_model_element`. Returns the uuid of the row.
     """
@@ -1565,10 +1565,14 @@ def _load_enums(
     """Writes the enum lists and items of `obj` (a dataset or a property): the legacy rows and the `EnumElement` and
     `EnumItemElement` rows (spec 6.2, task 29). `owner_uuid` is the uuid of `obj` in the version."""
     ct = ContentType.objects.get_for_model(obj)
-    existing_enums_qs = Enum.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version)
-    existing_enum_map = {enum.name: enum for enum in existing_enums_qs}
+    # The legacy list rows are the FK holders of their items: a write handle, read once (spec 6.9, D-020). Not an identity.
+    existing_enum_map = {
+        enum.name: enum
+        for enum in Enum.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version)
+    }
 
-    loaded_enums = []
+    loaded_enum_names: list[str] = []
+    loaded_legacy_item_pks: list[int] = []
     loaded_list_uuids: set[str] = set()
     loaded_item_uuids: set[str] = set()
 
@@ -1595,7 +1599,6 @@ def _load_enums(
         list_uuid = enum_uuid(owner_uuid, enum_name)
         loaded_list_uuids.add(_load_enum_element(metadata_version, enum_name, owner_uuid, list_uuid, index.take()))
 
-        existing_enum_items = list(EnumItem.objects.filter(enum=enum, metadata_version=metadata_version))
         local_cache = metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
         uuid_by_item = _current_uuids(
             metadata_version,
@@ -1603,8 +1606,6 @@ def _load_enums(
             EnumItemElement.objects.filter(enum_uuid=list_uuid),
             lambda item: (item.name, item.prepare, item.source),
         )
-
-        loaded_enum_items = []
 
         for order, meta in enumerate(enum_items, 1):
             if meta.errors:
@@ -1620,21 +1621,21 @@ def _load_enums(
                 enum_item, metadata = _create_or_update_metadata(
                     dataset, meta, enum_item, order, metadata_version=metadata_version, metadata_cache=local_cache
                 )
-                loaded_enum_items.append(enum_item)
+                if enum_item.pk:
+                    loaded_legacy_item_pks.append(enum_item.pk)
                 loaded_item_uuids.add(
                     _load_enum_item_element(metadata_version, meta, metadata.uuid, list_uuid, index.take())
                 )
 
-        loaded_enums.append(enum)
+        loaded_enum_names.append(enum_name)
 
-        removed_enum_item_ids = [enum_item.pk for enum_item in set(existing_enum_items) - set(loaded_enum_items)]
-        if removed_enum_item_ids:
-            EnumItem.objects.filter(pk__in=removed_enum_item_ids).delete()
-
-    removed_enum_ids = [e.pk for e in set(existing_enums_qs) - set(loaded_enums)]
-    if removed_enum_ids:
-        EnumItem.objects.filter(enum_id__in=removed_enum_ids).delete()
-        Enum.objects.filter(pk__in=removed_enum_ids).delete()
+    # The legacy items and lists that the import no longer has: one delete each. A removed list takes its items with it.
+    EnumItem.objects.filter(
+        enum__content_type=ct, enum__object_id=obj.pk, enum__metadata_version=metadata_version
+    ).exclude(pk__in=loaded_legacy_item_pks).delete()
+    Enum.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version).exclude(
+        name__in=loaded_enum_names
+    ).delete()
     _remove_enum_rows(metadata_version, owner_uuid, loaded_list_uuids, loaded_item_uuids)
 
 
@@ -1653,11 +1654,13 @@ def _load_params(
     `owner_uuid` is the uuid of `obj` in the version. A param gets a row only when one of its items is written.
     """
     ct = ContentType.objects.get_for_model(obj)
+    # The legacy param rows are the FK holders of their items: a write handle, read once (spec 6.9, D-020). Not an identity.
+    existing_param_map = {
+        p.name: p for p in Param.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version)
+    }
 
-    existing_params_qs = Param.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version)
-    existing_param_map = {p.name: p for p in existing_params_qs}
-
-    loaded_params = []
+    loaded_param_names: list[str] = []
+    loaded_legacy_item_pks: list[int] = []
     loaded_param_uuids: set[str] = set()
     loaded_item_uuids: set[str] = set()
 
@@ -1672,7 +1675,6 @@ def _load_params(
         if any(not meta.errors for meta in param_items):
             loaded_param_uuids.add(_load_param_element(metadata_version, name, owner_uuid, element_uuid, index.take()))
 
-        existing_param_items = list(ParamItem.objects.filter(param=param, metadata_version=metadata_version))
         local_cache = metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
         uuid_by_item = _current_uuids(
             metadata_version,
@@ -1680,8 +1682,6 @@ def _load_params(
             ParamItemElement.objects.filter(param_uuid=element_uuid),
             lambda item: (item.name, item.prepare),
         )
-
-        loaded_param_items = []
 
         for order, meta in enumerate(param_items, 1):
             if meta.errors:
@@ -1697,23 +1697,21 @@ def _load_params(
                 param_item, metadata = _create_or_update_metadata(
                     dataset, meta, param_item, order, metadata_version=metadata_version, metadata_cache=local_cache
                 )
-                loaded_param_items.append(param_item)
+                if param_item.pk:
+                    loaded_legacy_item_pks.append(param_item.pk)
                 loaded_item_uuids.add(
                     _load_param_item_element(metadata_version, meta, metadata.uuid, element_uuid, index.take())
                 )
 
-        loaded_params.append(param)
+        loaded_param_names.append(name)
 
-        # Bulk delete removed ParamItems — one DELETE instead of N
-        removed_param_item_ids = [p.pk for p in set(existing_param_items) - set(loaded_param_items)]
-        if removed_param_item_ids:
-            ParamItem.objects.filter(pk__in=removed_param_item_ids).delete()
-
-    # Bulk delete removed Params and their items — two DELETEs total
-    removed_param_ids = [p.pk for p in set(existing_params_qs) - set(loaded_params)]
-    if removed_param_ids:
-        ParamItem.objects.filter(param_id__in=removed_param_ids).delete()
-        Param.objects.filter(pk__in=removed_param_ids).delete()
+    # The legacy items and params that the import no longer has: one delete each. A removed param takes its items with it.
+    ParamItem.objects.filter(
+        param__content_type=ct, param__object_id=obj.pk, param__metadata_version=metadata_version
+    ).exclude(pk__in=loaded_legacy_item_pks).delete()
+    Param.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version).exclude(
+        name__in=loaded_param_names
+    ).delete()
     _remove_param_rows(metadata_version, owner_uuid, loaded_param_uuids, loaded_item_uuids)
 
 
@@ -2132,7 +2130,7 @@ def _load_enum_element(version: Version, name: str, owner_uuid: str, uuid_: str,
 
 
 def _load_enum_item_element(version: Version, meta: struct.Enum, uuid_: str, list_uuid: str, index: int) -> str:
-    """Writes the enum item row of `version` from the manifest row `meta`, with the content `Metadata` holds (spec 6.2, task
+    """Writes the enum item row of `version` from the manifest row `meta`, with its content (spec 6.2, task
     29). `list_uuid` is the parent link. Returns the uuid of the row.
     """
     language = get_language() or settings.LANGUAGE_CODE
@@ -2175,7 +2173,7 @@ def _load_param_element(version: Version, name: str, owner_uuid: str, uuid_: str
 
 
 def _load_param_item_element(version: Version, meta: struct.Param, uuid_: str, param_uuid_: str, index: int) -> str:
-    """Writes the param item row of `version` from the manifest row `meta`, with the content `Metadata` holds (spec 6.2,
+    """Writes the param item row of `version` from the manifest row `meta`, with its content (spec 6.2,
     task 30). `param_uuid_` is the parent link. Returns the uuid of the row.
     """
     language = get_language() or settings.LANGUAGE_CODE
@@ -2337,7 +2335,7 @@ def _load_comments(
     parent_model: type[models.Model] | None = None,
     index: _ProvisionalIndex | None = None,
 ) -> None:
-    """Writes the comments of `obj`: the `Comment` and `Metadata` rows, and the `StructureComment` rows (spec 6.2).
+    """Writes the comments of `obj`: the `Comment` rows (legacy writes) and the `StructureComment` rows (spec 6.2).
 
     `parent_uuid` and `parent_model` are the element the comments are under. A dataset or manifest comment is not a row
     of the document (spec 6.9), so it has no `index`.

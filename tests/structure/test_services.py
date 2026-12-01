@@ -8,6 +8,8 @@ from django_webtest import DjangoTestApp
 from factory.django import FileField
 
 from tests.structure.helpers import import_structure
+from tests.structure.test_dataset_header import _csv, _name
+from tests.structure.test_manifest_dependencies import _dataset, _import
 from vitrina.classifiers.models import Status
 from vitrina.cms.factories import FilerFileFactory
 from vitrina.comments.factories import CommentFactory
@@ -22,6 +24,7 @@ from vitrina.structure import VersionStatus
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import (
     Base,
+    DatasetHeader,
     Enum,
     EnumItem,
     Metadata,
@@ -32,6 +35,7 @@ from vitrina.structure.models import (
     Property,
     PropertyList,
     Version,
+    VersionElement,
 )
 from vitrina.datasets import structure as struct
 from vitrina.structure.manifest_build import build_manifest
@@ -3817,3 +3821,42 @@ def test_create_or_update_metadata_rejects_frozen_version(status):
         )
 
     assert _structure_row_counts() == before
+
+
+def _header_uuid(version: Version) -> str:
+    return VersionElement.objects.get(
+        version=version, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
+    ).uuid
+
+
+def _element_uuids(version: Version) -> set[tuple[str, str]]:
+    rows = VersionElement.objects.filter(version=version, current_id__isnull=False)
+    return {(row.uuid, row.element_type.model) for row in rows}
+
+
+@pytest.mark.django_db
+def test_a_re_import_keeps_the_header_uuid_when_the_metadata_rows_are_gone():
+    # The header has no id cell, so its uuid comes from the element row of its name (spec 6.2, 35-1-05 D-017).
+    # The older version keeps `Dataset.name` working, because the name is the first `Metadata` row of the dataset.
+    dataset = _dataset(_name("header-identity"))
+    csv = _csv(
+        _name("header-identity"),
+        prefixes=0,
+        rows=[
+            {"model": "Person", "ref": "id", "id": "5c1e0a8e-3333-4a6b-8f7a-000000000011"},
+            {"property": "id", "type": "integer", "count": "5", "id": "5c1e0a8e-3333-4a6b-8f7a-000000000012"},
+        ],
+    )
+    released = _import(dataset, csv)
+    Version.objects.filter(pk=released.pk).update(draft=False, major=1, minor=0, patch=0)
+    header_uuid = _header_uuid(released)
+
+    draft = _import(dataset, csv)
+    assert _header_uuid(draft) == header_uuid
+
+    Metadata.objects.filter(metadata_version=draft).delete()
+    before = _element_uuids(draft)
+    _import(dataset, csv, draft)
+
+    assert _header_uuid(draft) == header_uuid
+    assert _element_uuids(draft) == before

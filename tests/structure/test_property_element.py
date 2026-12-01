@@ -8,12 +8,14 @@ import importlib
 import pytest
 from django.apps import apps as django_apps
 from django.contrib.contenttypes.models import ContentType
+from django.urls import reverse
 from django.utils import translation
+from django_webtest import DjangoTestApp
 
 from tests.structure.test_dataset_header import _csv, _header, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.helpers import as_lt
-from vitrina.structure import VersionStatus
+from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.manifest import render_manifest
@@ -24,10 +26,12 @@ from vitrina.structure.models import (
     ModelElement,
     Property,
     PropertyElement,
+    PropertyList,
     Version,
     VersionElement,
 )
 from vitrina.structure.services import create_draft, edit_element
+from vitrina.users.factories import UserFactory
 
 backfill = importlib.import_module("vitrina.structure.migrations.0037_property_element_backfill")
 flags = importlib.import_module("vitrina.structure.migrations.0054_element_flags")
@@ -503,3 +507,172 @@ def test_a_re_import_keeps_one_implicit_parent_of_a_derived_property():
     children = Property.objects.filter(metadata_version=version, given=True, property__isnull=False)
     assert set(children.values_list("property_id", flat=True)) == {implicit.get().pk}
     assert children.count() == 2
+
+
+def _legacy_model(version: Version, short: str) -> Model:
+    return Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(Model), metadata_version=version, name__endswith=f"/{short}"
+    ).object
+
+
+def _release(version: Version) -> Version:
+    Version.objects.filter(pk=version.pk).update(draft=False, major=1, minor=0, patch=0)
+    version.refresh_from_db()
+    return version
+
+
+def _element_of(version: Version, uuid: str) -> VersionElement:
+    return VersionElement.objects.get(
+        version=version, element_type=_property_type(), uuid=uuid, current_id__isnull=False
+    )
+
+
+@pytest.mark.django_db
+def test_property_create_writes_the_property_row_beside_the_metadata_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-prop-create")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_model("Person", title="Asmuo")))
+
+    form = app.get(reverse("property-create", args=[dataset.pk, version.pk, "Person"])).forms["property-form"]
+    form["name"] = "code"
+    form["type"] = "string"
+    form["title"] = "Kodas"
+    form["description"] = "Aprašymas"
+    form["source"] = "CODE"
+    form["level"] = 3
+    form["access"] = Metadata.OPEN
+    form["visibility"] = Metadata.VISIBILITY_PUBLIC
+    form.submit()
+
+    legacy = _legacy(version, "code")
+    row = _element_of(version, legacy.uuid)
+    element = row.current
+    assert row.kind == ChangeKind.MINOR
+    assert element.name == legacy.name == "code"
+    assert element.model_uuid == _model_uuid(version, "Person")
+    assert element.type == legacy.type == "string"
+    assert element.required is False and element.unique is False
+    assert element.source == legacy.source == "CODE"
+    assert element.level_given == legacy.level_given == 3
+    assert element.status == legacy.status.codename
+    assert element.access == "open"
+    assert element.visibility == "public"
+    assert element.ref == legacy.ref == "" and element.ref_props == ""
+    assert _translations(element) == {"title": {"lt": "Kodas"}, "description": {"lt": "Aprašymas"}}
+
+
+@pytest.mark.django_db
+def test_property_create_with_a_reference_writes_the_ref_and_its_keys(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-prop-ref-create")
+    dataset = _dataset(slug)
+    version = _import(
+        dataset,
+        _csv(
+            slug,
+            rows=[
+                *_model("Continent", title="Žemynas"),
+                {"property": "code", "type": "string"},
+                *_model("Country"),
+            ],
+        ),
+    )
+    continent = _legacy_model(version, "Continent")
+    id_prop = Property.objects.get(model=continent, metadata__name="id", metadata_version=version)
+    code_prop = Property.objects.get(model=continent, metadata__name="code", metadata_version=version)
+
+    form = app.get(reverse("property-create", args=[dataset.pk, version.pk, "Country"])).forms["property-form"]
+    form["name"] = "continent"
+    form["type"] = "ref"
+    form["ref"].force_value(continent.pk)
+    form["ref_props"].force_value([id_prop.pk, code_prop.pk])
+    form.submit()
+
+    legacy = _legacy(version, "continent")
+    element = _element_of(version, legacy.uuid).current
+    legacy_keys = list(
+        PropertyList.objects.filter(object_id=legacy.object.pk)
+        .order_by("order")
+        .values_list("property__metadata__name", flat=True)
+    )
+    assert legacy_keys == ["id", "code"]
+    assert element.ref == legacy.ref != ""
+    assert element.ref_props == ", ".join(legacy_keys) == "id, code"
+
+
+@pytest.mark.django_db
+def test_property_update_writes_the_values_and_the_flags_to_the_property_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-prop-update")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_model_with_properties(_name_property())))
+    uuid = _uuid(version, "name")
+
+    form = app.get(reverse("property-update", args=[dataset.pk, version.pk, "Person", "name"])).forms["property-form"]
+    form["title"] = "Vardas keičiamas"
+    form["source"] = "NEW"
+    form["level"] = 2
+    form.submit()
+
+    legacy = _legacy(version, "name")
+    element = _element_of(version, uuid).current
+    assert element.name == legacy.name == "name"
+    assert element.type == legacy.type == "string"
+    assert element.required is True and element.unique is True
+    assert element.source == legacy.source == "NEW"
+    assert element.level_given == legacy.level_given == 2
+    assert _translations(element)["title"] == {"lt": "Vardas keičiamas"}
+
+
+@pytest.mark.django_db
+def test_property_update_writes_the_reference_and_its_keys_to_the_property_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-prop-ref-update")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_reference_rows("Continent[id]")))
+    continent = _legacy_model(version, "Continent")
+    id_prop = Property.objects.get(model=continent, metadata__name="id", metadata_version=version)
+    code_prop = Property.objects.get(model=continent, metadata__name="code", metadata_version=version)
+
+    form = app.get(reverse("property-update", args=[dataset.pk, version.pk, "Country", "continent"])).forms[
+        "property-form"
+    ]
+    form["ref"].force_value(continent.pk)
+    form["ref_props"].force_value([code_prop.pk, id_prop.pk])
+    form.submit()
+
+    legacy = _legacy(version, "continent")
+    element = _element_of(version, _uuid(version, "continent")).current
+    assert element.ref == legacy.ref != ""
+    assert element.ref_props == "code, id"
+
+
+@pytest.mark.django_db
+def test_property_update_forks_only_the_edited_property(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-prop-fork")
+    dataset = _dataset(slug)
+    rows = _csv(slug, rows=_model_with_properties(_name_property(), {"property": "code", "type": "string"}))
+    released = _release(_import(dataset, rows))
+    draft = create_draft(dataset)
+    _import(dataset, rows, draft)  # the draft's legacy rows: the update view reads them
+    name_uuid = _uuid(draft, "name")
+    code_uuid = _uuid(draft, "code")
+    model_uuid = _model_uuid(draft, "Person")
+    name_before = _current_id(released, _property_type(), name_uuid)
+    code_before = _current_id(released, _property_type(), code_uuid)
+    model_before = _current_id(released, _model_type(), model_uuid)
+
+    form = app.get(reverse("property-update", args=[dataset.pk, draft.pk, "Person", "name"])).forms["property-form"]
+    form["title"] = "Vardas keičiamas"
+    form.submit()
+
+    edited = _element_of(draft, name_uuid)
+    assert edited.current_id != name_before
+    assert edited.current.safe_translation_getter("title", any_language=True) == "Vardas keičiamas"
+    assert edited.kind == ChangeKind.PATCH
+    assert "title" in edited.change
+    assert _current_id(draft, _property_type(), code_uuid) == code_before
+    assert _current_id(draft, _model_type(), model_uuid) == model_before
+    assert _current_id(released, _property_type(), name_uuid) == name_before

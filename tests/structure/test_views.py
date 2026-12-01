@@ -24,7 +24,7 @@ from reversion import create_revision
 from reversion.models import Version
 
 from tests.structure.helpers import add_distribution_element, import_structure
-from tests.structure.test_dataset_header import _csv, _model
+from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed, _uuid_of
 from tests.structure.test_element_rows import add_element, add_model, add_property, mirror_legacy_structure
 from tests.structure.test_manifest_dependencies import _dataset, _import
@@ -716,7 +716,6 @@ def test_private_property_with_access(app: DjangoTestApp):
     assert resp.status_code == 200
 
 
-@pytest.mark.xfail(strict=True, reason="comments come back with 35-1-13 (D-002)")
 @pytest.mark.django_db
 def test_private_comment(app: DjangoTestApp):
     user = UserFactory()
@@ -748,7 +747,6 @@ def test_private_comment(app: DjangoTestApp):
     assert comment.body == "Public comment"
 
 
-@pytest.mark.xfail(strict=True, reason="comments come back with 35-1-13 (D-002)")
 @pytest.mark.django_db
 def test_private_comment_with_access(app: DjangoTestApp):
     manifest = (
@@ -782,6 +780,71 @@ def test_private_comment_with_access(app: DjangoTestApp):
     assert len(comments) == 2
     assert all(comment.is_public for comment in comments)
     assert sorted([comment.body for comment in comments]) == ["Private comment", "Public comment"]
+
+
+@pytest.mark.django_db
+def test_property_page_lists_the_comment_of_its_element(app: DjangoTestApp):
+    """The comment is found through its element link alone (D-056): its legacy `Comment` link is removed here."""
+    app.set_user(UserFactory())
+    manifest = (
+        "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
+        ",,,,,,prefix,dct,,,,,,,http://purl.org/dc/terms/,,,,\n"
+        ",datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,,\n"
+        ",,,,Country,,,,,,,,,,,,,,\n"
+        ",,,,,id,integer,,,,5,,,open,dct:identifier,,Identifikatorius,,\n"
+        ",,,,,,comment,type,,,,,,public,,,,Property comment,\n"
+    )
+    dataset = DatasetFactory(metadata="datasets/gov/ivpk/adp")
+    structure = DatasetStructureFactory(
+        file=FilerFileFactory(file=FileField(filename="file.csv", data=manifest)), dataset=dataset
+    )
+    structure.dataset.current_structure = structure
+    structure.dataset.save()
+    version = create_structure_objects(structure)
+    Comment.objects.update(content_type=None, object_id=None)
+
+    response = app.get(reverse("property-structure", args=[dataset.pk, version.pk, "Country", "id"]))
+
+    assert response.status_code == HTTPStatus.OK
+    comments = [comment for comment, _, _ in response.context["comments"]]
+    assert [comment.body for comment in comments] == ["Property comment"]
+
+
+def _open_model(name: str) -> list[dict]:
+    """A model row with its key property, public (`open`), so a non-manager sees the model page."""
+    return [
+        {"model": name, "ref": "id"},
+        {"property": "id", "type": "integer", "count": "5", "access": "open"},
+    ]
+
+
+@pytest.mark.django_db
+def test_model_page_lists_the_comment_under_its_own_base_row_only(app: DjangoTestApp):
+    """A model shows the comments under its base row (D-056), not those under another base row."""
+    app.set_user(UserFactory(is_superuser=True))
+    name = _name("model-page-base-comments")
+    dataset = _dataset(name)
+    csv = _csv(
+        name,
+        rows=[
+            *_open_model("A"),
+            *_open_model("B"),
+            {"base": "A", "ref": "id"},
+            {"type": "comment", "ref": "comment-a", "description": "Comment of A"},
+            *_open_model("ChildA"),
+            {"base": "B", "ref": "id"},
+            {"type": "comment", "ref": "comment-b", "description": "Comment of B"},
+            *_open_model("ChildB"),
+        ],
+    )
+    version = _import(dataset, csv)
+    Comment.objects.update(content_type=None, object_id=None)
+
+    response = app.get(reverse("model-structure", args=[dataset.pk, version.pk, "ChildA"]))
+
+    assert response.status_code == HTTPStatus.OK
+    comments = [comment for comment, _, _ in response.context["comments"]]
+    assert [comment.body for comment in comments] == ["Comment of A"]
 
 
 @pytest.mark.django_db

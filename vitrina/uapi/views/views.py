@@ -26,7 +26,7 @@ from vitrina.smart_contracts import AgreementStatuses
 from vitrina.smart_contracts.models import Agreement
 from vitrina.structure.models import Metadata, Version
 from vitrina.structure.manifest_build import ManifestNotExportable, structure_csv
-from vitrina.structure.services import create_structure_objects
+from vitrina.structure.services import create_draft, create_structure_objects, ensure_dataset_header
 from vitrina.uapi import HTTPMethods, PossibleResults
 from vitrina.uapi.models import AgentEnvironment, RequestHistory
 from vitrina.uapi.serializers.uapi_serializers import BaseObjectListSerializer
@@ -162,6 +162,7 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
         instance.description = description or instance.description
         instance.save()
 
+        draft_metadata_version = create_draft(instance)
         Metadata.objects.create(
             uuid=str(uuid.uuid4()),
             dataset=instance,
@@ -172,7 +173,9 @@ class DatasetViewSet(UAPIExceptionHandlerMixin, AgentAuthViewSetMixin, ModelView
             description=description,
             prepare_ast={},
             version=1,
+            metadata_version=draft_metadata_version,
         )
+        ensure_dataset_header(draft_metadata_version)
 
         response_serializer = UAPIDatasetSerializer(
             instance,

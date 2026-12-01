@@ -23,7 +23,7 @@ from vitrina.structure import services
 from vitrina.structure import spinta as adapter
 from vitrina.structure.factories import MetadataFactory
 from vitrina.structure.manifest import COLUMNS, render_manifest
-from vitrina.structure.models import Prefix
+from vitrina.structure.models import Metadata, Prefix
 
 MANIFEST_SECTIONS = ("spinta", "manifest")
 
@@ -132,6 +132,17 @@ def test_render_manifest_rows_match_golden_export(name, dataset_name, title, des
     version = _version(name, dataset_name, title, description)
 
     _assert_rows_match_render(as_lt(render_manifest(version)), name)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("name", "dataset_name", "title", "description"), GOLDEN_CASES)
+def test_render_manifest_is_the_same_without_the_metadata_rows(name, dataset_name, title, description):
+    version = _version(name, dataset_name, title, description)
+    with_metadata = as_lt(render_manifest(version))
+
+    Metadata.objects.filter(metadata_version=version).delete()
+
+    assert as_lt(render_manifest(version)) == with_metadata
 
 
 @pytest.mark.django_db

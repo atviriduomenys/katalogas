@@ -334,6 +334,19 @@ def test_a_model_without_a_visibility_takes_the_visibility_of_its_base():
 
 
 @pytest.mark.django_db
+def test_the_implied_header_is_the_same_without_the_metadata_rows():
+    dataset = _dataset(_name("no-metadata"))
+    rows = _model("Country", visibility="protected") + [{"base": "Country"}] + _model("Town")
+    version = _import(dataset, _csv(_name("no-metadata"), rows=rows))
+    with_metadata = _implied(version)
+
+    Metadata.objects.filter(metadata_version=version).delete()
+
+    assert _implied(version) == with_metadata
+    assert with_metadata["visibility"] == "protected"
+
+
+@pytest.mark.django_db
 def test_eli_is_the_urls_sorted_one_per_line():
     dataset = _dataset(_name("eli"))
     version = _import(dataset, _csv(_name("eli")))

@@ -24,10 +24,12 @@ from vitrina.smart_contracts.models import (
     AgreementScope,
     SmartContractTemplate,
 )
-from vitrina.structure.factories import MetadataFactory
+from vitrina.structure import VersionStatus
+from vitrina.structure.factories import MetadataFactory, VersionFactory
 from vitrina.users.factories import UserFactory
 from vitrina.users.models import User
 from tests.smart_contracts.constants import SIGNER1_FULL_NAME
+from tests.structure.helpers import add_header_element
 
 pytestmark = pytest.mark.django_db
 test_contracts_dir = Path(__file__).parent / "files" / "test_contracts"
@@ -137,6 +139,12 @@ class TestProjectBasedAgreementDetailView:
         assert response.context["agreement"] == agreement
 
 
+def _dataset_with_header(dataset: Dataset, name: str) -> Dataset:
+    """The dataset with the header row `name` in its current (root draft) version."""
+    add_header_element(VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT), name)
+    return dataset
+
+
 class TestAgreementCreateView:
     def test_cannot_create_agreement_without_permission(self, app: DjangoTestApp) -> None:
         representative = ViispRepresentativeFactory(can_make_agreements=False)
@@ -196,10 +204,17 @@ class TestAgreementCreateView:
         assert agreement_scope.scope == "uapi:/test/dataset/:getall"
 
     def test_creates_multiple_agreements_and_scopes(self, app: DjangoTestApp, organization: Organization) -> None:
-        dataset1 = DatasetFactory(organization=organization, metadata="test/dataset1")
-        dataset2 = DatasetFactory(organization=organization, metadata="test/dataset2")
+        dataset1 = _dataset_with_header(
+            DatasetFactory(organization=organization, metadata="test/dataset1"), "test/dataset1"
+        )
+        dataset2 = _dataset_with_header(
+            DatasetFactory(organization=organization, metadata="test/dataset2"), "test/dataset2"
+        )
         diff_organization = OrganizationFactory()
-        diff_dataset = DatasetFactory(organization=diff_organization, metadata="datasets/gov/org/dataset")
+        diff_dataset = _dataset_with_header(
+            DatasetFactory(organization=diff_organization, metadata="datasets/gov/org/dataset"),
+            "datasets/gov/org/dataset",
+        )
         representative = ViispRepresentativeFactory(content_object=organization, can_make_agreements=True)
         user = representative.user
         project = ProjectFactory(datasets=[dataset1, dataset2, diff_dataset], organization=organization)
@@ -242,6 +257,7 @@ class TestAgreementCreateView:
             dataset=dataset2,
             name="test/dataset2",
         )
+        _dataset_with_header(dataset2, "test/dataset2")
         project = ProjectFactory(datasets=[dataset, dataset2], organization=organization)
         AgreementFactory(project=project, assigner=organization)
 

@@ -5,10 +5,9 @@ import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django_webtest import DjangoTestApp
 
 from tests.smart_contracts.conftest import ODRL_JSON
-from vitrina.datasets.factories import DatasetFactory, ContactFactory
+from vitrina.datasets.factories import ContactFactory
 from vitrina.datasets.models import Dataset
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.orgs.models import Organization
@@ -31,7 +30,7 @@ pytestmark = pytest.mark.django_db
 
 
 class TestSmartContractForm:
-    def test_generates_no_scope_choices_if_dataset_metadata_by_organization_not_given(
+    def test_generates_no_scope_choices_if_dataset_names_not_given(
         self, organization: Organization, dataset: Dataset
     ) -> None:
         form = SmartContractForm(instance=organization)
@@ -41,25 +40,22 @@ class TestSmartContractForm:
     def test_generates_no_scope_choices_if_organization_has_no_datasets(self, organization: Organization) -> None:
         form = SmartContractForm(
             instance=organization,
-            dataset_metadata_by_organization={organization.id: []},
+            dataset_names_by_organization={organization.id: []},
         )
 
         assert form.fields["scopes"].choices == []
 
-    def test_generates_no_scope_choices_if_dataset_metadata_has_empty_name(self, organization: Organization) -> None:
-        dataset = DatasetFactory(organization=organization, metadata="")
+    def test_generates_no_scope_choices_if_dataset_name_is_empty(self, organization: Organization) -> None:
         form = SmartContractForm(
             instance=organization,
-            dataset_metadata_by_organization={organization.id: [dataset.metadata.first()]},
+            dataset_names_by_organization={organization.id: [""]},
         )
         assert form.fields["scopes"].choices == []
 
-    def test_generates_scope_choices_from_each_dataset(
-        self, app: DjangoTestApp, organization: Organization, dataset: Dataset
-    ) -> None:
+    def test_generates_scope_choices_from_each_dataset(self, organization: Organization) -> None:
         form = SmartContractForm(
             instance=organization,
-            dataset_metadata_by_organization={organization.id: [dataset.metadata.first()]},
+            dataset_names_by_organization={organization.id: ["test/dataset"]},
         )
 
         assert set(form.fields["scopes"].choices) == {

@@ -4,6 +4,7 @@ from lxml import etree
 from cryptography import x509
 from base64 import b64decode
 
+from tests.structure.helpers import add_header_element
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset
 from vitrina.orgs.factories import OrganizationFactory
@@ -11,6 +12,8 @@ from vitrina.orgs.models import Organization
 from vitrina.smart_contracts.factories import AgreementFactory
 from vitrina.smart_contracts.models import Agreement
 from vitrina.smart_contracts.services import SAFE_PARSER, SIGNATURE_NAMESPACES
+from vitrina.structure import VersionStatus
+from vitrina.structure.factories import VersionFactory
 
 
 AGREEMENT_ONE_SIGNER = "agreement_one_signer.adoc"
@@ -38,7 +41,10 @@ def organization() -> Organization:
 
 @pytest.fixture
 def dataset(organization: Organization) -> Dataset:
-    return DatasetFactory(organization=organization, metadata="test/dataset")
+    dataset = DatasetFactory(organization=organization, metadata="test/dataset")
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    add_header_element(version, "test/dataset")
+    return dataset
 
 
 @pytest.fixture

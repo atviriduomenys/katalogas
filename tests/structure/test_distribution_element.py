@@ -30,7 +30,13 @@ from vitrina.structure.models import (
     Version,
     VersionElement,
 )
-from vitrina.structure.services import create_draft, create_or_get_uapi_format, edit_element, sync_distribution_element
+from vitrina.structure.services import (
+    create_draft,
+    create_or_get_uapi_format,
+    delete_element,
+    edit_element,
+    sync_distribution_element,
+)
 
 
 backfill = importlib.import_module("vitrina.structure.migrations.0049_distribution_element_backfill")
@@ -705,3 +711,32 @@ def test_a_distribution_written_again_is_not_refused_by_its_own_row():
     distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
 
     assert _rows_named(version, "mine").count() == 1
+
+
+@pytest.mark.django_db
+def test_a_model_takes_back_a_distribution_the_draft_deleted_and_keeps_its_uuid():
+    """A deleted row of the draft is restored with the uuid, at the end index of the draft (spec 6.3, D-050)."""
+    dataset = _dataset(_name("res-restore"))
+    version = create_draft(dataset)
+    distribution = DatasetDistributionFactory(
+        dataset=dataset, name="back", title="Grįžta", description="Aprašymas", access=Metadata.PUBLIC, level=1
+    )
+    metadata = distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    _released(version)
+    draft = create_draft(dataset)
+    delete_element(draft, metadata.uuid)
+    other = add_distribution_element(draft, "other")
+    VersionElement.objects.filter(version=draft, uuid=other.uuid).update(index=5)
+
+    distribution.create_or_reuse_metadata_instance_and_assign_version(draft.pk)
+
+    row = VersionElement.objects.get(version=draft, uuid=metadata.uuid)
+    assert row.current_id is not None
+    assert row.index == 6
+    assert row.kind is None
+    assert row.origin_id == version.pk
+    assert (row.current.name, row.current.access, row.current.level_given) == ("back", "public", 1)
+    assert _translations(row.current) == {"title": {"lt": "Grįžta"}, "description": {"lt": "Aprašymas"}}
+    indexes = list(_rows(draft).values_list("index", flat=True))
+    assert len(indexes) == len(set(indexes))
+    assert Metadata.objects.filter(uuid=metadata.uuid, metadata_version=draft).count() == 1

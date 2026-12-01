@@ -9,6 +9,7 @@ import pytest
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
+from django.utils import timezone
 from django_webtest import DjangoTestApp
 
 from vitrina.catalogs.models import Catalog
@@ -34,7 +35,8 @@ from vitrina.datasets.factories import (
     DCATResourceSubclassFactory,
     RelationFactory,
 )
-from vitrina.structure.factories import MetadataFactory
+from vitrina.structure.factories import MetadataFactory, VersionFactory, get_or_create_root_draft
+from tests.structure.test_element_rows import add_model, add_property
 from vitrina.datasets.models import (
     Attribution,
     DatasetAttribution,
@@ -59,7 +61,7 @@ from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.orgs.models import Representative
 from vitrina.structure.element_reads import header_element
 from vitrina.structure.services import create_draft, ensure_dataset_header
-from vitrina.structure.models import Metadata, Version
+from vitrina.structure.models import Metadata, Version, VersionElement
 from vitrina.users.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -1654,6 +1656,35 @@ class TestDcatDatasetDeleteView:
         assert not Dataset.objects.filter(pk=dataset.pk).exists()
         assert response.status_code == 200
         assert reverse("organization-detail", kwargs={"pk": org.pk}) in response.headers["HX-Redirect"]
+
+    def test_post_deletes_element_rows_of_its_versions(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.DATASET)
+        dataset = DatasetFactory(organization=org, subclass=subclass, is_public=False)
+        released = VersionFactory(dataset=dataset, draft=False, major=1, minor=0, patch=0, released=timezone.now())
+        add_model(released, "released-model", "ReleasedModel")
+        draft = get_or_create_root_draft(dataset)
+        add_model(draft, "draft-model", "DraftModel")
+        add_property(draft, "draft-prop", "draft-model", "field")
+        metadata = MetadataFactory(
+            dataset=dataset,
+            content_type=ContentType.objects.get_for_model(dataset),
+            object_id=dataset.pk,
+            metadata_version=draft,
+        )
+        version_ids = [released.pk, draft.pk]
+        user = UserFactory(is_staff=True)
+        app.set_user(user)
+
+        url = reverse("dcat-dataset-delete", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk})
+        response = app.get(url).forms["delete-form"].submit()
+
+        assert response.status_code == 200
+        assert reverse("organization-detail", kwargs={"pk": org.pk}) in response.headers["HX-Redirect"]
+        assert not Dataset.objects.filter(pk=dataset.pk).exists()
+        assert not Version.objects.filter(pk__in=version_ids).exists()
+        assert not VersionElement.objects.filter(version_id__in=version_ids).exists()
+        assert not Metadata.objects.filter(pk=metadata.pk).exists()
 
     def test_post_deletes_related_objects(self, app: DjangoTestApp):
         org = OrganizationFactory()

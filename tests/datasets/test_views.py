@@ -69,7 +69,7 @@ from vitrina.requests.models import RequestObject
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
 from vitrina.resources.models import Format
 from vitrina.settings import SPINTA_SERVER_URL
-from tests.structure.helpers import add_model_element
+from tests.structure.helpers import add_header_element, add_model_element
 from vitrina.structure.factories import ModelFactory, VersionFactory
 from vitrina.structure import VersionStatus
 from vitrina.structure.models import Metadata, Model
@@ -1688,6 +1688,7 @@ class TestDatasetUpdateView:
         app.set_user(user)
 
         dataset = DatasetFactory(organization=org, title="Test Dataset", metadata="test-organization/test-dataset")
+        add_header_element(VersionFactory(dataset=dataset), "test-organization/test-dataset")
 
         form = app.get(reverse("dataset-change", kwargs={"pk": dataset.id})).forms["dataset-form"]
         form["title"] = "Updated Test Dataset"
@@ -2198,9 +2199,9 @@ class TestDatasetCreateView:
         user = UserFactory(is_staff=True, organization=org)
         app.set_user(user)
         dataset1 = DatasetFactory(organization=org, title="Test Dataset", metadata=f"{org.name}test-dataset")
-        VersionFactory(dataset=dataset1)
+        add_header_element(VersionFactory(dataset=dataset1), f"{org.name}test-dataset")
         dataset2 = DatasetFactory(organization=org, title="Second Test Dataset", metadata=f"{org.name}test-dataset_3")
-        VersionFactory(dataset=dataset2)
+        add_header_element(VersionFactory(dataset=dataset2), f"{org.name}test-dataset_3")
 
         form = app.get(reverse("dataset-add", kwargs={"pk": org.id, "subclass_uuid": subclass.pk})).forms[
             "dataset-form"
@@ -4771,6 +4772,8 @@ def test_dataset_rdf_download__dataset_with_spinta_data(app: DjangoTestApp):
         licence=LicenceFactory(url=f"{po}/licence/CC_BY_4_0"),
         conditions="platinimo sąlygos",
     )
+    # `_get_distribution` (api/helpers.py, task 35-1-13) still hides the UAPI distribution on a legacy model.
+    ModelFactory(dataset=dataset, metadata_version=dataset.metadata.first().metadata_version)
     add_model_element(dataset.metadata.first().metadata_version, "test/dataset/TestModel")
     (
         FileFormat(

@@ -8,7 +8,7 @@ from vitrina.structure import spinta as adapter
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import base_arguments, build_manifest, dependency_documents
 from vitrina.structure.services import create_structure_objects
-from vitrina.structure.models import ModelElement, VersionElement
+from vitrina.structure.models import DatasetHeader, ModelElement, VersionElement
 from vitrina.structure.spinta import flatten, unflatten
 
 
@@ -63,3 +63,10 @@ def add_model_element(version, name: str, uuid_: str | None = None, **values):
     element = ModelElement.objects.create(uuid=uuid_, name=name, **values)
     add_element_row(version, element, uuid_, name)
     return element
+
+
+def add_header_element(version, name: str):
+    """The dataset header of `version` with the name `name` (a `DatasetHeader` and its row, no `Metadata` row)."""
+    header = DatasetHeader.objects.create(uuid=str(uuid4()), name=name)
+    add_element_row(version, header, header.uuid, name)
+    return header

@@ -1,4 +1,5 @@
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
@@ -13,15 +14,37 @@ from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.search import indexing
 from vitrina.search.indexing import dataset_index_queryset, index_dataset, rebuild
 from vitrina.search.models import DatasetSearchDoc, DatasetSearchFacet, RequestSearchDoc
-from vitrina.structure.factories import MetadataFactory, ModelFactory, PropertyFactory
+from vitrina.structure.factories import MetadataFactory, ModelFactory, VersionFactory
+from vitrina.structure.models import PropertyElement
+from tests.structure.helpers import add_element_row, add_model_element
+
+
+def _add_structure(version, models=1, properties=1):
+    """Models and properties of `version` as element rows, with a title and a description in lt and en (no legacy row)."""
+    for model_index in range(models):
+        model = add_model_element(
+            version, f"datasets/x/Model{model_index}", title=f"Modelis {model_index}", description="Aprašymas"
+        )
+        model.set_current_language("en")
+        model.title = f"Model {model_index}"
+        model.description = "Description"
+        model.save()
+        for prop_index in range(properties):
+            prop = PropertyElement.objects.create(
+                uuid=str(uuid4()),
+                name=f"prop{prop_index}",
+                model_uuid=model.uuid,
+                title=f"Savybė {model_index}-{prop_index}",
+                description="Savybės aprašymas",
+            )
+            add_element_row(version, prop, prop.uuid, prop.name, parent_uuid=model.uuid)
 
 
 def _build_catalogue(count):
     for _ in range(count):
         dataset = DatasetFactory()
         DatasetDistributionFactory(dataset=dataset)
-        model = ModelFactory(metadata_version__dataset=dataset)
-        PropertyFactory(model=model, metadata_version=model.metadata_version)
+        _add_structure(VersionFactory(dataset=dataset))
         RequestFactory(dataset=dataset)
         ProjectFactory(datasets=[dataset])
 
@@ -251,3 +274,45 @@ def test_cleared_project_link_leaves_dataset_search_text(clear_from):
         Dataset.objects.get(pk=dataset.pk).project_set.clear()
 
     assert "Atsietas panaudojimas" not in DatasetSearchDoc.objects.get(dataset=dataset).text
+
+
+STRUCTURE_NAME_READS = (
+    "get_model_title_list",
+    "get_model_name_list",
+    "get_property_title_list",
+    "get_model_title_description",
+    "get_property_title_description",
+)
+
+
+@pytest.mark.django_db
+def test_index_names_equal_the_names_of_the_dataset_read_alone():
+    dataset = DatasetFactory()
+    _add_structure(VersionFactory(dataset=dataset), models=2, properties=2)
+
+    indexed = dataset_index_queryset().get(pk=dataset.pk)
+    alone = Dataset.objects.get(pk=dataset.pk)
+
+    for read in STRUCTURE_NAME_READS:
+        assert sorted(getattr(indexed, read)()) == sorted(getattr(alone, read)()), read
+    assert sorted(indexed.get_model_title_list()) == ["Modelis 0", "Modelis 1"]
+
+
+@pytest.mark.django_db
+def test_index_name_reads_do_not_grow_with_the_element_count():
+    datasets = [DatasetFactory() for _ in range(10)]
+    versions = [VersionFactory(dataset=dataset) for dataset in datasets]
+    for version in versions:
+        _add_structure(version, models=1, properties=1)
+
+    def read_names():
+        for dataset in dataset_index_queryset().filter(pk__in=[d.pk for d in datasets]):
+            for read in STRUCTURE_NAME_READS:
+                getattr(dataset, read)()
+
+    few = _count_queries(read_names)
+    for version in versions:
+        _add_structure(version, models=3, properties=3)
+    many = _count_queries(read_names)
+
+    assert many == few, f"the names cost {few} queries with 1 element each and {many} with 4"

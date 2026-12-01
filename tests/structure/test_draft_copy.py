@@ -11,13 +11,16 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 
+from tests.structure.helpers import as_lt
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from vitrina.datasets.factories import DatasetFactory
+from vitrina.datasets.models import Dataset
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure.factories import VersionFactory
-from vitrina.structure.models import DatasetHeader, ModelElement, Prefix, Version, VersionElement
-from vitrina.structure.services import create_draft
+from vitrina.structure.manifest import render_manifest
+from vitrina.structure.models import DatasetHeader, Metadata, ModelElement, Prefix, Version, VersionElement
+from vitrina.structure.services import create_draft, ensure_dataset_header
 from vitrina.users.factories import UserFactory
 
 UUID = "a1b2c3"
@@ -209,3 +212,92 @@ def test_a_draft_the_ui_creates_from_a_released_version_has_its_root_rows(app: D
     assert VersionElement.objects.get(version=draft, uuid=person.uuid).current_id == person.current_id
     company = _model_row(draft, f"{slug}/Company")
     assert (company.previous_id, company.kind, company.origin_id) == (None, ChangeKind.MINOR, draft.pk)
+
+
+def _header_rows(version: Version) -> list[VersionElement]:
+    return list(
+        VersionElement.objects.filter(
+            version=version, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
+        )
+    )
+
+
+@pytest.mark.django_db
+def test_a_ui_draft_with_no_released_version_gets_its_header_from_the_catalogue(app: DjangoTestApp):
+    """Guard for D-043: the first UI model of a dataset with no version gives its root draft a header (spec 6.9).
+
+    The root draft exists before the first model, as the dataset create view makes it, and it has no header row.
+    """
+    app.set_user(UserFactory(is_staff=True))
+    dataset = _dataset(_name("ui-root-header"))
+
+    form = app.get(reverse("model-create-no-version", args=[dataset.pk])).forms["model-form"]
+    form["name"] = "Company"
+    form.submit()
+
+    draft = Version.objects.get(dataset=dataset, draft=True)
+    [header] = _header_rows(draft)
+    element = header.current
+    assert element.name == Dataset.objects.get(pk=dataset.pk).name
+    assert (element.uri, element.type, element.status, element.access, element.visibility, element.eli) == (
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+    )
+    assert element.level is None
+    assert header.index is not None
+    assert (header.previous_id, header.kind, header.origin_id) == (None, ChangeKind.MINOR, draft.pk)
+    assert as_lt(render_manifest(draft))  # the manifest needs the header; it no longer fails
+
+
+@pytest.mark.django_db
+def test_a_second_ui_create_in_the_root_draft_adds_no_second_header(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    dataset = _dataset(_name("ui-root-header-twice"))
+    form = app.get(reverse("model-create-no-version", args=[dataset.pk])).forms["model-form"]
+    form["name"] = "Company"
+    form.submit()
+    draft = Version.objects.get(dataset=dataset, draft=True)
+
+    form = app.get(reverse("model-create", args=[dataset.pk, draft.pk])).forms["model-form"]
+    form["name"] = "Client"
+    form.submit()
+
+    assert len(_header_rows(draft)) == 1
+
+
+@pytest.mark.django_db
+def test_a_copied_draft_keeps_the_header_it_copied(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-copied-header")
+    dataset = _dataset(slug)
+    released = _import(dataset, _csv(slug, rows=_model("Person", title="Asmuo")))
+    Version.objects.filter(pk=released.pk).update(draft=False, major=1, minor=0, patch=0)
+
+    form = app.get(reverse("model-create-no-version", args=[dataset.pk])).forms["model-form"]
+    form["name"] = "Company"
+    form.submit()
+
+    draft = Version.objects.get(dataset=dataset, draft=True)
+    [header] = _header_rows(draft)
+    [released_header] = _header_rows(released)
+    assert header.uuid == released_header.uuid
+
+
+@pytest.mark.django_db
+def test_ensure_dataset_header_takes_the_uuid_of_the_dataset_metadata_row():
+    """The header of a draft has the uuid of the dataset's own `Metadata` row in the version, so an import finds it."""
+    dataset = _dataset(_name("header-uuid"))
+    draft = create_draft(dataset)
+    meta = Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk, metadata_version=draft
+    )
+
+    ensure_dataset_header(draft)
+    ensure_dataset_header(draft)
+
+    [header] = _header_rows(draft)
+    assert header.uuid == meta.uuid

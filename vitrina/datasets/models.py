@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from django.contrib.contenttypes.fields import GenericRelation, GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
-from django.db import models, connection
+from django.db import models
 from django.db.models import QuerySet, Q
 from django.urls import reverse
 from django.utils.timezone import make_aware
@@ -1436,48 +1436,10 @@ class Dataset(Resource):
         self.service_quality.set(service_qualities)
 
     def get_dependent_models(self, version: Version | None = None) -> list[dict]:
-        """
-        Get dependent (child) models for this dataset by querying the
-        dsa_model_dependencies database view.
-        """
-        with connection.cursor() as cursor:
-            model_dependency_query = """
-                SELECT DISTINCT
-                    root_model_id,
-                    root_version_id,
-                    child_model_id,
-                    path,
-                    depth,
-                    root_dataset_id
-                FROM dsa_model_dependencies
-                WHERE root_dataset_id = %s
-                ORDER BY root_model_id, depth DESC, child_model_id
-            """
+        """The models of other datasets that this dataset's models refer to (spec 6.1, 6.4), walked in Python."""
+        from vitrina.structure.dependency_walk import dependent_models  # the walk imports this module
 
-            versioned_model_dependency_query = """
-                SELECT DISTINCT
-                    root_model_id,
-                    root_version_id,
-                    child_model_id,
-                    path,
-                    depth,
-                    root_dataset_id
-                FROM dsa_model_dependencies
-                WHERE root_dataset_id = %s
-                    AND root_version_id = %s
-                ORDER BY root_model_id, depth DESC, child_model_id
-            """
-
-            if version is not None:
-                query = versioned_model_dependency_query
-                params = [self.id, version.id]
-            else:
-                query = model_dependency_query
-                params = [self.id]
-
-            cursor.execute(query, params)
-            columns = ["root_model_id", "root_version_id", "child_model_id", "path", "depth", "root_dataset_id"]
-            return [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return dependent_models(self, version)
 
     def get_endpoint_urls(self) -> list[tuple[str | None, str]]:
         """Return endpoint URLs as a list of (url_name, url).

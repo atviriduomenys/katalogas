@@ -3646,6 +3646,19 @@ def datasets_to_tabular(dataset: Dataset, version: Version | None = None, langua
     yield from _dataset_to_tabular(dataset, separator=True, version=version, language=language)
 
 
+def _legacy_model_pks(dependent_models: list) -> dict[tuple[int, str], int]:
+    """The legacy `Model` pk of each dependent model, by (version, element uuid): the export's legacy row (task 36)."""
+    keys = {(dep["child_version_id"], dep["child_element_uuid"]) for dep in dependent_models}
+    if not keys:
+        return {}
+    rows = Metadata.objects.filter(
+        content_type=ContentType.objects.get_for_model(Model),
+        metadata_version_id__in={version_id for version_id, _ in keys},
+        uuid__in={uuid_ for _, uuid_ in keys},
+    ).values_list("metadata_version_id", "uuid", "object_id")
+    return {(version_id, uuid_): object_id for version_id, uuid_, object_id in rows if (version_id, uuid_) in keys}
+
+
 def _dependent_models_to_tabular(dependent_models: list, language: str | None = None) -> Generator:
     """
     Render dependent (child) models in tabular format.
@@ -3653,7 +3666,7 @@ def _dependent_models_to_tabular(dependent_models: list, language: str | None = 
     if not dependent_models:
         return
 
-    child_model_ids = {dep["child_model_id"] for dep in dependent_models}
+    child_model_ids = set(_legacy_model_pks(dependent_models).values())
     models = (
         Model.objects.filter(pk__in=child_model_ids)
         .select_related("dataset", "metadata_version", "base")

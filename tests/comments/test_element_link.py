@@ -24,9 +24,9 @@ from tests.structure.test_structure_comment import (
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import MetadataFactory, VersionFactory
-from vitrina.structure.models import Model, StructureComment, VersionElement
-from vitrina.structure.services import create_draft
+from vitrina.structure.factories import BaseFactory, MetadataFactory, ModelFactory, VersionFactory
+from vitrina.structure.models import Base, BaseElement, Model, StructureComment, VersionElement
+from vitrina.structure.services import comment_uuid, create_draft
 from vitrina.templatetags import comment_tags
 from vitrina.users.factories import UserFactory
 
@@ -34,6 +34,7 @@ backfill = importlib.import_module("vitrina.comments.migrations.0006_comment_ele
 
 LINKED_UUID = "5c1e0a8e-5555-4a6b-8f7a-000000000001"
 UNMATCHED_UUID = "5c1e0a8e-5555-4a6b-8f7a-000000000002"
+MODEL_UUID = "5c1e0a8e-5555-4a6b-8f7a-000000000003"
 
 
 def _structure_comment(version, uuid_: str) -> VersionElement:
@@ -103,3 +104,77 @@ def test_each_version_page_lists_only_its_own_structure_comment():
         [comment] = Comment.objects.filter(element_id=_rows(draft).get().pk)
         page = comment_tags.comments({"request": None}, model, AnonymousUser(), True)["comments"]
         assert [listed for listed, _form, _child in page] == [comment]
+
+
+@pytest.mark.django_db
+def test_backfill_links_a_structure_comment_by_its_parent_model_uuid_and_position():
+    """The 0051 rule: a comment with a random `Metadata.uuid` is the element `comment_uuid(model uuid, order)`."""
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    model = ModelFactory(metadata_version=version, dataset=dataset)
+    MetadataFactory(
+        dataset=dataset,
+        uuid=MODEL_UUID,
+        content_type=ContentType.objects.get_for_model(Model),
+        object_id=model.pk,
+        metadata_version=version,
+    )
+    comment = Comment.objects.create(
+        user=UserFactory(),
+        type=Comment.STRUCTURE,
+        content_type=ContentType.objects.get_for_model(Model),
+        object_id=model.pk,
+        body="",
+    )
+    MetadataFactory(
+        dataset=dataset,
+        content_type=ContentType.objects.get_for_model(Comment),
+        object_id=comment.pk,
+        metadata_version=version,
+        order=1,
+    )
+    row = _structure_comment(version, comment_uuid(MODEL_UUID, 1))
+
+    backfill.backfill_element_link(django_apps, None)
+
+    comment.refresh_from_db()
+    assert comment.element_type == ContentType.objects.get_for_model(VersionElement)
+    assert comment.element_id == row.pk
+
+
+@pytest.mark.django_db
+def test_backfill_links_a_base_comment_to_the_base_row_of_its_version():
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    model = ModelFactory(metadata_version=version, dataset=dataset)
+    base = BaseFactory(model=model, metadata_version=version)
+    model.base = base
+    model.save(update_fields=["base"])
+    MetadataFactory(
+        dataset=dataset,
+        uuid=MODEL_UUID,
+        content_type=ContentType.objects.get_for_model(Model),
+        object_id=model.pk,
+        metadata_version=version,
+    )
+    row = add_element(version, BaseElement.objects.create(uuid="b-1", name="Person", model_uuid=MODEL_UUID), "b-1")
+    comment = Comment.objects.create(
+        user=UserFactory(),
+        type=Comment.STRUCTURE,
+        content_type=ContentType.objects.get_for_model(Base),
+        object_id=base.pk,
+        body="",
+    )
+    MetadataFactory(
+        dataset=dataset,
+        content_type=ContentType.objects.get_for_model(Comment),
+        object_id=comment.pk,
+        metadata_version=version,
+        order=1,
+    )
+
+    backfill.backfill_element_link(django_apps, None)
+
+    comment.refresh_from_db()
+    assert comment.element_type == ContentType.objects.get_for_model(VersionElement)
+    assert comment.element_id == row.pk

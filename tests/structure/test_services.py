@@ -3918,3 +3918,34 @@ def test_a_re_import_keeps_the_uuids_of_prefixes_enums_params_scopes_and_comment
 
     assert not Comment.objects.filter(object_id=version.pk, type=Comment.STRUCTURE_ERROR).exists()
     assert _element_rows(version) == before
+
+
+def _legacy_loader_counts(version: Version) -> dict[str, int]:
+    return {
+        "enum": Enum.objects.filter(metadata_version=version).count(),
+        "enum_item": EnumItem.objects.filter(metadata_version=version).count(),
+        "param": Param.objects.filter(metadata_version=version).count(),
+        "param_item": ParamItem.objects.filter(metadata_version=version).count(),
+    }
+
+
+@pytest.mark.django_db
+def test_a_re_import_keeps_the_element_rows_when_the_legacy_enum_and_param_rows_are_gone():
+    # The element rows are the identity; the legacy list, param and item rows are write handles that come back (D-020).
+    dataset = _dataset(_name("loader-legacy"))
+    csv = _csv(_name("loader-legacy"), rows=_loader_rows())
+    released = _import(dataset, csv)
+    Version.objects.filter(pk=released.pk).update(draft=False, major=1, minor=0, patch=0)
+    version = _import(dataset, csv)
+    before = _element_rows(version)
+    legacy_before = _legacy_loader_counts(version)
+    assert all(legacy_before.values())
+
+    Metadata.objects.filter(metadata_version=version).delete()
+    for model in (Enum, EnumItem, Param, ParamItem):
+        model.objects.filter(metadata_version=version).delete()
+    _import(dataset, csv, version)
+
+    assert not Comment.objects.filter(object_id=version.pk, type=Comment.STRUCTURE_ERROR).exists()
+    assert _element_rows(version) == before
+    assert _legacy_loader_counts(version) == legacy_before

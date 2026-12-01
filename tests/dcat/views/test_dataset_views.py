@@ -58,6 +58,7 @@ from vitrina.identifiers.models import Identifier, Agency
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.orgs.models import Representative
 from vitrina.structure.element_reads import header_element
+from vitrina.structure.services import create_draft, ensure_dataset_header
 from vitrina.structure.models import Metadata, Version
 from vitrina.users.factories import UserFactory
 
@@ -1250,6 +1251,52 @@ class TestDcatDatasetUpdateView:
         assert metadata.description == "New description"
         assert metadata.name == f"{org.name}newname"
         assert metadata.draft is True
+
+    def test_post_updates_the_draft_header(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.INFORMATION_SYSTEM)
+        importance_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_IMPORTANCE_SCHEMA_URI)
+        importance = ConceptFactory(concept_schemas=[importance_schema])
+        is_type_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_TYPE_SCHEMA_URI)
+        is_type = ConceptFactory(concept_schemas=[is_type_schema])
+        dataset = DatasetFactory(
+            organization=org,
+            subclass=subclass,
+            is_public=False,
+            information_system_importance=importance,
+            information_system_type=is_type,
+            information_system_publishers=[org],
+        )
+        DatasetAttributionFactory(
+            dataset=dataset,
+            attribution=Attribution.objects.get(name=Attribution.CREATOR),
+            organization=org,
+        )
+        draft = create_draft(dataset)
+        ensure_dataset_header(draft)
+        user = UserFactory(is_staff=True)
+        app.set_user(user)
+
+        url = reverse(
+            "dcat-dataset-update",
+            kwargs={"organization_id": org.pk, "dataset_id": dataset.pk},
+        )
+        form = app.get(url).forms["wizard-fragment-form"]
+        form["title"] = "Header Title"
+        form["description"] = "Header description"
+        form["name"] = "headername"
+        form["identifier"] = "1234"
+        form["information_system_importance"] = importance.pk
+        form["information_system_type"] = is_type.pk
+        form["information_system_publishers"] = [str(org.pk)]
+        form["creator"].force_value(str(org.pk))
+        form["information_system_assessment_url"] = "https://example.com/assessment"
+        form.submit()
+
+        header = header_element(draft)
+        assert header.name == f"{org.name}headername"
+        assert header.title == "Header Title"
+        assert header.description == "Header description"
 
     def test_post_sets_status_has_data_when_endpoint_url_changes_on_service(self, app: DjangoTestApp):
         org = OrganizationFactory()

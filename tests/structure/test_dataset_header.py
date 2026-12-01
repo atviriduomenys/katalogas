@@ -19,7 +19,7 @@ from vitrina.structure.header import model_visibility
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import build_manifest
 from vitrina.structure.models import DatasetHeader, Metadata, Version, VersionElement
-from vitrina.structure.services import edit_element, sync_draft_headers
+from vitrina.structure.services import create_draft, edit_element, sync_draft_headers
 
 COLUMNS = [
     "id",
@@ -202,6 +202,27 @@ def test_a_catalogue_edit_changes_the_draft_header():
     assert header.name == _name("catalogue-renamed")
     assert translations["title"]["lt"] == "Katalogo pavadinimas"
     assert translations["description"]["lt"] == "Katalogo aprašymas"
+
+
+@pytest.mark.django_db
+def test_a_catalogue_edit_gives_a_draft_with_no_header_the_catalogue_header():
+    """A draft with no header row gets one from the catalogue at a catalogue edit (spec 6.9, D-047)."""
+    dataset = _dataset(_name("headerless"))
+    dataset.set_current_language("lt")
+    dataset.title = "Katalogo pavadinimas"
+    dataset.description = "Katalogo aprašymas"
+    dataset.save()
+    draft = create_draft(dataset)
+    assert VersionElement.objects.filter(version=draft, current_id__isnull=False).count() == 0
+
+    sync_draft_headers(dataset, _name("headerless-renamed"))
+
+    header = _header(draft)
+    assert header.name == _name("headerless-renamed")
+    assert _translations(header) == {
+        "title": {"lt": "Katalogo pavadinimas"},
+        "description": {"lt": "Katalogo aprašymas"},
+    }
 
 
 @pytest.mark.django_db

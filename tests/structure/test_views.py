@@ -23,7 +23,7 @@ from pygments.styles import get_style_by_name
 from reversion import create_revision
 from reversion.models import Version
 
-from tests.structure.helpers import import_structure
+from tests.structure.helpers import add_distribution_element, import_structure
 from tests.structure.test_dataset_header import _csv, _model
 from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed, _uuid_of
 from tests.structure.test_element_rows import add_element, add_model, add_property, mirror_legacy_structure
@@ -37,6 +37,7 @@ from vitrina.datasets.factories import DatasetStructureFactory, DatasetFactory
 from vitrina.datasets.models import Dataset
 from vitrina.orgs.factories import RepresentativeFactory, OrganizationFactory
 from vitrina.orgs.models import Representative, Organization
+from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.resources.models import DatasetDistribution
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import VersionStatus, UMLDiagramStatus
@@ -49,6 +50,7 @@ from vitrina.structure.factories import (
     PrefixFactory,
     VersionFactory,
     UMLDiagramFactory,
+    get_or_create_root_draft,
 )
 from vitrina.structure.models import (
     BaseElement,
@@ -6505,3 +6507,21 @@ def test_model_scope_create_writes_the_model_of_the_version_given(app: DjangoTes
     assert resp.location.endswith(reverse("model-structure", args=[dataset.pk, draft.pk, "Person"]))
     assert draft_model.model_scopes.count() == 1
     assert released_model.model_scopes.count() == 0
+
+
+@pytest.mark.django_db
+def test_model_create_with_a_distribution_whose_name_the_draft_holds_shows_the_error(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    dataset = DatasetFactory()
+    draft = get_or_create_root_draft(dataset)
+    add_distribution_element(draft, "taken")
+    distribution = DatasetDistributionFactory(dataset=dataset, name="taken")
+
+    form = app.get(reverse("model-create", args=[dataset.pk, draft.pk])).forms["model-form"]
+    form["name"] = "Clashing"
+    form["distribution"].force_value(distribution.pk)
+    response = form.submit()
+
+    assert response.status_code == 200
+    assert "distribution" in response.context["form"].errors
+    assert not Model.objects.filter(metadata_version=draft, name="Clashing").exists()

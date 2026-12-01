@@ -11,6 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import connection
 
+from tests.structure.helpers import add_distribution_element
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import GROUP, _dataset, _import
 from tests.structure.helpers import as_lt
@@ -30,7 +31,7 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.structure.services import create_draft, create_or_get_uapi_format, edit_element, sync_distribution_element
-from tests.structure.helpers import add_distribution_element
+
 
 backfill = importlib.import_module("vitrina.structure.migrations.0049_distribution_element_backfill")
 
@@ -636,3 +637,70 @@ def test_a_released_version_keeps_the_row_of_a_distribution_that_leaves_it():
     distribution.delete_resource_metadata_if_has_no_models()
 
     assert _rows(version).count() == 1
+
+
+def _rows_named(version: Version, name: str):
+    return _rows(version).filter(name=name)
+
+
+@pytest.mark.django_db
+def test_a_name_the_draft_holds_is_refused_and_nothing_is_written():
+    dataset = _dataset(_name("res-clash"))
+    version = create_draft(dataset)
+    add_distribution_element(version, "taken")
+    second = DatasetDistributionFactory(dataset=dataset, name="taken")
+
+    with pytest.raises(ValidationError):
+        second.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+
+    assert _rows(version).count() == 1
+    assert not Metadata.objects.filter(
+        content_type=ContentType.objects.get_for_model(second), object_id=second.pk
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_a_second_blank_name_in_the_draft_is_refused_with_the_blank_message():
+    dataset = _dataset(_name("res-blank"))
+    version = create_draft(dataset)
+    first = DatasetDistributionFactory(dataset=dataset, name="")
+    first.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    second = DatasetDistributionFactory(dataset=dataset, name="")
+
+    with pytest.raises(ValidationError) as error:
+        second.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+
+    assert error.value.messages == [
+        "Šiame projekte jau yra pateiktis be pavadinimo. Pirmiausia suteikite pateiktims pavadinimus."
+    ]
+    assert _rows(version).count() == 1
+
+
+@pytest.mark.django_db
+def test_the_same_name_in_another_dataset_or_in_a_released_version_is_allowed():
+    dataset = _dataset(_name("res-other-draft"))
+    released = create_draft(dataset)
+    add_distribution_element(released, "gone-later")
+    _released(released)
+    other = _dataset(_name("res-other-draft-b"))
+    add_distribution_element(create_draft(other), "shared")
+    draft = create_draft(dataset)
+    distribution = DatasetDistributionFactory(dataset=dataset, name="shared")
+    later = DatasetDistributionFactory(dataset=dataset, name="gone-later")
+
+    distribution.create_or_reuse_metadata_instance_and_assign_version(draft.pk)
+    later.create_or_reuse_metadata_instance_and_assign_version(released.pk)
+
+    assert _rows_named(draft, "shared").count() == 1
+
+
+@pytest.mark.django_db
+def test_a_distribution_written_again_is_not_refused_by_its_own_row():
+    dataset = _dataset(_name("res-again"))
+    version = create_draft(dataset)
+    distribution = DatasetDistributionFactory(dataset=dataset, name="mine")
+    distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+
+    distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+
+    assert _rows_named(version, "mine").count() == 1

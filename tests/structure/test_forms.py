@@ -11,6 +11,7 @@ from vitrina.structure.factories import (
     PropertyFactory,
     EnumFactory,
 )
+from tests.structure.helpers import add_distribution_element
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_base_element import BASE as BASE_CELLS
 from tests.structure.test_element_rows import mirror_legacy_structure
@@ -39,6 +40,7 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.datasets.factories import DatasetFactory
+from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.users.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -599,3 +601,35 @@ def test_model_scope_form_takes_the_dataset_and_has_no_model_id():
 
     assert form.initial["dataset_id"] == dataset.pk
     assert "model_id" not in form.fields
+
+
+class TestModelFormDistributionName:
+    """A distribution whose name the draft already holds is a form error on the model form (spec 6.2, D-049)."""
+
+    def _version_with_distribution(self, slug: str):
+        version = _model_import(slug)
+        add_distribution_element(version, "taken")
+        return version, DatasetDistributionFactory(dataset=version.dataset, name="taken")
+
+    def test_create_form_refuses_a_distribution_whose_name_the_draft_holds(self):
+        version, distribution = self._version_with_distribution("model-dist-clash")
+        data = {"name": "Other", "level": "None", "visibility": "None", "base_ref": [], "ref": []}
+        data["distribution"] = distribution.pk
+
+        form = ModelCreateForm(None, version.dataset, version, data=data)
+
+        assert not form.is_valid()
+        assert "distribution" in form.errors
+        assert not ModelElement.objects.filter(metadata_version=version, name__endswith="/Other").exists()
+
+    def test_update_form_keeps_the_distribution_the_model_already_has(self):
+        version = _model_import("model-dist-own")
+        model_uuid = _model_uuid(version)
+        row = add_distribution_element(version, "own")
+        distribution = DatasetDistributionFactory(dataset=version.dataset, name="own", element_uuid=row.uuid)
+        data = {"name": "Person", "level": "None", "visibility": "None", "base_ref": [], "ref": []}
+        data["distribution"] = distribution.pk
+
+        form = ModelUpdateForm(None, version.dataset, version, model_uuid=model_uuid, data=data)
+
+        assert "distribution" not in form.errors

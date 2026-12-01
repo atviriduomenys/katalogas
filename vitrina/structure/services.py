@@ -2898,22 +2898,20 @@ def _link_models(
 ) -> None:
     """Links the models of `dataset_meta` to their bases and reference properties (spec 5.8, 6.4).
 
-    `legacy_models` and `legacy_props` are the legacy pks `_load_models` wrote, by element uuid (D-022).
+    `legacy_models` and `legacy_props` are the legacy pks `_load_models` wrote, by element uuid (D-022). The links are
+    written by pk, with no read of the legacy rows (D-026).
     """
     model_ct = ContentType.objects.get_for_model(Model)
-    # The legacy rows of this import, read by their pks: the element uuids are not on them.
-    loaded = Model.objects.in_bulk(list(legacy_models.values()))
-    models_by_uuid = {uid: loaded[pk] for uid, pk in legacy_models.items() if pk in loaded}
 
     for model_meta in dataset_meta.models.values():
         if not model_meta.id:
             continue
         model_uuid = _metadata_uuid_key(model_meta.id)
-        if model := models_by_uuid.get(model_uuid):
-            _link_base(
+        if model_pk := legacy_models.get(model_uuid):
+            base_linked = _link_base(
                 dataset,
                 model_meta.base,
-                model,
+                model_pk,
                 metadata_version,
                 metadata_cache=metadata_cache,
                 model_uuid=model_uuid,
@@ -2923,40 +2921,54 @@ def _link_models(
 
             if model_meta.ref and model_meta.ref_props:
                 ref_prop_names = [name for name in model_meta.ref_props if name]
-                props_by_name: dict[str, Property] = {}
+                props_by_name: dict[str, int] = {}
                 if ref_prop_names:
                     rows = _current_rows(
                         metadata_version,
                         PropertyElement,
                         PropertyElement.objects.filter(model_uuid=model_uuid, name__in=ref_prop_names),
                     )
-                    prop_pks = {row.name: legacy_props[row.uuid] for row in rows if row.uuid in legacy_props}
-                    model_props = Property.objects.in_bulk(list(prop_pks.values()))
-                    props_by_name = {name: model_props[pk] for name, pk in prop_pks.items() if pk in model_props}
+                    props_by_name = {row.name: legacy_props[row.uuid] for row in rows if row.uuid in legacy_props}
 
                 PropertyList.objects.filter(
-                    content_type=model_ct, object_id=model.pk, metadata_version=metadata_version
+                    content_type=model_ct, object_id=model_pk, metadata_version=metadata_version
                 ).delete()
                 for order, prop_name in enumerate(model_meta.ref_props, 1):
-                    if ref_prop := props_by_name.get(prop_name):
+                    if ref_prop_pk := props_by_name.get(prop_name):
                         PropertyList.objects.create(
                             content_type=model_ct,
-                            object_id=model.pk,
+                            object_id=model_pk,
                             order=order,
-                            property=ref_prop,
+                            property_id=ref_prop_pk,
                             metadata_version=metadata_version,
                         )
 
             _link_properties(
                 dataset,
-                model,
+                model_pk,
                 model_meta,
                 metadata_version,
                 model_uuid=model_uuid,
                 legacy_models=legacy_models,
                 legacy_props=legacy_props,
             )
-            model.update_level()
+            # The average level of the model, from the levels the import wrote (spec 6.2, D-026).
+            levels = [model_meta.level]
+            levels += [
+                prop.level
+                for prop in model_meta.properties.values()
+                if prop.id and _metadata_uuid_key(prop.id) in legacy_props
+            ]
+            if base_linked:
+                levels.append(model_meta.base.level)
+            levels = [level for level in levels if level is not None]
+            if levels:
+                Metadata.objects.filter(
+                    content_type=model_ct, object_id=model_pk, metadata_version=metadata_version
+                ).update(average_level=round(sum(levels) / len(levels)))
+
+    # The legacy bases of this version that no model uses any more (D-026): one delete, with no read.
+    Base.objects.filter(metadata_version=metadata_version, base_models__isnull=True).delete()
 
 
 def resolve_base_model(name: str, metadata_version: Version) -> VersionElement | None:
@@ -2998,17 +3010,18 @@ def _legacy_pk(
 def _link_base(
     dataset: Dataset,
     meta: struct.Base,
-    model: Model,
+    model_pk: int,
     metadata_version: Version,
     metadata_cache: MetadataCache = None,
     *,
     model_uuid: str,
     legacy_models: dict[str, int],
     index: _ProvisionalIndex,
-):
+) -> bool:
+    """Links the base of the model `model_pk` by pk (D-026). Returns True when the model is linked to a base now."""
     if meta:
         if meta.errors:
-            _create_errors(meta.errors, model)
+            _create_errors(meta.errors, Model(pk=model_pk))
         else:
             if base_row := resolve_base_model(meta.name, metadata_version):
                 # A model that shares a base name takes the uuid of the row of that name (spec 6.2).
@@ -3037,9 +3050,9 @@ def _link_base(
                 )
                 _remove_base_rows(metadata_version, model_uuid, keep=element_uuid)
 
-                model.base = base
-                model.save()
+                Model.objects.filter(pk=model_pk).update(base_id=base.pk)
                 _create_errors(meta.errors, base)
+                return True
             else:
                 meta.errors.append(
                     _(
@@ -3047,16 +3060,11 @@ def _link_base(
                         f"Įsitikinkite, kad jis egzistuoja ir turi patvirtintą (stabilią) versiją."
                     )
                 )
-                _create_errors(meta.errors, model)
-
-    elif model.base:
+                _create_errors(meta.errors, Model(pk=model_pk))
+    else:
         _remove_base_rows(metadata_version, model_uuid)
-        base = model.base
-        model.base = None
-        model.save()
-
-        if not base.base_models.exists():
-            base.delete()
+        Model.objects.filter(pk=model_pk).update(base=None)
+    return False
 
 
 def _load_base_element(
@@ -3126,7 +3134,7 @@ def _write_ref_props(version: Version, uuid_: str, names: list[str]) -> None:
 
 def _link_properties(
     dataset: Dataset,
-    model: Model,
+    model_pk: int,
     model_meta: struct.Model,
     metadata_version: Version,
     *,
@@ -3134,31 +3142,30 @@ def _link_properties(
     legacy_models: dict[str, int],
     legacy_props: dict[str, int],
 ):
-    """Links the properties of `model` to their derived parents, reference models and reference keys (spec 6.2, 6.4).
+    """Links the properties of the model `model_pk` to their derived parents, reference models and reference keys.
 
-    The rows are the element rows of `metadata_version`. `legacy_models` and `legacy_props` are the import's handles (D-022).
+    The rows are the element rows of `metadata_version`. `legacy_models` and `legacy_props` are the import's handles
+    (D-022), and the links are written by pk (D-026). Spec 6.2, 6.4.
     """
     ct = ContentType.objects.get_for_model(Property)
     prop_rows = _current_rows(metadata_version, PropertyElement, PropertyElement.objects.filter(model_uuid=model_uuid))
     prop_pks = {row.uuid: legacy_props[row.uuid] for row in prop_rows if row.uuid in legacy_props}
-    own_props = Property.objects.in_bulk(list(prop_pks.values()))
-    props_by_uuid = {uid: own_props[pk] for uid, pk in prop_pks.items() if pk in own_props}
 
     # Cache lookups per ref-model, but only for the ref-prop names we actually need.
-    ref_model_props_by_name: dict[int, dict[str, Property]] = {}
+    ref_model_props_by_name: dict[int, dict[str, int]] = {}
     # The implicit parents of this run, by name (D-024).
-    implicit: dict[str, Property] = {}
+    implicit: dict[str, int] = {}
 
     for prop_meta in model_meta.properties.values():
         if not prop_meta.id:
             continue
-        if prop := props_by_uuid.get(_metadata_uuid_key(prop_meta.id)):
+        if prop_pk := prop_pks.get(_metadata_uuid_key(prop_meta.id)):
             if "." in prop_meta.name:
                 _link_denorm_props(
                     dataset,
                     prop_meta,
-                    model,
-                    prop,
+                    model_pk,
+                    prop_pk,
                     metadata_version,
                     model_uuid=model_uuid,
                     legacy_props=legacy_props,
@@ -3171,8 +3178,7 @@ def _link_properties(
                 # The target is found by its element row: this version, else the latest release of its dataset (5.8, 6.4).
                 ref_row = resolve_base_model(property_meta_ref, metadata_version)
                 if ref_row and (ref_model_pk := _legacy_pk(ref_row, metadata_version, legacy_models, Model)):
-                    prop.ref_model_id = ref_model_pk
-                    prop.save()
+                    Property.objects.filter(pk=prop_pk).update(ref_model_id=ref_model_pk)
 
                     ref_props_needed = [n for n in prop_meta.ref_props if n]
                     if ref_props_needed:
@@ -3184,27 +3190,25 @@ def _link_properties(
                                 PropertyElement,
                                 PropertyElement.objects.filter(model_uuid=ref_row.uuid, name__in=missing_names),
                             )
-                            ref_pks = {
-                                row.name: pk
-                                for row in ref_rows
-                                if (pk := _legacy_pk(row, metadata_version, legacy_props, Property))
-                            }
-                            model_props = Property.objects.in_bulk(list(ref_pks.values()))
                             ref_props_map.update(
-                                {name: model_props[pk] for name, pk in ref_pks.items() if pk in model_props}
+                                {
+                                    row.name: pk
+                                    for row in ref_rows
+                                    if (pk := _legacy_pk(row, metadata_version, legacy_props, Property))
+                                }
                             )
 
                         PropertyList.objects.filter(
-                            content_type=ct, object_id=prop.pk, metadata_version=metadata_version
+                            content_type=ct, object_id=prop_pk, metadata_version=metadata_version
                         ).delete()
                         resolved_names = []
                         for order, ref_prop_name in enumerate(prop_meta.ref_props, 1):
-                            if ref_prop := ref_props_map.get(ref_prop_name):
+                            if ref_prop_pk := ref_props_map.get(ref_prop_name):
                                 resolved_names.append(ref_prop_name)
                                 PropertyList.objects.create(
                                     content_type=ct,
-                                    object_id=prop.pk,
-                                    property=ref_prop,
+                                    object_id=prop_pk,
+                                    property_id=ref_prop_pk,
                                     order=order,
                                     metadata_version=metadata_version,
                                 )
@@ -3212,7 +3216,7 @@ def _link_properties(
                     else:
                         # If there are no ref-props, still clear stale PropertyList rows.
                         PropertyList.objects.filter(
-                            content_type=ct, object_id=prop.pk, metadata_version=metadata_version
+                            content_type=ct, object_id=prop_pk, metadata_version=metadata_version
                         ).delete()
                         _write_ref_props(metadata_version, _metadata_uuid_key(prop_meta.id), [])
                 else:
@@ -3220,55 +3224,52 @@ def _link_properties(
                         "Nepavyko susieti savybės „%(name)s“ per nurodytą ryšį „%(ref)s“. "
                         "Įsitikinkite, kad nurodytas modelis egzistuoja."
                     ) % {"name": prop_meta.name, "ref": prop_meta.ref}
-                    _create_errors([message], model)
+                    _create_errors([message], Model(pk=model_pk))
 
     # The implicit parents of earlier runs are not used now: one delete, as the stale rows of `_load_properties` (D-024).
-    Property.objects.filter(model=model, given=False, metadata_version=metadata_version).exclude(
-        pk__in=[parent.pk for parent in implicit.values()]
+    Property.objects.filter(model_id=model_pk, given=False, metadata_version=metadata_version).exclude(
+        pk__in=list(implicit.values())
     ).delete()
 
 
 def _link_denorm_props(
     dataset: Dataset,
     prop_meta: struct.Property,
-    model: Model,
-    prop: Property,
+    model_pk: int,
+    prop_pk: int,
     metadata_version: Version,
     *,
     model_uuid: str,
     legacy_props: dict[str, int],
-    implicit: dict[str, Property],
-) -> Property:
-    """Links the derived property `prop` to its parent. A parent with no element row is implicit (spec 6.2, D-024)."""
+    implicit: dict[str, int],
+) -> None:
+    """Links the derived property `prop_pk` to its parent. A parent with no element row is implicit (spec 6.2, D-024)."""
     parent_prop = prop_meta.name.rsplit(".", 1)[0]
     parent_rows = _current_rows(
         metadata_version, PropertyElement, PropertyElement.objects.filter(model_uuid=model_uuid, name=parent_prop)
     )
     if parent_rows and (parent_pk := _legacy_pk(parent_rows[0], metadata_version, legacy_props, Property)):
-        prop.property_id = parent_pk
-        prop.save()
-        return prop
+        Property.objects.filter(pk=prop_pk).update(property_id=parent_pk)
+        return
 
     if parent_prop not in implicit:
-        parent = Property.objects.create(model=model, given=False, metadata_version=metadata_version)
-        implicit[parent_prop] = parent
+        parent = Property.objects.create(model_id=model_pk, given=False, metadata_version=metadata_version)
+        implicit[parent_prop] = parent.pk
         meta = struct.Property(id=str(uuid.uuid4()), name=parent_prop)
         _create_or_update_metadata(dataset, meta, parent, metadata_version=metadata_version)
         if "." in meta.name:
             _link_denorm_props(
                 dataset,
                 meta,
-                model,
-                parent,
+                model_pk,
+                parent.pk,
                 metadata_version,
                 model_uuid=model_uuid,
                 legacy_props=legacy_props,
                 implicit=implicit,
             )
 
-    prop.property = implicit[parent_prop]
-    prop.save()
-    return prop
+    Property.objects.filter(pk=prop_pk).update(property_id=implicit[parent_prop])
 
 
 def _check_uri(meta: struct.Metadata, uri: str, version: Version, owner_uuid: str):

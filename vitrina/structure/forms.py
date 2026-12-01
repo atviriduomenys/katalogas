@@ -44,6 +44,7 @@ from vitrina.structure.element_reads import (
 from vitrina.structure.helpers import is_time_unit, is_si_unit
 from vitrina.structure.release_checks import minimum_number, release_problems
 from vitrina.structure.services import (
+    check_distribution_name,
     ServiceMemberConflict,
     check_member_conflict,
     enum_uuid,
@@ -793,6 +794,12 @@ class ModelCreateForm(forms.ModelForm):
         if level and level != "None":
             return int(level)
         return None
+
+    def clean_distribution(self):
+        distribution = self.cleaned_data.get("distribution")
+        if distribution is not None:
+            check_distribution_name(self.metadata_version, distribution.name or "", distribution.element_uuid)
+        return distribution
 
     def clean_prepare(self):
         prepare = self.cleaned_data.get("prepare")

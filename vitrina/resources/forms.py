@@ -287,6 +287,10 @@ class DatasetResourceForm(TranslatableModelForm):
                 raise ValidationError(_("Kodiniame pavadinime gali būti naudojamos tik lotyniškos raidės."))
             if any(c.isupper() for c in name):
                 raise ValidationError(_("Kodiniame pavadinime gali būti naudojamos tik mažosios raidės."))
+        if self.instance.metadata_version_id:
+            from vitrina.structure.services import check_distribution_name
+
+            check_distribution_name(self.instance.metadata_version, name or "", self.instance.element_uuid)
         return name
 
     def clean_level(self):

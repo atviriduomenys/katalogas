@@ -603,6 +603,12 @@ def test_model_scope_form_takes_the_dataset_and_has_no_model_id():
     assert "model_id" not in form.fields
 
 
+def _model_rows(version) -> int:
+    return VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
+    ).count()
+
+
 class TestModelFormDistributionName:
     """A distribution whose name the draft already holds is a form error on the model form (spec 6.2, D-049)."""
 
@@ -620,7 +626,7 @@ class TestModelFormDistributionName:
 
         assert not form.is_valid()
         assert "distribution" in form.errors
-        assert not ModelElement.objects.filter(metadata_version=version, name__endswith="/Other").exists()
+        assert _model_rows(version) == 1
 
     def test_update_form_keeps_the_distribution_the_model_already_has(self):
         version = _model_import("model-dist-own")

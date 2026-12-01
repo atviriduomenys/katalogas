@@ -364,6 +364,7 @@ def test_a_distribution_without_a_row_renders_from_its_metadata():
     Metadata.objects.filter(pk=metadata.pk).update(source="http://example.com/extra.csv")
     distribution.metadata_version = version
     distribution.save(update_fields=["metadata_version"])
+    VersionElement.objects.filter(version=version, uuid=metadata.uuid).delete()  # the write adds the row (35-1-11)
     assert not _rows(version).exists()
 
     doc = as_lt(render_manifest(version))

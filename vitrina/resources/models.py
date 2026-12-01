@@ -4,7 +4,7 @@ from enum import StrEnum
 import uuid
 from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.contenttypes.models import ContentType
-from django.db import models
+from django.db import models, transaction
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -627,33 +627,43 @@ class DatasetDistribution(TranslatableModel):
         self.documentation.set(documentations)
 
     def create_or_reuse_metadata_instance_and_assign_version(self, metadata_version_id: int) -> Metadata:
+        from vitrina.structure.services import check_distribution_name, write_distribution_element
+
         metadata_version = Version.objects.filter(pk=metadata_version_id).first()
         if not metadata_version:
             logging.error(f"Version with pk={metadata_version_id} does not exist")
             raise ValueError(f"Version with pk={metadata_version_id} does not exist")
 
-        if metadata_instance := self.metadata.first():
-            metadata_instance.metadata_version = metadata_version
-            metadata_instance.save(update_fields=["metadata_version"])
-        else:
-            metadata_instance = Metadata.objects.create(
-                uuid=self.element_uuid or str(uuid.uuid4()),
-                dataset=self.dataset,
-                content_type=ContentType.objects.get_for_model(DatasetDistribution),
-                object_id=self.pk,
-                name=self.name,
-                prepare_ast={},
-                access=self.access or None,
-                version=1,
-                title=self.title,
-                description=self.description,
-                level_given=self.level,
-                metadata_version=metadata_version,
-            )
+        metadata_instance = self.metadata.first()
+        check_distribution_name(
+            metadata_version,
+            self.name or "",
+            metadata_instance.uuid if metadata_instance else (self.element_uuid or ""),
+        )
+        with transaction.atomic():
+            if metadata_instance:
+                metadata_instance.metadata_version = metadata_version
+                metadata_instance.save(update_fields=["metadata_version"])
+            else:
+                metadata_instance = Metadata.objects.create(
+                    uuid=self.element_uuid or str(uuid.uuid4()),
+                    dataset=self.dataset,
+                    content_type=ContentType.objects.get_for_model(DatasetDistribution),
+                    object_id=self.pk,
+                    name=self.name,
+                    prepare_ast={},
+                    access=self.access or None,
+                    version=1,
+                    title=self.title,
+                    description=self.description,
+                    level_given=self.level,
+                    metadata_version=metadata_version,
+                )
+            write_distribution_element(metadata_version, self, metadata_instance.uuid)
 
-        if self.element_uuid != metadata_instance.uuid:
-            self.element_uuid = metadata_instance.uuid
-            self.save(update_fields=["element_uuid"])
+            if self.element_uuid != metadata_instance.uuid:
+                self.element_uuid = metadata_instance.uuid
+                self.save(update_fields=["element_uuid"])
         return metadata_instance
 
     def delete_resource_metadata_if_has_no_models(self):

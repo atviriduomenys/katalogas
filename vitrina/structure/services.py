@@ -1466,6 +1466,27 @@ def sync_distribution_element(version: Version, uuid_: str, values: dict) -> Non
     )
 
 
+def check_distribution_name(version: Version, name: str, uuid_: str) -> None:
+    """Refuses the resource name `name` for the row `uuid_` when another current row of the draft `version` has it (D-049).
+
+    A blank name counts as a name (spec 6.2). A version that is not a draft is not checked: its rows are not written.
+    """
+    if not version.is_draft():
+        return
+    taken = VersionElement.objects.filter(
+        version=version,
+        element_type=ContentType.objects.get_for_model(DistributionElement),
+        current_id__isnull=False,
+        name=name,
+    ).exclude(uuid=uuid_)
+    if taken.exists():
+        if name:
+            raise ValidationError(_("Šiame projekte jau yra pateiktis tokiu pavadinimu."))
+        raise ValidationError(
+            _("Šiame projekte jau yra pateiktis be pavadinimo. Pirmiausia suteikite pateiktims pavadinimus.")
+        )
+
+
 def write_distribution_element(version: Version, distribution: DatasetDistribution, uuid_: str) -> None:
     """Writes the resource row `uuid_` of the draft `version` from the distribution's own fields (spec 6.2, 6.9).
 

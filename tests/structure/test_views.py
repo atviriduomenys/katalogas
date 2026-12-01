@@ -56,6 +56,7 @@ from vitrina.structure.models import (
     BaseElement,
     EnumElement,
     EnumItemElement,
+    ModelElement,
     ModelScopeElement,
     PrefixElement,
     Metadata,
@@ -6524,4 +6525,7 @@ def test_model_create_with_a_distribution_whose_name_the_draft_holds_shows_the_e
 
     assert response.status_code == 200
     assert "distribution" in response.context["form"].errors
-    assert not Model.objects.filter(metadata_version=draft, name="Clashing").exists()
+    assert not Model.objects.filter(metadata_version=draft).exists()
+    assert not VersionElement.objects.filter(
+        version=draft, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
+    ).exists()

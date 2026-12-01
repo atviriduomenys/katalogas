@@ -86,7 +86,7 @@ class ResourceDetailView(PermissionRequiredMixin, HistoryMixin, DatasetStructure
 
     def _param_context(self) -> dict:
         """The params of the resource's element in its version, with their lines (spec 6.9, D-014). The element is found
-        by the legacy row's `Metadata` uuid, as the manifest finds it. No element, no params and no param links.
+        by the resource's element uuid (D-028). No element, no params and no param links.
         """
         version = self.object.metadata_version
         context = {"params_version": version, "params_resource": None, "params": []}

@@ -19,7 +19,7 @@ from vitrina.datasets.models import Relation
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure.factories import MetadataFactory, VersionFactory
 from vitrina.structure.models import Manifest, ManifestState, Metadata, Prefix, Version, VersionElement
-from vitrina.structure.release_checks import ReleaseBlocked, release_problems
+from vitrina.structure.release_checks import ReleaseBlocked, has_changes, release_problems
 from vitrina.structure.semver import VersionNumber, parse_version_number
 from vitrina.structure.services import add_relation, create_draft, open_root_draft, pin_base, release_draft
 from vitrina.users.factories import UserFactory
@@ -300,6 +300,29 @@ def test_draft_without_own_rows_blocks_the_release():
     draft = create_draft(dataset, parent=_released(dataset, 1))
 
     assert _messages(release_problems(draft, VersionNumber(1, 1, 0))) == [NO_CHANGES]
+
+
+@pytest.mark.django_db
+def test_draft_with_metadata_rows_and_no_element_rows_blocks_the_release():
+    dataset = DatasetFactory()
+    draft = create_draft(dataset, parent=_released(dataset, 1))
+    MetadataFactory(
+        dataset=dataset,
+        metadata_version=draft,
+        content_type=ContentType.objects.get_for_model(dataset),
+        object_id=dataset.pk,
+    )
+
+    assert _messages(release_problems(draft, VersionNumber(1, 1, 0))) == [NO_CHANGES]
+
+
+@pytest.mark.django_db
+def test_draft_with_an_element_row_of_kind_has_changes():
+    dataset = DatasetFactory()
+    draft = create_draft(dataset, parent=_released(dataset, 1))
+    _row_of_kind(draft, ChangeKind.MINOR)
+
+    assert has_changes(draft)
 
 
 @pytest.mark.django_db

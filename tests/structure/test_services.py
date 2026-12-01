@@ -3860,3 +3860,60 @@ def test_a_re_import_keeps_the_header_uuid_when_the_metadata_rows_are_gone():
 
     assert _header_uuid(draft) == header_uuid
     assert _element_uuids(draft) == before
+
+
+# The ids of the model, the property and the resource of the loader test. The other rows have no id cell, so their uuids
+# come from the import's lookup of the existing rows (spec 6.2, 35-1-06).
+LOADER_MODEL_ID = "5c1e0a8e-4444-4a6b-8f7a-000000000001"
+LOADER_PROPERTY_ID = "5c1e0a8e-4444-4a6b-8f7a-000000000002"
+LOADER_RESOURCE_ID = "5c1e0a8e-4444-4a6b-8f7a-000000000003"
+
+
+def _loader_rows() -> list[dict]:
+    return [
+        {"type": "prefix", "ref": "pd", "uri": "http://example.com/pd/"},
+        {"type": "enum", "ref": "Status", "prepare": '"ACTIVE"', "title": "Aktyvus"},
+        {"prepare": '"INACTIVE"', "title": "Neaktyvus"},
+        {"model": "Person", "ref": "id", "id": LOADER_MODEL_ID, "title": "Asmuo"},
+        {"type": "comment", "ref": "note", "title": "Komentaras"},
+        {"type": "scope", "ref": "ids", "prepare": "select(id)", "title": "Identifikatoriai"},
+        {"property": "id", "type": "integer", "count": "5", "id": LOADER_PROPERTY_ID},
+        {"type": "enum", "prepare": "'ACTIVE'", "title": "Aktyvus"},
+        {
+            "resource": "case",
+            "type": "xml",
+            "source": "https://example.com/case",
+            "prepare": "http(body: xml)",
+            "id": LOADER_RESOURCE_ID,
+        },
+        {"type": "param", "ref": "result", "prepare": '"ONE"', "title": "Vienas"},
+        {"prepare": '"TWO"', "title": "Du"},
+    ]
+
+
+def _element_rows(version: Version) -> set[tuple]:
+    rows = VersionElement.objects.filter(version=version, current_id__isnull=False)
+    return {(row.uuid, row.element_type_id, row.index, row.current_id) for row in rows}
+
+
+@pytest.mark.django_db
+def test_a_re_import_keeps_the_uuids_of_prefixes_enums_params_scopes_and_comments_without_metadata_rows():
+    dataset = _dataset(_name("loader-identity"))
+    csv = _csv(_name("loader-identity"), rows=_loader_rows())
+    version = _import(dataset, csv)
+    before = _element_rows(version)
+    kinds = {row.element_type.model for row in VersionElement.objects.filter(version=version, current_id__isnull=False)}
+    assert kinds >= {
+        "prefixelement",
+        "enumelement",
+        "enumitemelement",
+        "modelscopeelement",
+        "structurecomment",
+        "paramelement",
+        "paramitemelement",
+    }
+
+    Metadata.objects.filter(metadata_version=version).delete()
+    _import(dataset, csv, version)
+
+    assert _element_rows(version) == before

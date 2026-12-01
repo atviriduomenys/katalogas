@@ -12,6 +12,7 @@ from django.contrib.contenttypes.models import ContentType
 from tests.structure.test_dataset_header import _csv, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.helpers import as_lt
+from vitrina.comments.models import Comment
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import VersionFactory
@@ -19,7 +20,6 @@ from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import (
     DatasetHeader,
     Metadata,
-    ModelElement,
     Param,
     ParamElement,
     ParamItem,
@@ -51,8 +51,17 @@ def _param(name: str, *items: dict) -> list[dict]:
     return [{"type": "param", "ref": name, **first}, *rest]
 
 
+def _resource(name: str = "case") -> dict:
+    return {"resource": name, "type": "xml", "source": f"https://example.com/{name}", "prepare": "http(body: xml)"}
+
+
+def _owned(*rows: dict) -> list[dict]:
+    """The params after a resource row, so they are the resource's (a param of a dataset or a model is an error, spec 6.9)."""
+    return [_resource(), *rows]
+
+
 def _model_with_param(name: str, param: str, *items: dict) -> list[dict]:
-    """A model with one param, the param before the model's property, so the param is the model's."""
+    """A model with one param, the param before the model's property, so the param is the model's (an import error)."""
     return [
         {"model": name, "ref": "id", "title": "A"},
         *_param(param, *items),
@@ -62,10 +71,7 @@ def _model_with_param(name: str, param: str, *items: dict) -> list[dict]:
 
 def _resource_with_param(name: str, param: str, *items: dict) -> list[dict]:
     """A resource with one param, the param right after the resource row, so the param is the resource's."""
-    return [
-        {"resource": name, "type": "xml", "source": f"https://example.com/{name}", "prepare": "http(body: xml)"},
-        *_param(param, *items),
-    ]
+    return [_resource(name), *_param(param, *items)]
 
 
 def _item_type() -> ContentType:
@@ -95,12 +101,6 @@ def _item_row(version: Version, prepare: str) -> VersionElement:
 def _header_uuid(version: Version) -> str:
     return VersionElement.objects.get(
         version=version, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
-    ).uuid
-
-
-def _model_uuid(version: Version) -> str:
-    return VersionElement.objects.get(
-        version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
     ).uuid
 
 
@@ -169,7 +169,7 @@ def _copy_legacy_params(version: Version, second: Version) -> None:
 @pytest.mark.django_db
 def test_import_writes_one_metadata_row_and_one_item_row_with_the_same_content():
     dataset = _dataset(_name("param-dual"))
-    version = _import(dataset, _csv(_name("param-dual"), rows=[*_param("lookup", ACTIVE)]))
+    version = _import(dataset, _csv(_name("param-dual"), rows=_owned(*_param("lookup", ACTIVE))))
 
     meta = Metadata.objects.get(
         content_type=ContentType.objects.get_for_model(ParamItem), metadata_version=version, prepare='"ACTIVE"'
@@ -192,42 +192,47 @@ def test_import_writes_one_metadata_row_and_one_item_row_with_the_same_content()
 
 
 @pytest.mark.django_db
-def test_a_dataset_param_is_one_param_owned_by_the_header():
-    dataset = _dataset(_name("param-header"))
-    version = _import(dataset, _csv(_name("param-header"), rows=[*_param("lookup", ACTIVE, INACTIVE)]))
+def test_a_param_on_a_dataset_or_a_model_is_an_import_error_and_writes_no_param_row():
+    dataset = _dataset(_name("param-owner"))
+    version = _import(
+        dataset,
+        _csv(_name("param-owner"), rows=[*_param("lookup", ACTIVE), *_model_with_param("Person", "country", SMALL)]),
+    )
 
-    [row] = _param_rows(version)
-    assert row.current.name == "lookup"
-    assert row.current.owner_uuid == _header_uuid(version)
-    assert row.uuid == param_uuid(_header_uuid(version), "lookup")
-    assert {item.current.param_uuid for item in _item_rows(version)} == {row.uuid}
-    assert _item_rows(version).count() == 2
+    errors = list(
+        Comment.objects.filter(object_id=version.pk, type=Comment.STRUCTURE_ERROR).values_list("body", flat=True)
+    )
+    assert len(errors) == 2
+    assert any("lookup" in error for error in errors)
+    assert any("country" in error for error in errors)
+    assert not Param.objects.filter(metadata_version=version).exists()
+    assert not ParamItem.objects.filter(metadata_version=version).exists()
+    assert not Metadata.objects.filter(
+        metadata_version=version, content_type=ContentType.objects.get_for_model(ParamItem)
+    ).exists()
+    assert not _param_rows(version).exists()
+    assert not _item_rows(version).exists()
 
 
 @pytest.mark.django_db
-def test_a_model_param_is_owned_by_its_model_and_a_resource_param_by_its_resource():
-    model_dataset = _dataset(_name("param-model"))
-    model_version = _import(
-        model_dataset, _csv(_name("param-model"), rows=_model_with_param("Person", "lookup", ACTIVE))
-    )
-    resource_dataset = _dataset(_name("param-resource"))
-    resource_version = _import(
-        resource_dataset,
-        _csv(_name("param-resource"), rows=_resource_with_param("case", "result", {"prepare": "body()"})),
+def test_a_resource_param_is_owned_by_its_resource_with_the_resource_uuid():
+    dataset = _dataset(_name("param-resource"))
+    version = _import(
+        dataset, _csv(_name("param-resource"), rows=_resource_with_param("case", "result", {"prepare": "body()"}))
     )
 
-    [model_row] = _param_rows(model_version)
-    assert model_row.current.owner_uuid == _model_uuid(model_version)
-    [resource_row] = _param_rows(resource_version)
-    assert resource_row.current.owner_uuid == _resource_uuid(resource_version)
-    assert resource_row.current.name == "result"
+    [row] = _param_rows(version)
+    assert row.current.name == "result"
+    assert row.current.owner_uuid == _resource_uuid(version)
+    assert row.uuid == param_uuid(_resource_uuid(version), "result")
+    assert {item.current.param_uuid for item in _item_rows(version)} == {row.uuid}
 
 
 @pytest.mark.django_db
 def test_render_reads_the_item_content_from_the_item_row():
     """A change of the item row shows in the document, and the Metadata row is not read for it."""
     dataset = _dataset(_name("param-reader"))
-    version = _import(dataset, _csv(_name("param-reader"), rows=[*_param("lookup", ACTIVE)]))
+    version = _import(dataset, _csv(_name("param-reader"), rows=_owned(*_param("lookup", ACTIVE))))
     edit_element(version, _item_row(version, '"ACTIVE"').uuid, {"title": {"lt": "Pakeistas"}})
 
     doc = as_lt(render_manifest(version))
@@ -244,7 +249,7 @@ def test_render_reads_the_item_content_from_the_item_row():
 @pytest.mark.django_db
 def test_editing_one_item_forks_only_that_item_not_its_param_or_its_siblings():
     dataset = _dataset(_name("param-fork"))
-    version = _import(dataset, _csv(_name("param-fork"), rows=[*_param("lookup", ACTIVE, INACTIVE)]))
+    version = _import(dataset, _csv(_name("param-fork"), rows=_owned(*_param("lookup", ACTIVE, INACTIVE))))
     _released(version)
     draft = create_draft(dataset, version)
     [param_row] = _param_rows(version)
@@ -268,10 +273,10 @@ def test_editing_one_item_forks_only_that_item_not_its_param_or_its_siblings():
 @pytest.mark.django_db
 def test_an_item_that_is_no_longer_in_the_import_is_removed_from_the_draft():
     dataset = _dataset(_name("param-removed"))
-    version = _import(dataset, _csv(_name("param-removed"), rows=[*_param("lookup", ACTIVE, INACTIVE)]))
+    version = _import(dataset, _csv(_name("param-removed"), rows=_owned(*_param("lookup", ACTIVE, INACTIVE))))
     assert {row.current.prepare for row in _item_rows(version)} == {'"ACTIVE"', '"INACTIVE"'}
 
-    _import(dataset, _csv(_name("param-removed"), rows=[*_param("lookup", ACTIVE)]), version)
+    _import(dataset, _csv(_name("param-removed"), rows=_owned(*_param("lookup", ACTIVE))), version)
 
     assert {row.current.prepare for row in _item_rows(version)} == {'"ACTIVE"'}
     assert Metadata.objects.filter(metadata_version=version, prepare='"INACTIVE"').exists() is False
@@ -282,23 +287,23 @@ def test_a_param_that_is_no_longer_in_the_import_is_removed_with_its_items():
     dataset = _dataset(_name("param-list-removed"))
     version = _import(
         dataset,
-        _csv(_name("param-list-removed"), rows=[*_param("lookup", ACTIVE), *_param("other", SMALL)]),
+        _csv(_name("param-list-removed"), rows=_owned(*_param("lookup", ACTIVE), *_param("other", SMALL))),
     )
     assert {row.current.name for row in _param_rows(version)} == {"lookup", "other"}
 
-    _import(dataset, _csv(_name("param-list-removed"), rows=[*_param("lookup", ACTIVE)]), version)
+    _import(dataset, _csv(_name("param-list-removed"), rows=_owned(*_param("lookup", ACTIVE))), version)
 
     assert {row.current.name for row in _param_rows(version)} == {"lookup"}
     assert {row.current.prepare for row in _item_rows(version)} == {'"ACTIVE"'}
 
 
 @pytest.mark.django_db
-def test_the_params_of_a_model_that_is_no_longer_in_the_import_are_removed_with_it():
+def test_the_params_of_a_resource_that_is_no_longer_in_the_import_are_removed_with_it():
     dataset = _dataset(_name("param-model-removed"))
-    version = _import(dataset, _csv(_name("param-model-removed"), rows=_model_with_param("Person", "lookup", ACTIVE)))
+    version = _import(dataset, _csv(_name("param-model-removed"), rows=_resource_with_param("case", "lookup", ACTIVE)))
     assert _param_rows(version).count() == 1
 
-    _import(dataset, _csv(_name("param-model-removed"), rows=_model_with_param("Place", "other", SMALL)), version)
+    _import(dataset, _csv(_name("param-model-removed"), rows=_resource_with_param("case", "other", SMALL)), version)
 
     assert {row.current.name for row in _param_rows(version)} == {"other"}
     assert {row.current.prepare for row in _item_rows(version)} == {'"SMALL"'}
@@ -313,8 +318,7 @@ def test_the_index_of_an_item_is_unique_in_the_version_and_is_the_document_index
             _name("param-index"),
             prefixes=2,
             rows=[
-                *_param("lookup", ACTIVE, INACTIVE),
-                *_model_with_param("Person", "other", SMALL),
+                *_owned(*_param("lookup", ACTIVE, INACTIVE), *_param("other", SMALL)),
             ],
         ),
     )
@@ -325,7 +329,7 @@ def test_the_index_of_an_item_is_unique_in_the_version_and_is_the_document_index
     doc = as_lt(render_manifest(version))
 
     small = _item_row(version, '"SMALL"')
-    [path] = [key for key in doc["param"] if key.endswith("/Person/other")]
+    [path] = [key for key in doc["param"] if key.endswith("/case/other")]
     assert small.index == doc["param"][path]["index"]
     assert all(row.index is None for row in _param_rows(version))
 
@@ -333,7 +337,7 @@ def test_the_index_of_an_item_is_unique_in_the_version_and_is_the_document_index
 @pytest.mark.django_db
 def test_the_items_of_a_param_are_one_head_and_its_continuations_in_order():
     dataset = _dataset(_name("param-order"))
-    version = _import(dataset, _csv(_name("param-order"), rows=[*_param("lookup", ACTIVE, INACTIVE)]))
+    version = _import(dataset, _csv(_name("param-order"), rows=_owned(*_param("lookup", ACTIVE, INACTIVE))))
 
     doc = as_lt(render_manifest(version))
 
@@ -353,9 +357,8 @@ def test_backfill_gives_the_param_and_item_rows_their_content_and_a_unique_index
             _name("param-backfill"),
             prefixes=2,
             rows=[
-                *_param("lookup", ACTIVE, INACTIVE),
-                *_model_with_param("Person", "other", SMALL),
-                *_resource_with_param("case", "result", {"prepare": "body()"}),
+                *_owned(*_param("lookup", ACTIVE, INACTIVE), *_param("other", SMALL)),
+                *_resource_with_param("other_case", "result", {"prepare": "body()"}),
             ],
         ),
     )
@@ -399,7 +402,7 @@ def test_backfill_gives_the_param_and_item_rows_their_content_and_a_unique_index
 @pytest.mark.django_db
 def test_backfill_shares_one_variation_between_versions_with_the_same_content():
     dataset = _dataset(_name("param-shared"))
-    version = _import(dataset, _csv(_name("param-shared"), rows=[*_param("lookup", ACTIVE)]))
+    version = _import(dataset, _csv(_name("param-shared"), rows=_owned(*_param("lookup", ACTIVE))))
     second = VersionFactory(
         dataset=dataset,
         parent=version,
@@ -420,22 +423,9 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
 
 
 @pytest.mark.django_db
-def test_backfill_gives_no_row_to_a_param_whose_owner_has_no_row_in_the_version():
-    dataset = _dataset(_name("param-orphan"))
-    version = _import(dataset, _csv(_name("param-orphan"), rows=_model_with_param("Person", "other", SMALL)))
-    VersionElement.objects.filter(version=version, uuid=_model_uuid(version)).delete()
-    _forget_params()
-
-    backfill.backfill_params(django_apps, None)
-
-    assert not _param_rows(version).exists()
-    assert not _item_rows(version).exists()
-
-
-@pytest.mark.django_db
 def test_a_param_of_a_released_version_stays_in_its_released_version_after_a_draft_changes_it():
     dataset = _dataset(_name("param-released"))
-    version = _import(dataset, _csv(_name("param-released"), rows=[*_param("lookup", ACTIVE)]))
+    version = _import(dataset, _csv(_name("param-released"), rows=_owned(*_param("lookup", ACTIVE))))
     _released(version)
     draft = create_draft(dataset, version)
     edit_element(draft, _item_row(version, '"ACTIVE"').uuid, {"title": {"lt": "Naujas"}})

@@ -27,7 +27,7 @@ from vitrina.orgs.models import Representative, Organization
 from vitrina.plans.models import Plan
 from vitrina.requests.models import Request, RequestObject, RequestAssignment
 from vitrina.resources.models import DatasetDistribution
-from vitrina.structure.models import Property, Model, Metadata
+from vitrina.structure.models import Property, Model, VersionElement
 from vitrina.tasks.models import Task
 from django.utils.translation import gettext_lazy as _
 
@@ -337,7 +337,7 @@ class ExternalCommentView(LoginRequiredMixin, PermissionRequiredMixin, View):
         form_class = get_comment_form_class()
         form = form_class(external_object_id, request.POST)
         metadata_version = (
-            Metadata.objects.filter(dataset=self.dataset, uuid=external_object_id).first().metadata_version
+            VersionElement.objects.filter(version__dataset=self.dataset, uuid=external_object_id).first().version
         )
         if form.is_valid():
             comment = form.save(commit=False)

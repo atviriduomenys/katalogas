@@ -2425,7 +2425,11 @@ def _load_comments(
         uuid_ = comment_uuid(parent_uuid, order)
         metadata.uuid = uuid_
         metadata.save(update_fields=["uuid"])
-        loaded_uuids.add(_load_comment_element(metadata_version, meta, uuid_, parent_uuid, parent_model, index))
+        element = _load_comment_element(metadata_version, meta, uuid_, parent_uuid, parent_model, index)
+        loaded_uuids.add(element.uuid)
+        comment.element_type = ContentType.objects.get_for_model(VersionElement)
+        comment.element_id = element.pk
+        comment.save(update_fields=["element_type", "element_id"])
         loaded_comments.append(comment)
         _create_errors(meta.errors, comment)
 
@@ -2433,6 +2437,10 @@ def _load_comments(
     loaded_comment_ids = {c.pk for c in loaded_comments if c.pk}
     removed_comment_ids = existing_comment_ids - loaded_comment_ids
     if removed_comment_ids:
+        # The legacy `Metadata` row of a comment went with the comment through `Comment.metadata`, which is gone.
+        Metadata.objects.filter(
+            content_type=ContentType.objects.get_for_model(Comment), object_id__in=removed_comment_ids
+        ).delete()
         Comment.objects.filter(pk__in=removed_comment_ids).delete()
     _remove_comment_rows(metadata_version, parent_uuid, loaded_uuids)
 
@@ -2444,11 +2452,11 @@ def _load_comment_element(
     parent_uuid: str,
     parent_model: type[models.Model] | None,
     index: _ProvisionalIndex | None,
-) -> str:
+) -> VersionElement:
     """Writes the comment row of `version` from the manifest row `meta` (spec 6.2, task 35-0-1).
 
     The text goes in the language the import runs in, as `_load_model_element`. `index` is None for a dataset or
-    manifest comment, which is not a row of the document. Returns the uuid of the row.
+    manifest comment, which is not a row of the document. Returns the `VersionElement` row of the comment.
     """
     language = get_language() or settings.LANGUAGE_CODE
     status = _get_status(meta.status)
@@ -2468,15 +2476,14 @@ def _load_comment_element(
     position = index.take() if index is not None else None
     existing = VersionElement.objects.filter(version=version, uuid=uuid_).first()
     if existing is None:
-        add_element(version, StructureComment, values, index=position, element_uuid=uuid_)
-    else:
-        if existing.current_id is None:
-            # A comment the draft removed comes back as its parent variation, as the restore rule gives (spec 6.3).
-            VersionElement.objects.filter(pk=existing.pk).update(current_id=existing.previous_id)
-        row = edit_element(version, uuid_, values, index=position)
-        if row.index != position:
-            reorder(version, uuid_, position)
-    return uuid_
+        return add_element(version, StructureComment, values, index=position, element_uuid=uuid_)
+    if existing.current_id is None:
+        # A comment the draft removed comes back as its parent variation, as the restore rule gives (spec 6.3).
+        VersionElement.objects.filter(pk=existing.pk).update(current_id=existing.previous_id)
+    row = edit_element(version, uuid_, values, index=position)
+    if row.index != position:
+        reorder(version, uuid_, position)
+    return row
 
 
 def _remove_comment_rows(version: Version, parent_uuid: str, keep: set[str]) -> None:
@@ -4280,28 +4287,30 @@ def _resource_to_tabular(
 
 def _comments_to_tabular(obj: models.Model) -> Generator:
     ct = ContentType.objects.get_for_model(obj)
-    comments = Comment.objects.filter(content_type=ct, object_id=obj.pk, type=Comment.STRUCTURE).prefetch_related(
-        Prefetch("metadata", queryset=Metadata.objects.all().order_by("order"))
-    )
-    first = True
+    comments = Comment.objects.filter(content_type=ct, object_id=obj.pk, type=Comment.STRUCTURE)
     # The manifest order: the database order of the comments is not defined.
-    metas = [meta for comment in comments if (meta := comment.metadata.first())]
-    for meta in sorted(metas, key=lambda meta: (meta.order is None, meta.order or 0, meta.pk)):
+    linked = []
+    for comment in comments:
+        row = comment.structure_row()
+        if row is not None and row.current_id is not None:
+            linked.append((row, row.current))
+    first = True
+    for row, element in sorted(linked, key=lambda item: (item[0].index is None, item[0].index or 0, item[0].pk)):
         yield to_row(
             DATASET,
             {
-                "id": meta.uuid,
+                "id": element.uuid,
                 "type": "comment" if first else "",
-                "ref": meta.ref,
-                "source": meta.source,
-                "prepare": meta.prepare,
-                "level": meta.level_given,
-                "status": _get_title(meta.status),
-                "visibility": _get_visibility(meta.visibility),
-                "access": _get_access(meta.access),
-                "uri": meta.uri,
-                "title": meta.title,
-                "description": meta.description,
+                "ref": element.ref,
+                "source": element.source,
+                "prepare": element.prepare,
+                "level": element.level_given,
+                "status": element.status,
+                "visibility": "",
+                "access": element.access,
+                "uri": element.uri,
+                "title": element.safe_translation_getter("title", any_language=True) or "",
+                "description": element.safe_translation_getter("description", any_language=True) or "",
             },
         )
         first = False

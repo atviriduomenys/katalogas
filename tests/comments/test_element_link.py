@@ -7,14 +7,28 @@ import importlib
 
 import pytest
 from django.apps import apps as django_apps
+from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_element_rows import add_element
+from tests.structure.test_manifest_dependencies import _dataset, _import
+from tests.structure.test_dataset_header import _csv, _name
+from tests.structure.test_structure_comment import (
+    PERSON,
+    PERSON_ID,
+    _comment,
+    _released,
+    _rows,
+    _with_comments,
+)
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import MetadataFactory, VersionFactory
-from vitrina.structure.models import StructureComment, VersionElement
+from vitrina.structure.models import Model, StructureComment, VersionElement
+from vitrina.structure.services import create_draft
+from vitrina.templatetags import comment_tags
+from vitrina.users.factories import UserFactory
 
 backfill = importlib.import_module("vitrina.comments.migrations.0006_comment_element_link")
 
@@ -30,6 +44,7 @@ def _structure_comment(version, uuid_: str) -> VersionElement:
 def _legacy_comment(dataset, version, uuid_: str) -> Comment:
     """A `STRUCTURE` comment with its `Metadata` row in `version`, as the import wrote it before the link."""
     comment = Comment.objects.create(
+        user=UserFactory(),
         type=Comment.STRUCTURE,
         content_type=ContentType.objects.get_for_model(dataset),
         object_id=dataset.pk,
@@ -72,3 +87,19 @@ def test_backfill_leaves_a_comment_with_no_matching_element_row_unlinked():
     assert comment.element_type is None
     assert comment.element_id is None
     assert Comment.objects.filter(pk=comment.pk).exists()
+
+
+@pytest.mark.django_db
+def test_each_version_page_lists_only_its_own_structure_comment():
+    name = _name("comment-page")
+    dataset = _dataset(name)
+    csv = _csv(name, rows=_with_comments(PERSON, _comment(ref="note"), id=PERSON_ID))
+    version = _released(_import(dataset, csv))
+    second = create_draft(dataset, version)
+    _import(dataset, csv, second)
+
+    for draft in (version, second):
+        [model] = Model.objects.filter(metadata_version=draft)
+        [comment] = Comment.objects.filter(element_id=_rows(draft).get().pk)
+        page = comment_tags.comments({"request": None}, model, AnonymousUser(), True)["comments"]
+        assert [listed for listed, _form, _child in page] == [comment]

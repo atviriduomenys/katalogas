@@ -321,6 +321,7 @@ def test_object_data_comment_with_register_request(app: DjangoTestApp):
         object_id=model.pk,
         dataset=dataset,
         name="test/dataset/TestModel",
+        uuid="m-1",
         metadata_version=metadata_version,
     )
     prop = PropertyFactory(model=model, metadata_version=metadata_version)

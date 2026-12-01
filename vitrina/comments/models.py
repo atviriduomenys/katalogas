@@ -1,4 +1,4 @@
-from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
+from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.urls import reverse
@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from vitrina.comments.managers import PublicCommentManager
 from vitrina.requests.models import Request
 from vitrina.projects.models import Project
-from vitrina.structure.models import Metadata
+from vitrina.structure.models import StructureComment, VersionElement
 
 
 class Comment(models.Model):
@@ -75,6 +75,15 @@ class Comment(models.Model):
     )
     rel_object_id = models.PositiveIntegerField(blank=True, null=True)
     rel_content_object = GenericForeignKey("rel_content_type", "rel_object_id")
+    # The `VersionElement` row of a STRUCTURE comment, in the version the import wrote it to (spec 6.2, D-052).
+    element_type = models.ForeignKey(
+        ContentType,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="element_comments",
+    )
+    element_id = models.PositiveIntegerField(blank=True, null=True)
 
     external_object_id = models.CharField(max_length=255, blank=True, null=True)
     external_content_type = models.CharField(max_length=255, blank=True, null=True)
@@ -82,12 +91,11 @@ class Comment(models.Model):
     objects = models.Manager()
     public = PublicCommentManager()
 
-    metadata = GenericRelation("vitrina_structure.Metadata")
-
     class Meta:
         db_table = "comment"
         indexes = [
             models.Index(fields=["content_type", "object_id", "type"], name="comment_ct_obj_type_idx"),
+            models.Index(fields=["element_type", "element_id"], name="comment_element_idx"),
         ]
         ordering = ("-created",)
         get_latest_by = "created"
@@ -172,16 +180,23 @@ class Comment(models.Model):
     def is_error(self):
         return self.type == self.STRUCTURE_ERROR
 
-    def _get_structure_metadata(self) -> Metadata | None:
-        return self.metadata.first() if self.type == self.STRUCTURE and self.metadata.exists() else None
+    def structure_row(self) -> VersionElement | None:
+        """The `VersionElement` row of a STRUCTURE comment, or None when it has none."""
+        if self.type != self.STRUCTURE or self.element_id is None:
+            return None
+        return VersionElement.objects.filter(pk=self.element_id).first()
+
+    def _get_structure_element(self) -> StructureComment | None:
+        row = self.structure_row()
+        return row.current if row is not None and row.current_id is not None else None
 
     @property
     def prepare(self) -> str | None:
-        return meta.prepare if (meta := self._get_structure_metadata()) else None
+        return element.prepare if (element := self._get_structure_element()) else None
 
     @property
     def uri(self) -> str | None:
-        return meta.uri if (meta := self._get_structure_metadata()) else None
+        return element.uri if (element := self._get_structure_element()) else None
 
 
 # TODO: To be removed.

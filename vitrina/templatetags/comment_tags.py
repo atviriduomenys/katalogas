@@ -15,8 +15,7 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.orgs.models import Representative, Organization
 from vitrina.orgs.services import has_perm, Action
 from vitrina.requests.models import Request, RequestAssignment
-from vitrina.structure import access as structure_access
-from vitrina.structure.models import Model, Property
+from vitrina.structure.models import Model, Property, StructureComment, VersionElement
 
 
 register = template.Library()
@@ -38,8 +37,15 @@ def comments(context, obj: "Model", user: SimpleLazyObject, is_structure: bool =
     if is_structure:
         can_manage_structure = has_perm(user, Action.STRUCTURE, Dataset, obj)
         if not can_manage_structure:
+            # Structure comments whose element is private or protected (access below public, spec 4.0).
+            hidden_rows = VersionElement.objects.filter(
+                element_type=ContentType.objects.get_for_model(StructureComment),
+                current_id__in=StructureComment.objects.filter(access__in=["private", "protected"]).values("pk"),
+            ).values("pk")
             object_comments = object_comments.exclude(
-                type=Comment.STRUCTURE, metadata__access__lt=structure_access.PUBLIC
+                type=Comment.STRUCTURE,
+                element_type=ContentType.objects.get_for_model(VersionElement),
+                element_id__in=hidden_rows,
             )
 
     comment_form_class = get_comment_form_class(obj, user)

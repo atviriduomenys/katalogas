@@ -120,6 +120,7 @@ from vitrina.structure.services import (
     create_draft,
     delete_element,
     delete_param,
+    ensure_dataset_header,
     edit_element,
     enum_uuid,
     inline_item_values,
@@ -1727,6 +1728,7 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
         return context
 
     def form_valid(self, form):
+        ensure_dataset_header(self.metadata_version)
         legacy_prop = _legacy_row_or_404(self.metadata_version, Property, self.property.uuid).object
         self.object: EnumItem = form.save(commit=False)
         self.object.metadata_version_id = self.metadata_version.pk
@@ -2168,6 +2170,7 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
         self.object: Metadata = form.save(commit=False)
         if not self.metadata_version:
             self.metadata_version = create_draft(self.dataset)
+        ensure_dataset_header(self.metadata_version)
         distribution = form.cleaned_data.get("distribution")
 
         model = Model.objects.create(
@@ -2561,6 +2564,7 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     def form_valid(self, form):
+        ensure_dataset_header(self.metadata_version)
         legacy_model = _legacy_row_or_404(self.metadata_version, Model, self.model_obj.uuid).object
         self.object: Metadata = form.save(commit=False)
         self.object.metadata_version = self.metadata_version
@@ -2845,6 +2849,7 @@ class CreateBasePropertyView(PermissionRequiredMixin, View):
             messages.error(request, _("Modelis jau turi šį duomenų lauką."))
             return redirect(model_url)
 
+        ensure_dataset_header(self.metadata_version)
         legacy_model = _legacy_row_or_404(self.metadata_version, Model, self.model_obj.uuid).object
         element_uuid = str(uuid.uuid4())
         with transaction.atomic():
@@ -2987,6 +2992,7 @@ class ParamCreateView(_ParamMixin, FormView):
         return context
 
     def form_valid(self, form):
+        ensure_dataset_header(self.metadata_version)
         write_param(self.metadata_version, self.owner_uuid, form.cleaned_data["name"], form.line_values())
         return redirect(self._resource_url())
 
@@ -3737,6 +3743,7 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     def form_valid(self, form) -> HttpResponse:
+        ensure_dataset_header(self.metadata_version)
         legacy_model = _legacy_row_or_404(self.metadata_version, Model, self.model_obj.uuid).object
         self.object: Metadata = form.save(commit=False)
         self.object.metadata_version = self.metadata_version

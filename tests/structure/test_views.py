@@ -3441,7 +3441,6 @@ def test_draft_metadata_defaults_to_develop_after_hard_change(app: DjangoTestApp
         assert enum_item.element.status == "develop"
 
 
-@pytest.mark.xfail(strict=True, reason="view writes legacy rows only; element rows come with 35-1-10 (D-007)")
 @pytest.mark.django_db
 def test_changing_multiple_fields_in_draft_structure_respects_status(app: DjangoTestApp):
     user = UserFactory(is_staff=True)

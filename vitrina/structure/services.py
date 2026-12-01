@@ -1380,6 +1380,39 @@ def _catalogue_patch(header: DatasetHeader | None, dataset: Dataset) -> dict[str
     return patch
 
 
+def ensure_dataset_header(version: Version) -> None:
+    """Gives the draft `version` the dataset header from the catalogue, when it has none (spec 6.9, D-043).
+
+    The given cells are empty, and the title and description are the catalogue's. The uuid is the dataset's `Metadata` row
+    in `version` when there is one (the import's id, so an import finds the header), else a new uuid. No-op when the header
+    exists, for example in a draft copied from a released version.
+    """
+    header_type = ContentType.objects.get_for_model(DatasetHeader)
+    if VersionElement.objects.filter(version=version, element_type=header_type, current_id__isnull=False).exists():
+        return
+    dataset = version.dataset
+    meta = Metadata.objects.filter(
+        content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk, metadata_version=version
+    ).first()
+    uuid_ = meta.uuid if meta else str(uuid.uuid4())
+    index = header_index(version, dataset.current_structure_id)
+    values = {
+        "name": dataset.name,
+        "uri": "",
+        "type": "",
+        "status": "",
+        "access": "",
+        "visibility": "",
+        "eli": "",
+        "level": None,
+        **_catalogue_patch(None, dataset),
+    }
+    if VersionElement.objects.filter(version=version, uuid=uuid_).exists():
+        edit_element(version, uuid_, values, index=index)  # a deleted header is restored
+    else:
+        add_element(version, DatasetHeader, values, index=index, element_uuid=uuid_)
+
+
 def sync_draft_headers(dataset: Dataset, dataset_name: str) -> None:
     """Writes the catalogue name, title and description of `dataset` to the header of each of its drafts (spec 6.9).
 

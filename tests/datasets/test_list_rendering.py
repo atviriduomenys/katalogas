@@ -8,7 +8,8 @@ from vitrina.classifiers.factories import CategoryFactory
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat, UapiFormat
-from vitrina.structure.factories import ModelFactory
+from vitrina.structure.factories import ModelFactory, VersionFactory
+from tests.structure.helpers import add_model_element
 
 
 @pytest.mark.django_db
@@ -32,13 +33,27 @@ def test_dataset_list_shows_the_dataservice_formats(app: DjangoTestApp):
         FileFormat(title=title, extension=title)
     dataset = DatasetFactory()
     DatasetDistributionFactory(dataset=dataset, format=UapiFormat())
-    ModelFactory(metadata_version__dataset=dataset)
+    add_model_element(VersionFactory(dataset=dataset), "datasets/x/Person")
 
     response = app.get(reverse("dataset-list"))
 
     shown = [str(fmt) for fmt in response.context["rows"][0].formats]
     assert shown == [str(fmt) for fmt in dataset.distinct_formats]
     assert {"CSV", "JSON", "JSONL"}.issubset(set(shown))
+
+
+@pytest.mark.django_db
+def test_dataset_list_does_not_show_the_dataservice_formats_from_a_legacy_model_alone(app: DjangoTestApp):
+    for title in ["CSV", "JSON", "JSONL"]:
+        FileFormat(title=title, extension=title)
+    dataset = DatasetFactory()
+    DatasetDistributionFactory(dataset=dataset, format=UapiFormat())
+    ModelFactory(metadata_version__dataset=dataset)
+
+    response = app.get(reverse("dataset-list"))
+
+    shown = [str(fmt) for fmt in response.context["rows"][0].formats]
+    assert not {"CSV", "JSON", "JSONL"} & set(shown)
 
 
 @pytest.mark.django_db

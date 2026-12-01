@@ -395,3 +395,50 @@ def test_levels_are_the_given_levels_of_the_model_its_properties_and_its_base(ve
     _prop(version, MODEL_UUID, "p-1", "a", level=4)
     _prop(version, MODEL_UUID, "p-2", "b")
     assert sorted(model_levels(version, MODEL_UUID)) == [3, 4, 5]
+
+
+@pytest.mark.django_db
+def test_datasets_with_models_matches_the_per_dataset_check(django_assert_num_queries):
+    """The bulk check of the list gives the answers of `serves_dataservice_formats` (D-030, D-031)."""
+    from tests.structure.helpers import add_model_element
+    from vitrina.resources.factories import DatasetDistributionFactory, UapiFormat
+    from vitrina.structure.element_reads import datasets_with_models
+
+    def uapi_dataset():
+        dataset = DatasetFactory()
+        DatasetDistributionFactory(dataset=dataset, format=UapiFormat())
+        return dataset
+
+    def released(dataset, major):
+        return VersionFactory(dataset=dataset, draft=False, status=VersionStatus.STABLE, major=major)
+
+    draft_only = uapi_dataset()
+    add_model_element(VersionFactory(dataset=draft_only), "datasets/x/A")
+
+    released_then_empty_draft = uapi_dataset()
+    released_1 = released(released_then_empty_draft, 1)
+    add_model_element(released_1, "datasets/x/B")
+    VersionFactory(
+        dataset=released_then_empty_draft, draft=True, status=VersionStatus.DRAFT, parent=released_1, major=1
+    )
+
+    two_over_draft_one = uapi_dataset()
+    released_one = released(two_over_draft_one, 1)
+    add_model_element(released(two_over_draft_one, 2), "datasets/x/C")
+    add_model_element(
+        VersionFactory(
+            dataset=two_over_draft_one, draft=True, status=VersionStatus.DRAFT, parent=released_one, major=1
+        ),
+        "datasets/x/D",
+    )
+
+    no_version = uapi_dataset()
+
+    datasets = [draft_only, released_then_empty_draft, two_over_draft_one, no_version]
+    pks = [dataset.pk for dataset in datasets]
+    expected = {dataset.pk for dataset in datasets if dataset.serves_dataservice_formats()}
+
+    assert expected == {draft_only.pk, two_over_draft_one.pk}
+    assert datasets_with_models(pks) == expected
+    with django_assert_num_queries(0):
+        assert datasets_with_models([]) == set()

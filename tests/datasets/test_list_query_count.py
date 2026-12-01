@@ -7,7 +7,8 @@ from django_webtest import DjangoTestApp
 from vitrina.classifiers.factories import CategoryFactory
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.resources.factories import DatasetDistributionFactory, UapiFormat
-from vitrina.structure.factories import ModelFactory
+from vitrina.structure.factories import VersionFactory
+from tests.structure.helpers import add_model_element
 
 
 def _plain_dataset():
@@ -18,7 +19,7 @@ def _dataservice_dataset():
     """A dataset shaped like a Spinta/DSA one: a UAPI distribution and a structure model."""
     dataset = DatasetFactory()
     DatasetDistributionFactory(dataset=dataset, format=UapiFormat())
-    ModelFactory(metadata_version__dataset=dataset)
+    add_model_element(VersionFactory(dataset=dataset), "datasets/x/Person")
     return dataset
 
 

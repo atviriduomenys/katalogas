@@ -69,7 +69,8 @@ from vitrina.requests.models import RequestObject
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
 from vitrina.resources.models import Format
 from vitrina.settings import SPINTA_SERVER_URL
-from vitrina.structure.factories import ModelFactory, MetadataFactory, VersionFactory
+from tests.structure.helpers import add_model_element
+from vitrina.structure.factories import ModelFactory, VersionFactory
 from vitrina.structure import VersionStatus
 from vitrina.structure.models import Metadata, Model
 from vitrina.structure.models import Version as StructureVersion
@@ -4220,14 +4221,7 @@ def test_dataset_dynamic_resources(app: DjangoTestApp):
     dataset = DatasetFactory(metadata="TestModel")
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
     metadata_version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="TestModel",
-        metadata_version=metadata_version,
-    )
+    add_model_element(metadata_version, "TestModel")
     response = app.get(reverse("dataset-detail", args=[dataset.pk])).follow()
     html = response.text
     table_data = parse_table(html)
@@ -4297,30 +4291,9 @@ def test_dataset_dynamic_resources_multiple_models(app: DjangoTestApp):
     dataset = DatasetFactory(metadata="TestModel")
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
     metadata_version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        name="TestModel",
-        metadata_version=metadata_version,
-    )
-    model2 = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model2),
-        object_id=model2.pk,
-        name="TestModel2",
-        metadata_version=metadata_version,
-    )
-    model3 = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model3),
-        object_id=model3.pk,
-        name="TestModel3",
-        metadata_version=metadata_version,
-    )
+    add_model_element(metadata_version, "TestModel")
+    add_model_element(metadata_version, "TestModel2")
+    add_model_element(metadata_version, "TestModel3")
 
     response = app.get(reverse("dataset-detail", args=[resource.dataset.pk])).follow()
     html = response.text
@@ -4798,14 +4771,7 @@ def test_dataset_rdf_download__dataset_with_spinta_data(app: DjangoTestApp):
         licence=LicenceFactory(url=f"{po}/licence/CC_BY_4_0"),
         conditions="platinimo sąlygos",
     )
-    model = ModelFactory(dataset=dataset, metadata_version=dataset.metadata.first().metadata_version)
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        name="test/dataset/TestModel",
-        metadata_version=dataset.metadata.first().metadata_version,
-    )
+    add_model_element(dataset.metadata.first().metadata_version, "test/dataset/TestModel")
     (
         FileFormat(
             title="JSON",

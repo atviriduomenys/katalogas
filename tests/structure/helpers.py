@@ -1,9 +1,14 @@
 """Test helpers for structure imports."""
 
+from uuid import uuid4
+
+from django.contrib.contenttypes.models import ContentType
+
 from vitrina.structure import spinta as adapter
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import base_arguments, build_manifest, dependency_documents
 from vitrina.structure.services import create_structure_objects
+from vitrina.structure.models import ModelElement, VersionElement
 from vitrina.structure.spinta import flatten, unflatten
 
 
@@ -37,3 +42,24 @@ def expected_manifest(version) -> dict:
     """The document a Manifest of `version` holds: the Spinta copy of each language, merged back into the maps (spec 6.9)."""
     own = render_manifest(version)
     return unflatten({language: adapter.copy(flatten(own, language), "simple") for language in adapter.languages()})
+
+
+def add_element_row(version, element, uuid_: str, name: str = "", parent_uuid: str = ""):
+    """The `VersionElement` row of `element` in `version`, as the writers make it (no `Metadata` row, spec 6.2)."""
+    return VersionElement.objects.create(
+        version=version,
+        element_type=ContentType.objects.get_for_model(type(element)),
+        uuid=uuid_,
+        name=name,
+        parent_uuid=parent_uuid,
+        current_id=element.pk,
+        origin=version,
+    )
+
+
+def add_model_element(version, name: str, uuid_: str | None = None, **values):
+    """A model of `version` with the element name `name` (a `ModelElement` and its row, no `Metadata` row)."""
+    uuid_ = uuid_ or str(uuid4())
+    element = ModelElement.objects.create(uuid=uuid_, name=name, **values)
+    add_element_row(version, element, uuid_, name)
+    return element

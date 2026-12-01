@@ -57,7 +57,7 @@ from vitrina.orgs.services import Action, has_perm
 from vitrina.structure.element_reads import dataset_model_rows
 from vitrina.structure.models import Metadata, Model
 from vitrina.structure.views import _legacy_metadata
-from vitrina.structure.services import create_draft, get_model_name
+from vitrina.structure.services import create_draft, ensure_dataset_header, get_model_name
 
 
 DCAT_SUBCLASS_FORM_MAP = {
@@ -311,6 +311,7 @@ class DcatDatasetCreateView(
                 version=1,
                 metadata_version=draft_metadata_version,
             )
+            ensure_dataset_header(draft_metadata_version)
 
             create_tasks_and_notify_subscribers_about_dataset_creation(self.request, self.object)
             create_dataset_representative_and_attribution(self.object)

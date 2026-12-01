@@ -10,7 +10,7 @@ from rest_framework.validators import UniqueValidator
 
 from vitrina.datasets.helpers import generate_unique_dataset_name
 from vitrina.structure.models import Metadata
-from vitrina.structure.services import create_draft
+from vitrina.structure.services import create_draft, ensure_dataset_header
 
 from django.utils.translation import gettext_lazy as _
 from reversion import set_user
@@ -268,6 +268,7 @@ class PostDatasetSerializer(DatasetSerializer):
             version=1,
             metadata_version=draft_metadata_version,
         )
+        ensure_dataset_header(draft_metadata_version)
 
         instance.save()
         set_user(self.context.get("user"))

@@ -165,6 +165,7 @@ from vitrina.structure.models import Metadata, Property, Model
 from vitrina.structure.services import (
     create_draft,
     create_structure_objects,
+    ensure_dataset_header,
     get_model_name,
     sync_draft_headers,
 )
@@ -1042,6 +1043,7 @@ class DatasetCreateView(
             version=1,
             metadata_version=draft_metadata_version,
         )
+        ensure_dataset_header(draft_metadata_version)
         create_tasks_and_notify_subscribers_about_dataset_creation(self.request, self.object)
 
         next_url = self.request.GET.get("next")

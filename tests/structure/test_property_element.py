@@ -558,7 +558,8 @@ def test_property_create_writes_the_property_row_beside_the_metadata_row(app: Dj
     assert element.status == legacy.status.codename
     assert element.access == "open"
     assert element.visibility == "public"
-    assert element.ref == legacy.ref == "" and element.ref_props == ""
+    assert element.ref == "" and not legacy.ref
+    assert element.ref_props == ""
     assert _translations(element) == {"title": {"lt": "Kodas"}, "description": {"lt": "Aprašymas"}}
 
 
@@ -606,7 +607,7 @@ def test_property_update_writes_the_values_and_the_flags_to_the_property_row(app
     app.set_user(UserFactory(is_staff=True))
     slug = _name("ui-prop-update")
     dataset = _dataset(slug)
-    version = _import(dataset, _csv(slug, rows=_model_with_properties(_name_property())))
+    version = _import(dataset, _csv(slug, rows=_model_with_properties(_name_property(uri=""))))
     uuid = _uuid(version, "name")
 
     form = app.get(reverse("property-update", args=[dataset.pk, version.pk, "Person", "name"])).forms["property-form"]
@@ -653,7 +654,7 @@ def test_property_update_forks_only_the_edited_property(app: DjangoTestApp):
     app.set_user(UserFactory(is_staff=True))
     slug = _name("ui-prop-fork")
     dataset = _dataset(slug)
-    rows = _csv(slug, rows=_model_with_properties(_name_property(), {"property": "code", "type": "string"}))
+    rows = _csv(slug, rows=_model_with_properties(_name_property(uri=""), {"property": "code", "type": "string"}))
     released = _release(_import(dataset, rows))
     draft = create_draft(dataset)
     _import(dataset, rows, draft)  # the draft's legacy rows: the update view reads them

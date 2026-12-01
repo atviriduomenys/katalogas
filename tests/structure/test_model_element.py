@@ -32,12 +32,15 @@ from vitrina.structure.factories import VersionFactory
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import _implied_by_index
 from vitrina.structure.models import (
+    Base,
+    BaseElement,
     DatasetHeader,
     DistributionElement,
     Metadata,
     Model,
     ModelElement,
     Property,
+    PropertyElement,
     Version,
     VersionElement,
 )
@@ -574,3 +577,61 @@ def test_model_update_forks_only_the_edited_model(app: DjangoTestApp):
     assert "title" in person.change
     assert _element_row_of(draft, place_uuid).current_id == place_before
     assert _element_row_of(released, person_uuid).current_id == person_before
+
+
+def _rename_rows() -> list[dict]:
+    """A base `TBase` that `TModel` takes, and `TModel`'s property `rf1` that refers to `TBase`."""
+    return [
+        *_model("TBase"),
+        {"base": "TBase", "ref": "id"},
+        *_model("TModel"),
+        {"property": "rf1", "type": "ref", "ref": "TBase[id]"},
+    ]
+
+
+def _current_of(version: Version, model: type, name: str | None = None):
+    rows = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(model), current_id__isnull=False
+    )
+    return [row.current for row in rows if name is None or row.current.name == name]
+
+
+@pytest.mark.django_db
+def test_renaming_a_base_renames_the_base_row_and_the_reference_of_a_copy(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-model-rename-copy")
+    dataset = _dataset(slug)
+    released = _release(_import(dataset, _csv(slug, rows=_rename_rows())))
+    draft = create_draft(dataset)
+
+    form = app.get(reverse("model-update", args=[dataset.pk, draft.pk, "TBase"])).forms["model-form"]
+    form["name"] = "TBaseR"
+    form.submit()
+
+    [base] = _current_of(draft, BaseElement)
+    [ref] = _current_of(draft, PropertyElement, "rf1")
+    assert base.name == f"{slug}/TBaseR"
+    assert ref.ref == f"{slug}/TBaseR"
+    [released_base] = _current_of(released, BaseElement)
+    assert released_base.name == f"{slug}/TBase"
+
+
+@pytest.mark.django_db
+def test_renaming_a_base_renames_the_base_row_and_the_reference_of_a_draft_with_legacy_rows(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-model-rename-draft")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_rename_rows()))
+
+    form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "TBase"])).forms["model-form"]
+    form["name"] = "TBaseR"
+    form.submit()
+
+    [base] = _current_of(version, BaseElement)
+    [ref] = _current_of(version, PropertyElement, "rf1")
+    legacy_base = Metadata.objects.get(content_type=ContentType.objects.get_for_model(Base), metadata_version=version)
+    legacy_ref = Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(Property), metadata_version=version, name="rf1"
+    )
+    assert base.name == legacy_base.name == f"{slug}/TBaseR"
+    assert ref.ref == legacy_ref.ref == f"{slug}/TBaseR"

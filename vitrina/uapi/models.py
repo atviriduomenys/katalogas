@@ -216,7 +216,13 @@ class RequestHistoryChanges(UUIDBaseModel):
     request_history = models.ForeignKey(
         "RequestHistory", on_delete=models.CASCADE, related_name="changes", verbose_name=_("Užklausų istorija")
     )
-    element = models.ForeignKey("vitrina_structure.Metadata", on_delete=models.CASCADE, verbose_name=_("Elementas"))
+    element = models.ForeignKey(
+        "vitrina_structure.VersionElement",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        verbose_name=_("Elementas"),
+    )
     changed_by = models.CharField(max_length=255, choices=ChangedBy.choices, verbose_name=_("Pakeitimo autorius"))
     change_type = models.CharField(max_length=255, choices=ChangeType.choices, verbose_name=_("Pakeitimo tipas"))
 

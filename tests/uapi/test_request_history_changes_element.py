@@ -8,6 +8,7 @@ from django.db.migrations.executor import MigrationExecutor
 
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset
+from vitrina.structure import VersionStatus
 from vitrina.structure.factories import MetadataFactory, VersionFactory
 from vitrina.structure.models import Metadata, Prefix, VersionElement
 from vitrina.uapi import ChangedBy, ChangeType
@@ -16,6 +17,13 @@ from vitrina.uapi.models import RequestHistoryChanges
 
 STATE_0011 = [("vitrina_uapi", "0011_requesthistorychanges_version_element")]
 STATE_0013 = [("vitrina_uapi", "0013_requesthistorychanges_element_switch")]
+
+
+@pytest.fixture
+def latest_schema():
+    """Puts the schema back to the latest migration, also when the test fails in the middle."""
+    yield
+    _migrate(STATE_0013)
 
 
 def _migrate(targets):
@@ -45,10 +53,12 @@ def _element(version, uuid: str) -> VersionElement:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_backfill_points_each_old_row_to_the_version_element_of_its_metadata():
+def test_backfill_points_each_old_row_to_the_version_element_of_its_metadata(latest_schema):
     dataset = DatasetFactory()
     version = VersionFactory(dataset=dataset)
-    other_version = VersionFactory(dataset=dataset)
+    other_version = VersionFactory(
+        dataset=dataset, draft=False, status=VersionStatus.PRE_RELEASE, major=1, minor=0, patch=0
+    )
     matched = _metadata(dataset, version, "u-1")
     unmatched = _metadata(dataset, version, "u-2")
     other_version_only = _metadata(dataset, version, "u-3")
@@ -73,11 +83,10 @@ def test_backfill_points_each_old_row_to_the_version_element_of_its_metadata():
     assert linked[rows["unmatched"]] is None
     assert linked[rows["other"]] is None
     assert Change.objects.count() == 3
-    _migrate(STATE_0013)
 
 
 @pytest.mark.django_db(transaction=True)
-def test_switch_reverses_to_the_metadata_link_where_a_row_matches():
+def test_switch_reverses_to_the_metadata_link_where_a_row_matches(latest_schema):
     dataset = DatasetFactory()
     version = VersionFactory(dataset=dataset)
     meta = _metadata(dataset, version, "r-1")
@@ -91,7 +100,8 @@ def test_switch_reverses_to_the_metadata_link_where_a_row_matches():
     Change = apps.get_model("vitrina_uapi", "RequestHistoryChanges")
 
     assert list(Change.objects.values_list("element_id", flat=True)) == [meta.pk]
-    _migrate(STATE_0013)
+
+    _migrate([("vitrina_uapi", "0010_alter_agentenvironment_uri")])
 
 
 @pytest.mark.django_db

@@ -1,4 +1,5 @@
 import datetime
+import re
 
 import pytest
 from django.conf import settings
@@ -4020,3 +4021,31 @@ def test_mermaid_click_link_of_a_model_element_without_a_legacy_row(app: DjangoT
         f"click `{_mermaid_id('datasets/gov/ivpk/adp/Licence')}` href "
         f'"{base_url}/datasets/{version.dataset.pk}/versions/{version.pk}/models/Licence/"'
     ) in result
+
+
+@pytest.mark.django_db
+def test_mermaid_click_link_of_a_dependent_model_without_a_legacy_row():
+    """A dependent model with only its element row in the pinned version gets its click link (task 36-02, D-060)."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from tests.structure.test_dependency_walk import CONSUMER_CSV, REGION, _release
+    from tests.structure.test_manifest_dependencies import A_CSV, GROUP, _dependency
+    from vitrina.structure.services import _mermaid_id, add_relation, create_draft
+
+    provider = _dataset(f"{GROUP}a")
+    v1 = _release(_import(provider, A_CSV), 1)
+    _release(create_draft(provider, parent=v1), 2)
+    consumer_version = _import(_dataset(f"{GROUP}consumer"), CONSUMER_CSV)
+    add_relation(consumer_version, _dependency(), provider, target_version=v1)
+    Model.objects.filter(dataset=provider).delete()
+
+    with CaptureQueriesContext(connection) as queries:
+        result = _generate_mermaid_model_click_links(consumer_version.dataset, consumer_version)
+
+    base_url = f"{settings.META_SITE_PROTOCOL}://{settings.META_SITE_DOMAIN}"
+    assert (
+        f'click `{_mermaid_id(REGION)}` href "{base_url}/datasets/{provider.pk}/versions/{v1.pk}/models/Region/"'
+    ) in result
+    sql = "\n".join(query["sql"] for query in queries.captured_queries)
+    assert not re.search(r'(FROM|JOIN) "model"', sql)

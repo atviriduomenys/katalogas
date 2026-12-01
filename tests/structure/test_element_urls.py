@@ -826,15 +826,17 @@ class TestBasePropertyRoutes:
         assert app.get(_base_url(version, "Child", "own", "uninherit"), expect_errors=True).status_code == 404
         assert _current_prop_uuid(version, child, "own") == uuid_
 
-    def test_uninherit_without_the_legacy_row_is_404_and_changes_nothing(self, app: DjangoTestApp):
+    def test_uninherit_without_the_legacy_row_removes_the_element_only(self, app: DjangoTestApp):
+        """A draft with no legacy row (a copy, D-044): the element is removed, and no legacy row is touched."""
         app.set_user(UserFactory(is_staff=True))
         version = _chain("url-base-uninherit-no-legacy", child_rows=[_property("code", type="string")])
         child = _model_uuid_of(version, "Child")
         uuid_ = _current_prop_uuid(version, child, "code")
         Metadata.objects.filter(metadata_version=version, uuid=uuid_).delete()
 
-        assert app.get(_base_url(version, "Child", "code", "uninherit"), expect_errors=True).status_code == 404
-        assert _current_prop_uuid(version, child, "code") == uuid_
+        assert app.get(_base_url(version, "Child", "code", "uninherit")).status_code == 302
+        assert _current_prop_uuid(version, child, "code") is None
+        assert _prop_legacy_rows(version, uuid_) == []
 
     def test_model_page_shows_pridėti_once_for_a_name_of_two_models_of_the_chain(self, app: DjangoTestApp):
         app.set_user(UserFactory(is_staff=True))

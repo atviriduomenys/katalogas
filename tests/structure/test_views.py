@@ -6299,14 +6299,25 @@ def test_model_update_form_shows_the_model_of_the_version_given(app: DjangoTestA
 
 
 @pytest.mark.django_db
-def test_model_update_post_without_a_legacy_row_is_404(app: DjangoTestApp):
+def test_model_update_post_without_a_legacy_row_writes_the_element_only(app: DjangoTestApp):
+    """A draft with no legacy row (a copy, D-044): the model element is written, and no legacy row is created."""
     app.set_user(UserFactory(is_staff=True))
     version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
     add_model(version, "m-1", "x/Person")
     add_property(version, "p-1", "m-1", "id", access="public")
     form = app.get(reverse("model-update", args=[version.dataset.pk, version.pk, "Person"])).forms["model-form"]
+    form["title"] = "Pakeistas"
 
-    form.submit(status=404)
+    assert form.submit().status_code == 302
+    assert (
+        VersionElement.objects.get(version=version, uuid="m-1").current.safe_translation_getter(
+            "title", any_language=True
+        )
+        == "Pakeistas"
+    )
+    assert not Metadata.objects.filter(
+        metadata_version=version, content_type=ContentType.objects.get_for_model(Model)
+    ).exists()
 
 
 @pytest.mark.django_db
@@ -6443,7 +6454,8 @@ def test_property_update_form_shows_the_property_of_the_version_given(app: Djang
 
 
 @pytest.mark.django_db
-def test_property_update_post_without_a_legacy_row_is_404(app: DjangoTestApp):
+def test_property_update_post_without_a_legacy_row_writes_the_element_only(app: DjangoTestApp):
+    """A draft with no legacy row (a copy, D-044): the property element is written, and no legacy row is created."""
     app.set_user(UserFactory(is_staff=True))
     version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
     add_model(version, "m-1", "x/Person")
@@ -6451,8 +6463,14 @@ def test_property_update_post_without_a_legacy_row_is_404(app: DjangoTestApp):
     form = app.get(reverse("property-update", args=[version.dataset.pk, version.pk, "Person", "kind"])).forms[
         "property-form"
     ]
+    form["title"] = "Pakeistas"
 
-    form.submit(status=404)
+    assert form.submit().status_code == 302
+    element = VersionElement.objects.get(version=version, uuid="p-1").current
+    assert element.safe_translation_getter("title", any_language=True) == "Pakeistas"
+    assert not Metadata.objects.filter(
+        metadata_version=version, content_type=ContentType.objects.get_for_model(Property)
+    ).exists()
 
 
 @pytest.mark.django_db

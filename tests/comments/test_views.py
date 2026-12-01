@@ -5,7 +5,7 @@ from django.urls import reverse, resolve
 from django_webtest import DjangoTestApp
 from vitrina.structure import VersionStatus
 from reversion.models import Version
-from vitrina.structure.models import Metadata
+from vitrina.structure.models import Metadata, PrefixElement, VersionElement
 
 from vitrina.classifiers.factories import FrequencyFactory
 from vitrina.comments.factories import CommentFactory
@@ -22,7 +22,7 @@ from vitrina.structure.factories import PropertyFactory, ModelFactory, MetadataF
 from vitrina.users.factories import UserFactory
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.utils import RevisionComment, RevisionSource
-from tests.structure.test_element_rows import add_model, add_property
+from tests.structure.test_element_rows import add_element, add_model, add_property
 
 
 @pytest.mark.django_db
@@ -194,29 +194,19 @@ def test_reply_for_reply(app: DjangoTestApp):
     assert new_reply.body == "Test reply"
 
 
-@pytest.mark.xfail(
-    strict=True, reason="comment form and register-request of element pages are not built yet (D-056, D-057)"
-)
+def _element_version(dataset=None):
+    return VersionFactory(dataset=dataset or DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+
+
 @pytest.mark.django_db
 def test_model_comment_with_register_request(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
-    model = ModelFactory()
-    dataset = model.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-    )
-    ct = ContentType.objects.get_for_model(model)
+    version = _element_version()
+    add_model(version, "m-1", "test/dataset/TestModel", title="Test model")
+    row = VersionElement.objects.get(version=version, uuid="m-1")
+    ct = ContentType.objects.get_for_model(VersionElement)
     app.set_user(user)
-    form = app.get(model.get_absolute_url()).forms["comment-form"]
+    form = app.get(row.get_absolute_url()).forms["comment-form"]
     match = resolve(form.action)
     revision_comment = RevisionComment(
         source=RevisionSource.VIEW,
@@ -230,17 +220,19 @@ def test_model_comment_with_register_request(app: DjangoTestApp):
     form["register_request"] = True
     form["body"] = "Test comment"
     resp = form.submit().follow()
-    created_request = Request.objects.filter(requestobject__object_id=model.pk, requestobject__content_type=ct)
-    created_comment = Comment.objects.filter(content_type=ct, object_id=model.pk)
+    created_request = Request.objects.filter(requestobject__element_uuid="m-1")
+    created_comment = Comment.objects.filter(content_type=ct, object_id=row.pk)
 
     assert created_comment.count() == 1
     assert created_comment.first() in list(resp.context["comments"])[0]
     assert created_comment.first().type == Comment.REQUEST
+    assert created_comment.first().element_type == ct
+    assert created_comment.first().element_id == row.pk
     assert created_comment.first().rel_content_type == ContentType.objects.get_for_model(Request)
     assert created_comment.first().rel_object_id == created_request.first().pk
 
     assert created_request.count() == 1
-    assert created_request.first().title == model.title
+    assert created_request.first().title == "Test model"
     assert created_request.first().description == created_comment.first().body
     assert Version.objects.get_for_object(created_request.first()).count() == 1
     assert (
@@ -248,38 +240,16 @@ def test_model_comment_with_register_request(app: DjangoTestApp):
     )
 
 
-@pytest.mark.xfail(
-    strict=True, reason="comment form and register-request of element pages are not built yet (D-056, D-057)"
-)
 @pytest.mark.django_db
 def test_property_comment_with_register_request(app: DjangoTestApp):
     user = UserFactory()
-    model = ModelFactory()
-    dataset = model.dataset
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-    )
-    prop = PropertyFactory(model=model)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        title="Test prop",
-    )
-    ct = ContentType.objects.get_for_model(prop)
+    version = _element_version()
+    add_model(version, "m-1", "test/dataset/TestModel")
+    add_property(version, "p-1", "m-1", "prop", type="string", access="public", title="Test prop")
+    row = VersionElement.objects.get(version=version, uuid="p-1")
+    ct = ContentType.objects.get_for_model(VersionElement)
     app.set_user(user)
-    form = app.get(prop.get_absolute_url()).forms["comment-form"]
+    form = app.get(row.get_absolute_url()).forms["comment-form"]
     match = resolve(form.action)
     revision_comment = RevisionComment(
         source=RevisionSource.VIEW,
@@ -293,22 +263,82 @@ def test_property_comment_with_register_request(app: DjangoTestApp):
     form["register_request"] = True
     form["body"] = "Test comment"
     resp = form.submit().follow()
-    created_request = Request.objects.filter(requestobject__object_id=prop.pk, requestobject__content_type=ct)
-    created_comment = Comment.objects.filter(content_type=ct, object_id=prop.pk)
+    created_request = Request.objects.filter(requestobject__element_uuid="p-1")
+    created_comment = Comment.objects.filter(content_type=ct, object_id=row.pk)
 
     assert created_comment.count() == 1
     assert created_comment.first() in list(resp.context["comments"])[0]
     assert created_comment.first().type == Comment.REQUEST
+    assert created_comment.first().element_type == ct
+    assert created_comment.first().element_id == row.pk
     assert created_comment.first().rel_content_type == ContentType.objects.get_for_model(Request)
     assert created_comment.first().rel_object_id == created_request.first().pk
 
     assert created_request.count() == 1
-    assert created_request.first().title == prop.title
+    assert created_request.first().title == "Test prop"
     assert created_request.first().description == created_comment.first().body
     assert Version.objects.get_for_object(created_request.first()).count() == 1
     assert (
         Version.objects.get_for_object(created_request.first()).first().revision.comment == revision_comment.to_json()
     )
+
+
+@pytest.mark.django_db
+def test_comment_on_a_version_element_that_is_not_a_model_or_property_is_not_found(app: DjangoTestApp):
+    user = UserFactory(is_superuser=True)
+    version = _element_version()
+    prefix = PrefixElement.objects.create(uuid="x-1", name="dct", uri="http://purl.org/dc/terms/")
+    add_element(version, prefix, "x-1")
+    row = VersionElement.objects.get(version=version, uuid="x-1")
+    app.set_user(user)
+
+    resp = app.post(
+        reverse("comment", args=[ContentType.objects.get_for_model(VersionElement).pk, row.pk]),
+        {"is_public": True, "body": "Not a model"},
+        expect_errors=True,
+    )
+
+    assert resp.status_code == 404
+    assert not Comment.objects.filter(content_type=ContentType.objects.get_for_model(VersionElement)).exists()
+
+
+@pytest.mark.django_db
+def test_comment_on_a_removed_model_row_is_not_found(app: DjangoTestApp):
+    user = UserFactory(is_superuser=True)
+    version = _element_version()
+    add_model(version, "m-1", "test/dataset/TestModel")
+    row = VersionElement.objects.get(version=version, uuid="m-1")
+    row.current_id = None
+    row.save()
+    app.set_user(user)
+
+    resp = app.post(
+        reverse("comment", args=[ContentType.objects.get_for_model(VersionElement).pk, row.pk]),
+        {"is_public": True, "body": "Removed"},
+        expect_errors=True,
+    )
+
+    assert resp.status_code == 404
+    assert not Comment.objects.filter(content_type=ContentType.objects.get_for_model(VersionElement)).exists()
+
+
+@pytest.mark.django_db
+def test_comment_on_an_element_of_a_private_dataset_without_permission(app: DjangoTestApp):
+    user = UserFactory()
+    dataset = DatasetFactory(organization=OrganizationFactory(), access_rights=Dataset.NON_PUBLIC)
+    version = _element_version(dataset)
+    add_model(version, "m-1", "test/dataset/TestModel")
+    row = VersionElement.objects.get(version=version, uuid="m-1")
+    app.set_user(user)
+
+    resp = app.post(
+        reverse("comment", args=[ContentType.objects.get_for_model(VersionElement).pk, row.pk]),
+        {"is_public": True, "body": "IDOR test"},
+        expect_errors=True,
+    )
+
+    assert resp.status_code == 403
+    assert not Comment.objects.filter(content_type=ContentType.objects.get_for_model(VersionElement)).exists()
 
 
 @pytest.mark.django_db

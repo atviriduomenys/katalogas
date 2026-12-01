@@ -8,7 +8,7 @@ from vitrina.structure import spinta as adapter
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import base_arguments, build_manifest, dependency_documents
 from vitrina.structure.services import create_structure_objects
-from vitrina.structure.models import DatasetHeader, ModelElement, VersionElement
+from vitrina.structure.models import DatasetHeader, DistributionElement, ModelElement, VersionElement
 from vitrina.structure.spinta import flatten, unflatten
 
 
@@ -61,6 +61,14 @@ def add_model_element(version, name: str, uuid_: str | None = None, **values):
     """A model of `version` with the element name `name` (a `ModelElement` and its row, no `Metadata` row)."""
     uuid_ = uuid_ or str(uuid4())
     element = ModelElement.objects.create(uuid=uuid_, name=name, **values)
+    add_element_row(version, element, uuid_, name)
+    return element
+
+
+def add_distribution_element(version, name: str, uuid_: str | None = None, **values):
+    """The resource row of `version` named `name` (a `DistributionElement` and its row, no `Metadata` row)."""
+    uuid_ = uuid_ or str(uuid4())
+    element = DistributionElement.objects.create(uuid=uuid_, name=name, **values)
     add_element_row(version, element, uuid_, name)
     return element
 

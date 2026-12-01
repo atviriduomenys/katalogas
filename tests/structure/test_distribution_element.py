@@ -30,6 +30,7 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.structure.services import create_draft, create_or_get_uapi_format, edit_element, sync_distribution_element
+from tests.structure.helpers import add_distribution_element
 
 backfill = importlib.import_module("vitrina.structure.migrations.0049_distribution_element_backfill")
 
@@ -571,3 +572,67 @@ def test_a_model_is_not_moved_onto_a_uapi_distribution():
 
     with pytest.raises(ValidationError):
         _import(dataset, _with_model("res-move-uapi", ("r1", ""), ("r2", "M")), version)
+
+
+def _distribution_in(dataset: Dataset, version: Version, name: str) -> DatasetDistribution:
+    """A distribution of the draft `version` with its resource row, as the model write leaves it (35-1-11)."""
+    row = add_distribution_element(version, name)
+    return DatasetDistributionFactory(dataset=dataset, name=name, element_uuid=row.uuid, metadata_version=version)
+
+
+@pytest.mark.django_db
+def test_a_distribution_written_by_a_model_gets_its_row_and_root_element_with_its_values():
+    dataset = _dataset(_name("res-created"))
+    version = create_draft(dataset)
+    distribution = DatasetDistributionFactory(
+        dataset=dataset, name="created", title="Pavadinimas", description="Aprašymas", access=Metadata.PUBLIC, level=2
+    )
+
+    metadata = distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+
+    [row] = _rows(version)
+    assert row.uuid == metadata.uuid
+    assert row.name == "created"
+    element = row.current
+    assert (element.name, element.access, element.level_given) == ("created", "public", 2)
+    assert _translations(element) == {"title": {"lt": "Pavadinimas"}, "description": {"lt": "Aprašymas"}}
+
+
+@pytest.mark.django_db
+def test_a_distribution_written_again_edits_its_row_and_keeps_one():
+    dataset = _dataset(_name("res-created-again"))
+    version = create_draft(dataset)
+    distribution = DatasetDistributionFactory(dataset=dataset, name="again", title="Senas", access=Metadata.PUBLIC)
+    distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    distribution.set_current_language("lt")
+    distribution.title = "Naujas"
+    distribution.save()
+
+    distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+
+    [row] = _rows(version)
+    assert _translations(row.current)["title"] == {"lt": "Naujas"}
+
+
+@pytest.mark.django_db
+def test_a_distribution_with_no_models_loses_its_row_when_it_is_deleted():
+    dataset = _dataset(_name("res-deleted"))
+    version = create_draft(dataset)
+    distribution = _distribution_in(dataset, version, "gone")
+    assert _rows(version).count() == 1
+
+    distribution.delete_resource_metadata_if_has_no_models()
+
+    assert _rows(version).count() == 0
+
+
+@pytest.mark.django_db
+def test_a_released_version_keeps_the_row_of_a_distribution_that_leaves_it():
+    dataset = _dataset(_name("res-released"))
+    version = create_draft(dataset)
+    distribution = _distribution_in(dataset, version, "kept")
+    _released(version)
+
+    distribution.delete_resource_metadata_if_has_no_models()
+
+    assert _rows(version).count() == 1

@@ -7,7 +7,7 @@ from unittest.mock import patch
 from vitrina import settings
 from vitrina.classifiers.factories import ApplicableLegislationFactory
 from vitrina.datasets.factories import DatasetFactory
-from vitrina.orgs.factories import RepresentativeFactory
+from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.orgs.models import Representative
 from vitrina.resources.factories import (
     DatasetDistributionFactory,
@@ -18,9 +18,10 @@ from vitrina.resources.factories import (
 )
 from vitrina.resources.models import DatasetDistribution
 from vitrina.settings import SPINTA_SERVER_URL
-from vitrina.structure.factories import ModelFactory, VersionFactory
-from tests.structure.helpers import add_model_element
+from vitrina.structure.factories import ModelFactory, VersionFactory, get_or_create_root_draft
+from tests.structure.helpers import add_distribution_element, add_model_element
 from vitrina.structure import VersionStatus
+from vitrina.structure.models import VersionElement
 from vitrina.users.factories import UserFactory
 from vitrina.users.models import User
 
@@ -976,3 +977,18 @@ def test_datatable_renders_when_data_last_updated_is_null(app: DjangoTestApp):
 
     resp = app.get(reverse("dataset-detail", kwargs={"pk": resource.dataset_id})).follow()
     assert resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_delete_removes_the_distribution_row_of_the_draft(app: DjangoTestApp):
+    organization = OrganizationFactory()
+    app.set_user(UserFactory(is_staff=True, organization=organization))
+    dataset = DatasetFactory(organization=organization)
+    draft = get_or_create_root_draft(dataset)
+    row = add_distribution_element(draft, "to-delete")
+    resource = DatasetDistributionFactory(dataset=dataset, element_uuid=row.uuid, metadata_version=draft)
+
+    app.post(reverse("resource-delete", args=[resource.pk, draft.pk]))
+
+    assert not DatasetDistribution.objects.filter(pk=resource.pk).exists()
+    assert not VersionElement.objects.filter(version=draft, uuid=row.uuid, current_id__isnull=False).exists()

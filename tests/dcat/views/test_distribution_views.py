@@ -26,8 +26,9 @@ from vitrina.resources.models import (
     DISTRIBUTION_AVAILABILITY_SCHEMA_URI,
     DISTRIBUTION_STANDARD_URI,
 )
-from vitrina.structure.factories import MetadataFactory, VersionFactory
-from vitrina.structure.models import Metadata
+from vitrina.structure.factories import MetadataFactory, VersionFactory, get_or_create_root_draft
+from vitrina.structure.models import Metadata, VersionElement
+from tests.structure.helpers import add_distribution_element
 from vitrina.users.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -706,6 +707,18 @@ class TestDcatDistributionDeleteView:
         app.get(self._url(org, dataset, distribution)).forms["delete-form"].submit()
 
         assert not Metadata.objects.filter(pk=metadata.pk).exists()
+
+    def test_post_removes_the_distribution_row_of_the_draft(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        dataset = DatasetFactory(organization=org, is_public=False)
+        draft = get_or_create_root_draft(dataset)
+        row = add_distribution_element(draft, "to-delete")
+        distribution = DatasetDistributionFactory(dataset=dataset, element_uuid=row.uuid, metadata_version=draft)
+        app.set_user(UserFactory(is_staff=True))
+
+        app.get(self._url(org, dataset, distribution)).forms["delete-form"].submit()
+
+        assert not VersionElement.objects.filter(version=draft, uuid=row.uuid, current_id__isnull=False).exists()
 
     def test_post_renders_dataset_fragment(self, app: DjangoTestApp):
         org = OrganizationFactory()

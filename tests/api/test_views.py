@@ -13,6 +13,8 @@ from reversion.models import Version
 
 from vitrina.structure import VersionStatus
 from vitrina.structure.element_reads import header_element
+from vitrina.structure.factories import get_or_create_root_draft
+from tests.structure.helpers import add_distribution_element
 from vitrina.testing.templates import strip_empty_lines
 from vitrina.api.exceptions import DuplicateAPIKeyException
 from vitrina.api.factories import APIKeyFactory
@@ -32,6 +34,7 @@ from vitrina.datasets.factories import (
 from vitrina.datasets.models import Dataset, Relation
 from vitrina.orgs.factories import RepresentativeFactory, OrganizationFactory
 from vitrina.resources.factories import DatasetDistributionFactory
+from vitrina.resources.models import DatasetDistribution
 from vitrina.statistics.models import ModelDownloadStats
 from vitrina.users.factories import UserFactory
 from vitrina.classifiers.factories import LicenceFactory
@@ -3483,3 +3486,32 @@ def test_edp_dcat_ap_rdf_serves_dataset_excludes_hidden_datasets(app: DjangoTest
     assert f'<dcat:Dataset rdf:about="http://localhost/datasets/{served.pk}/" />' in res.text
     for dataset in (hidden, planned, deleted, exported_in_other_feed):
         assert f"/datasets/{dataset.pk}/" not in res.text
+
+
+@pytest.mark.django_db
+def test_create_distribution_after_upload_reads_the_row_of_the_distribution(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    draft = get_or_create_root_draft(dataset)
+    row = add_distribution_element(draft, "upload-source", source="https://example.com/upload.csv")
+    distribution = DatasetDistributionFactory(
+        dataset=dataset, upload_to_storage=True, name="upload-source", element_uuid=row.uuid, metadata_version=draft
+    )
+    representative = RepresentativeFactory(
+        content_type=ContentType.objects.get_for_model(dataset.organization),
+        object_id=dataset.organization.pk,
+    )
+    APIKeyFactory(representative=representative)
+    app.extra_environ.update({"HTTP_AUTHORIZATION": "ApiKey test"})
+
+    res = app.post(
+        reverse("api-distribution-create-after-upload-to-storage", kwargs={"distributionId": distribution.pk}),
+        {"dataset_id": dataset.pk},
+    )
+
+    assert res.status_code == 201
+    assert res.json == {"message": "UAPI DatasetDistribution created successfully"}
+    created = DatasetDistribution.objects.exclude(pk=distribution.pk).get(dataset=dataset)
+    assert created.safe_translation_getter("title", any_language=True) == "upload-source"
+    assert created.download_url == "https://example.com/upload.csv"
+    assert created.type == "URL"
+    assert created.upload_to_storage is True

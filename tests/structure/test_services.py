@@ -4002,3 +4002,21 @@ def test_a_re_import_keeps_the_model_and_property_uuids_parents_and_order_when_t
     _import(dataset, csv, version)
 
     assert _model_and_property_rows(version) == before
+
+
+@pytest.mark.django_db
+def test_mermaid_click_link_of_a_model_element_without_a_legacy_row(app: DjangoTestApp):
+    """A model of the version with only its element row gets its click link (task 35-1-13 unit 08, D-060)."""
+    from tests.structure.helpers import add_model_element
+    from vitrina.structure.services import _mermaid_id
+
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model_element(version, "datasets/gov/ivpk/adp/Licence")
+
+    result = _generate_mermaid_model_click_links(version.dataset, version)
+
+    base_url = f"{settings.META_SITE_PROTOCOL}://{settings.META_SITE_DOMAIN}"
+    assert (
+        f"click `{_mermaid_id('datasets/gov/ivpk/adp/Licence')}` href "
+        f'"{base_url}/datasets/{version.dataset.pk}/versions/{version.pk}/models/Licence/"'
+    ) in result

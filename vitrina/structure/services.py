@@ -3176,6 +3176,35 @@ def model_element_values(
     }
 
 
+def property_element_values(metadata: Metadata, *, model_uuid: str, ref_props: str) -> dict[str, Any]:
+    """The element values of a property that a property form writes, as its legacy `Metadata` row has them (spec 6.9).
+
+    `ref` is the legacy `Metadata.ref` (the reference model's name, or the other reference text). `ref_props` is the
+    keys of the reference, in order, as `PropertyList` holds them (D-041).
+    """
+    language = get_language() or settings.LANGUAGE_CODE
+    return {
+        "name": metadata.name or "",
+        "uri": metadata.uri or "",
+        "model_uuid": model_uuid,
+        "type": metadata.type or "",
+        "type_args": metadata.type_args or "",
+        "required": bool(metadata.required),
+        "unique": bool(metadata.unique),
+        "ref": metadata.ref or "",
+        "ref_props": ref_props,
+        "source": metadata.source or "",
+        "prepare": metadata.prepare or "",
+        "level_given": _int_or_none(metadata.level_given),
+        "status": metadata.status.codename if metadata.status else "",
+        "access": _get_access(_int_or_none(metadata.access)),
+        "visibility": _get_visibility(_int_or_none(metadata.visibility)),
+        "eli": metadata.eli or "",
+        "title": {language: metadata.title or ""},
+        "description": {language: metadata.description or ""},
+    }
+
+
 def base_element_values(*, name: str, ref: str, level_given: Any) -> dict[str, Any]:
     """The element values of a base that a model form writes (spec 6.9, D-041). The text and access are not in the form."""
     return {"name": name, "ref": ref, "level_given": _int_or_none(level_given)}

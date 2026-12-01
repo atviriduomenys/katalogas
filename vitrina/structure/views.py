@@ -124,6 +124,7 @@ from vitrina.structure.services import (
     enum_uuid,
     inline_item_values,
     model_element_values,
+    property_element_values,
     release_draft,
     version_changes,
     write_model_base,
@@ -1646,6 +1647,12 @@ def _property_url(version: _Version, model_name: str, prop_name: str) -> str:
     return reverse("property-structure", args=[version.dataset_id, version.pk, model_name, prop_name])
 
 
+def _ref_prop_names(ref_props) -> str:
+    """The keys of a reference as the element row holds them: the property names, comma list, in order (D-041)."""
+    metas = (prop.metadata.first() for prop in ref_props or ())
+    return ", ".join(meta.name for meta in metas if meta)
+
+
 def _is_visible(visibility: str | None, allowed: set[int]) -> bool:
     """The element's visibility (a string) is one the user may view, or none."""
     level = visibility_level(visibility)
@@ -2565,6 +2572,7 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
             self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         else:
             self.object.prepare_ast = ""
+        ref_props_text = ""
         if self.object.type == "ref":
             ref = form.cleaned_data.get("ref")
             ref_props = form.cleaned_data.get("ref_props")
@@ -2581,11 +2589,18 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
                             order=i,
                             metadata_version=self.metadata_version,
                         )
+                ref_props_text = _ref_prop_names(ref_props)
         else:
             self.object.ref = form.cleaned_data.get("ref_others")
         if not self.object.status:
             self.object.status = Status.objects.filter(is_default=True).first()
         self.object.save()
+        add_element(
+            self.metadata_version,
+            PropertyElement,
+            property_element_values(self.object, model_uuid=self.model_obj.uuid, ref_props=ref_props_text),
+            element_uuid=self.object.uuid,
+        )
 
         legacy_model.update_level()
         self.dataset.update_level()
@@ -2674,6 +2689,7 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
             self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         else:
             self.object.prepare_ast = ""
+        ref_props_text = ""
         if self.object.type == "ref":
             ref = form.cleaned_data.get("ref")
             ref_props = form.cleaned_data.get("ref_props")
@@ -2690,6 +2706,7 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
                             order=i,
                             metadata_version=self.metadata_version,
                         )
+                ref_props_text = _ref_prop_names(ref_props)
         else:
             self.object.ref = form.cleaned_data.get("ref_others")
             if prop.ref_model:
@@ -2713,6 +2730,11 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
         if self.should_reset_to_default_status(old_object, self.object, form):
             self.object.status = Status.objects.filter(is_default=True).first()
         self.object.save()
+        edit_element(
+            self.metadata_version,
+            self.prop_row.uuid,
+            property_element_values(self.object, model_uuid=self.model_obj.uuid, ref_props=ref_props_text),
+        )
 
         prop.model.update_level()
         self.dataset.update_level()

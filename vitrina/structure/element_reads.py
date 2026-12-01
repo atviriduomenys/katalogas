@@ -403,6 +403,14 @@ def dataset_model_rows(dataset) -> models.QuerySet:
     ).select_related("version")
 
 
+def is_request_row(row: VersionElement) -> bool:
+    """A current model or property row: the only rows that take a comment or a request (D-058)."""
+    if row.current_id is None:
+        return False
+    types = {ContentType.objects.get_for_model(ModelElement).pk, ContentType.objects.get_for_model(PropertyElement).pk}
+    return row.element_type_id in types
+
+
 def element_request_uuids(version: Version) -> models.QuerySet:
     """The uuids of the current model and property rows of `version`: the request key of an element (D-036)."""
     return VersionElement.objects.filter(

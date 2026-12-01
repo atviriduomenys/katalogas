@@ -185,7 +185,8 @@ def get_organization_email(request):
 
 def get_organization_from_request_object(request_object):
     from vitrina.datasets.models import Dataset
-    from vitrina.structure.models import Model
+    from vitrina.structure.element_reads import is_request_row
+    from vitrina.structure.models import Model, VersionElement
 
     obj = request_object.content_object
 
@@ -194,6 +195,9 @@ def get_organization_from_request_object(request_object):
 
     elif isinstance(obj, Model):
         return obj.dataset.organization if obj.dataset else None
+
+    elif isinstance(obj, VersionElement) and is_request_row(obj):
+        return obj.version.dataset.organization
 
     return None
 

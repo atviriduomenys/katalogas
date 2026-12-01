@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Exists, OuterRef, Q
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.views import View
@@ -27,6 +27,8 @@ from vitrina.orgs.models import Representative, Organization
 from vitrina.plans.models import Plan
 from vitrina.requests.models import Request, RequestObject, RequestAssignment
 from vitrina.resources.models import DatasetDistribution
+from vitrina.structure.element_rows import translated
+from vitrina.structure.element_reads import is_request_row
 from vitrina.structure.models import Property, Model, VersionElement
 from vitrina.tasks.models import Task
 from django.utils.translation import gettext_lazy as _
@@ -64,6 +66,8 @@ class CommentView(LoginRequiredMixin, PermissionRequiredMixin, View):
     def dispatch(self, request, *args, **kwargs):
         self.content_type = get_object_or_404(ContentType, pk=kwargs.get("content_type_id"))
         self.obj = get_object_or_404(self.content_type.model_class(), pk=kwargs.get("object_id"))
+        if isinstance(self.obj, VersionElement) and not is_request_row(self.obj):
+            raise Http404
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
@@ -81,6 +85,10 @@ class CommentView(LoginRequiredMixin, PermissionRequiredMixin, View):
         comment.user = request.user
         comment.content_type = self.content_type
         comment.object_id = object_id
+        if isinstance(self.obj, VersionElement):
+            # The element link of a model or property comment (D-052, D-058).
+            comment.element_type = self.content_type
+            comment.element_id = self.obj.pk
 
         if form.cleaned_data.get("register_request"):
             return self._handle_request_registration(form, comment, request)
@@ -110,6 +118,7 @@ class CommentView(LoginRequiredMixin, PermissionRequiredMixin, View):
             request=new_request,
             object_id=self.obj.pk,
             content_type=self.content_type,
+            element_uuid=self.obj.uuid if isinstance(self.obj, VersionElement) else None,
         )
 
         # Link comment to request
@@ -181,6 +190,8 @@ class CommentView(LoginRequiredMixin, PermissionRequiredMixin, View):
         return list(recipients)
 
     def _get_fallback_title(self):
+        if isinstance(self.obj, VersionElement):
+            return translated(self.obj.current, "title") or self.obj.name.split("/")[-1]
         if hasattr(self.obj, "title") and self.obj.title:
             return self.obj.title
         if hasattr(self.obj, "name"):
@@ -192,6 +203,7 @@ class CommentView(LoginRequiredMixin, PermissionRequiredMixin, View):
             Model: lambda: self.obj.dataset.organization if self.obj.dataset else None,
             Property: lambda: self.obj.model.dataset.organization if self.obj.model.dataset else None,
             Dataset: lambda: self.obj.organization,
+            VersionElement: lambda: self.obj.version.dataset.organization,
         }
         return org_map.get(type(self.obj), lambda: None)()
 

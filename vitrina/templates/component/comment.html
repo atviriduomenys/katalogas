@@ -96,7 +96,7 @@
                                         </small>
                                     </p>
                                 </div>
-                                {% if user.is_authenticated and comment.can_reply and content_type %}
+                                {% if user.is_authenticated and comment.can_reply and content_type and not no_reply %}
                                     <div class="column is-narrow">
                                         <div class="buttons are-small">
                                             <button class="button is-primary is-small reply-toggle-button"
@@ -165,7 +165,7 @@
                         </div>
                     </div>
                 </article>
-                {% if content_type %}
+                {% if content_type and not no_reply %}
                 <!-- Reply form -->
                 <article class="media is-hidden m-t-sm" id="media-{{ comment.id }}">
                     <div class="media-content">

@@ -85,10 +85,11 @@ def comments(context, obj: "Model", user: SimpleLazyObject, is_structure: bool =
 
 
 def _element_comments(context, row: ModelRow | PropertyRow, user: SimpleLazyObject) -> dict[str, Any]:
-    """The `STRUCTURE` comments of a model or property element row, through the element link (D-056).
+    """The comments of a model or property element row, through the element link (D-056, D-058).
 
-    They are the comments whose element row has the element's uuid as `parent_uuid`, and for a model with a base the
-    ones under its base row. No comment form is shown: its request key comes with 35-1-13 subtask 07.
+    The `STRUCTURE` comments are the ones whose element row has the element's uuid as `parent_uuid`, and for a model with
+    a base the ones under its base row. The element's own top-level `USER` and `REQUEST` comments are listed too. The
+    comment form posts to `comment` with the element's `VersionElement` row; replies are not offered here.
     """
     version = row.version
     dataset = version.dataset
@@ -113,12 +114,15 @@ def _element_comments(context, row: ModelRow | PropertyRow, user: SimpleLazyObje
         element_type=ContentType.objects.get_for_model(StructureComment),
         current_id__in=comment_elements,
     ).values("pk")
-    object_comments = Comment.objects.filter(
-        type=Comment.STRUCTURE,
-        element_type=ContentType.objects.get_for_model(VersionElement),
-        element_id__in=element_rows,
-        parent_id__isnull=True,
-    ).order_by("-created")
+    element_ct = ContentType.objects.get_for_model(VersionElement)
+    object_comments = (
+        Comment.objects.filter(element_type=element_ct, parent_id__isnull=True)
+        .filter(
+            Q(type=Comment.STRUCTURE, element_id__in=element_rows)
+            | Q(type__in=[Comment.USER, Comment.REQUEST], element_id=row.row.pk)
+        )
+        .order_by("-created")
+    )
 
     if not has_perm(user, Action.STRUCTURE, Dataset, dataset):
         hidden_rows = VersionElement.objects.filter(
@@ -126,7 +130,7 @@ def _element_comments(context, row: ModelRow | PropertyRow, user: SimpleLazyObje
             element_type=ContentType.objects.get_for_model(StructureComment),
             current_id__in=StructureComment.objects.filter(access__in=["private", "protected"]).values("pk"),
         ).values("pk")
-        object_comments = object_comments.exclude(element_id__in=hidden_rows)
+        object_comments = object_comments.exclude(type=Comment.STRUCTURE, element_id__in=hidden_rows)
 
     comments_array = []
     for comment in object_comments:
@@ -135,12 +139,14 @@ def _element_comments(context, row: ModelRow | PropertyRow, user: SimpleLazyObje
                 if has_comment_view_perm(reply, dataset, user):
                     comments_array.append((reply, CommentForm(reply), reply.parent is not None))
 
+    element_row = row.row
     return {
         "comments": comments_array,
         "user": user,
-        "content_type": None,
-        "object": row,
-        "comment_form": None,
+        "content_type": element_ct,
+        "object": element_row,
+        "comment_form": get_comment_form_class(element_row, user)(element_row),
+        "no_reply": True,
         "submit_button_id": "id_submit_button",
         "request": context["request"],
     }

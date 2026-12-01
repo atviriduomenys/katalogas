@@ -12,8 +12,11 @@ from django.contrib.contenttypes.models import ContentType
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.helpers import as_lt
+from django.urls import reverse
+from django_webtest import DjangoTestApp
+from vitrina.users.factories import UserFactory
 from vitrina.structure.manifest import render_manifest
-from vitrina.structure.models import Base, BaseElement, Metadata, Model, ModelElement, Version, VersionElement
+from vitrina.structure.models import Base, BaseElement, Metadata, Model, ModelElement, Property, Version, VersionElement
 from vitrina.structure.services import base_element_uuid, create_draft, edit_element
 
 backfill = importlib.import_module("vitrina.structure.migrations.0043_base_element_backfill")
@@ -374,3 +377,100 @@ def test_a_re_import_keeps_the_model_and_base_uuids_parents_and_order_when_the_m
 
     assert _model_and_base_rows(version) == before
     assert Model.objects.filter(dataset=dataset, metadata_version=version, base__isnull=False).exists()
+
+
+def _ui_model(version: Version, short: str) -> Model:
+    return Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(Model), metadata_version=version, name__endswith=f"/{short}"
+    ).object
+
+
+def _child_uuid(version: Version, short: str) -> str:
+    return _ui_model(version, short).metadata.get().uuid
+
+
+@pytest.mark.django_db
+def test_model_create_with_a_base_writes_the_base_row_with_the_model_uuid(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-base-create")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=[*_model("Person"), *_model("Place")]))
+    person = _ui_model(version, "Person")
+    id_prop = Property.objects.get(model=person, metadata_version=version, metadata__name="id")
+
+    form = app.get(reverse("model-create", args=[dataset.pk, version.pk])).forms["model-form"]
+    form["name"] = "Child"
+    form["base"].force_value([person.pk])
+    form["base_level"] = 4
+    form["base_ref"].force_value([id_prop.pk])
+    form.submit()
+
+    legacy_base = Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(Base),
+        metadata_version=version,
+        object_id=_ui_model(version, "Child").base.pk,
+    )
+    [row] = [row for row in _rows(version) if row.uuid == legacy_base.uuid]
+    assert row.current.model_uuid == _child_uuid(version, "Child")
+    assert row.current.name == f"{slug}/Person"
+    assert row.current.level_given == 4
+    assert row.current.ref == legacy_base.ref == "id"
+
+
+@pytest.mark.django_db
+def test_model_update_that_changes_the_base_moves_the_base_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-base-change")
+    dataset = _dataset(slug)
+    version = _import(
+        dataset,
+        _csv(slug, rows=[*_model("Person"), *_model("Place"), *_child("Child", base="Person")]),
+    )
+    place = _ui_model(version, "Place")
+
+    form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "Child"])).forms["model-form"]
+    form["base"].force_value([place.pk])
+    form.submit()
+
+    [row] = [row for row in _rows(version) if row.current.model_uuid == _child_uuid(version, "Child")]
+    assert row.current.name == f"{slug}/Place"
+    legacy_base = Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(Base),
+        metadata_version=version,
+        object_id=_ui_model(version, "Child").base.pk,
+    )
+    assert row.uuid == legacy_base.uuid
+
+
+@pytest.mark.django_db
+def test_model_update_without_a_base_removes_the_base_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-base-remove")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=[*_model("Person"), *_child("Child", base="Person")]))
+
+    form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "Child"])).forms["model-form"]
+    form["base"].force_value([])
+    form.submit()
+
+    assert _ui_model(version, "Child").base is None
+    assert not [row for row in _rows(version) if row.current.model_uuid == _child_uuid(version, "Child")]
+
+
+@pytest.mark.django_db
+def test_model_update_with_the_same_base_edits_the_base_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-base-same")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=[*_model("Person"), *_child("Child", base="Person")]))
+    [before] = [row for row in _rows(version) if row.current.model_uuid == _child_uuid(version, "Child")]
+    person = _ui_model(version, "Person")
+
+    form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "Child"])).forms["model-form"]
+    form["base"].force_value([person.pk])
+    form["base_level"] = 3
+    form.submit()
+
+    [after] = [row for row in _rows(version) if row.current.model_uuid == _child_uuid(version, "Child")]
+    assert after.uuid == before.uuid
+    assert after.current.level_given == 3

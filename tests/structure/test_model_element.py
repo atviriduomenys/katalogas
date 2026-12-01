@@ -7,7 +7,9 @@ import importlib
 import pytest
 from django.apps import apps as django_apps
 from django.contrib.contenttypes.models import ContentType
+from django.urls import reverse
 from django.utils import translation
+from django_webtest import DjangoTestApp
 
 from tests.structure.test_dataset_header import _csv, _header, _model, _name
 from tests.structure.test_distribution_element import _resource
@@ -24,13 +26,23 @@ from tests.structure.test_manifest_dependencies import (
 from tests.structure.helpers import as_lt, lt_arguments
 from vitrina.datasets.models import DCATResourceSubclass
 from vitrina.resources.models import DatasetDistribution
-from vitrina.structure import VersionStatus
+from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure import spinta as adapter
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import _implied_by_index
-from vitrina.structure.models import DatasetHeader, Metadata, Model, ModelElement, Version, VersionElement
-from vitrina.structure.services import edit_element, pin_base, record_implied
+from vitrina.structure.models import (
+    DatasetHeader,
+    DistributionElement,
+    Metadata,
+    Model,
+    ModelElement,
+    Property,
+    Version,
+    VersionElement,
+)
+from vitrina.structure.services import create_draft, edit_element, pin_base, record_implied
+from vitrina.users.factories import UserFactory
 
 backfill = importlib.import_module("vitrina.structure.migrations.0035_model_element_backfill")
 flags = importlib.import_module("vitrina.structure.migrations.0054_element_flags")
@@ -439,3 +451,126 @@ def test_backfill_gives_the_model_row_its_resource_and_its_parameterized_flag():
     element = ModelElement.objects.get(pk=row.current_id)
     assert element.distribution_uuid == _distribution_uuid(version, row.uuid) != ""
     assert element.is_parameterized is True
+
+
+def _release(version: Version) -> Version:
+    Version.objects.filter(pk=version.pk).update(draft=False, major=1, minor=0, patch=0)
+    version.refresh_from_db()
+    return version
+
+
+def _legacy_model(version: Version, short: str) -> Model:
+    return Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(Model), metadata_version=version, name__endswith=f"/{short}"
+    ).object
+
+
+def _element_row_of(version: Version, uuid: str) -> VersionElement:
+    return VersionElement.objects.get(version=version, element_type=_model_type(), uuid=uuid, current_id__isnull=False)
+
+
+@pytest.mark.django_db
+def test_model_create_writes_the_model_row_beside_the_metadata_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-model-create")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_model("Person")))
+
+    form = app.get(reverse("model-create", args=[dataset.pk, version.pk])).forms["model-form"]
+    form["name"] = "Place"
+    form["title"] = "Vieta"
+    form["description"] = "Aprašymas"
+    form["source"] = "PLACE"
+    form["level"] = 3
+    form["is_parameterized"] = True
+    form.submit()
+
+    legacy = Metadata.objects.get(
+        content_type=ContentType.objects.get_for_model(Model), metadata_version=version, name__endswith="/Place"
+    )
+    row = _element_row_of(version, legacy.uuid)
+    element = row.current
+    assert row.kind == ChangeKind.MINOR
+    assert element.name == legacy.name == f"{slug}/Place"
+    assert element.source == "PLACE"
+    assert element.type == legacy.type == ""
+    assert element.level_given == 3
+    assert element.status == legacy.status.codename
+    assert element.safe_translation_getter("title", any_language=True) == "Vieta"
+    assert element.safe_translation_getter("description", any_language=True) == "Aprašymas"
+    assert element.is_parameterized is True
+    assert element.distribution_uuid == ""
+    assert element.ref == ""
+
+
+@pytest.mark.django_db
+def test_model_update_writes_the_values_key_list_and_resource_to_the_model_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-model-update")
+    dataset = _dataset(slug)
+    version = _import(
+        dataset,
+        _csv(
+            slug,
+            rows=[
+                *_model("TestModel"),
+                {"property": "prop1", "type": "integer"},
+                {"property": "prop2", "type": "integer"},
+                _resource("case"),
+            ],
+        ),
+    )
+    model = _legacy_model(version, "TestModel")
+    prop1 = Property.objects.get(model=model, metadata__name="prop1", metadata_version=version)
+    prop2 = Property.objects.get(model=model, metadata__name="prop2", metadata_version=version)
+    resource_uuid = VersionElement.objects.get(
+        version=version,
+        element_type=ContentType.objects.get_for_model(DistributionElement),
+        name="case",
+        current_id__isnull=False,
+    ).uuid
+    resource = DatasetDistribution.objects.get(metadata_version=version, element_uuid=resource_uuid)
+
+    form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "TestModel"])).forms["model-form"]
+    form["name"] = "UpdatedModel"
+    form["title"] = "Atnaujintas"
+    form["ref"].force_value([prop2.pk, prop1.pk])
+    form["distribution"] = str(resource.pk)
+    form["is_parameterized"] = True
+    form.submit()
+
+    legacy = model.metadata.get()
+    row = _element_row_of(version, legacy.uuid)
+    element = row.current
+    assert element.name == legacy.name == f"{slug}/UpdatedModel"
+    assert element.safe_translation_getter("title", any_language=True) == "Atnaujintas"
+    assert element.ref == legacy.ref == "prop2, prop1"
+    assert element.distribution_uuid == resource_uuid
+    assert element.is_parameterized is True
+
+
+@pytest.mark.django_db
+def test_model_update_forks_only_the_edited_model(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-model-fork")
+    dataset = _dataset(slug)
+    rows = _csv(slug, rows=[*_model("Person", title="Asmuo"), *_model("Place", title="Vieta")])
+    released = _release(_import(dataset, rows))
+    draft = create_draft(dataset)
+    _import(dataset, rows, draft)  # the draft's legacy rows: the update view reads them
+    person_uuid = _legacy_model(draft, "Person").metadata.get().uuid
+    place_uuid = _legacy_model(draft, "Place").metadata.get().uuid
+    person_before = _element_row_of(released, person_uuid).current_id
+    place_before = _element_row_of(released, place_uuid).current_id
+
+    form = app.get(reverse("model-update", args=[dataset.pk, draft.pk, "Person"])).forms["model-form"]
+    form["title"] = "Asmuo keičiamas"
+    form.submit()
+
+    person = _element_row_of(draft, person_uuid)
+    assert person.current_id != person_before
+    assert person.current.safe_translation_getter("title", any_language=True) == "Asmuo keičiamas"
+    assert person.kind == ChangeKind.PATCH
+    assert "title" in person.change
+    assert _element_row_of(draft, place_uuid).current_id == place_before
+    assert _element_row_of(released, person_uuid).current_id == person_before

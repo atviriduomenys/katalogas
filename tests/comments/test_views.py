@@ -194,7 +194,7 @@ def test_reply_for_reply(app: DjangoTestApp):
     assert new_reply.body == "Test reply"
 
 
-@pytest.mark.xfail(strict=True, reason="comments come back with 35-1-13 (D-002)")
+@pytest.mark.xfail(strict=True, reason="comment form and register-request of element pages are not built yet (D-056, D-057)")
 @pytest.mark.django_db
 def test_model_comment_with_register_request(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
@@ -246,7 +246,7 @@ def test_model_comment_with_register_request(app: DjangoTestApp):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="comments come back with 35-1-13 (D-002)")
+@pytest.mark.xfail(strict=True, reason="comment form and register-request of element pages are not built yet (D-056, D-057)")
 @pytest.mark.django_db
 def test_property_comment_with_register_request(app: DjangoTestApp):
     user = UserFactory()
@@ -1195,7 +1195,7 @@ def test_comment_on_unapproved_project(app: DjangoTestApp):
     assert resp.status_code == 403
 
 
-@pytest.mark.xfail(strict=True, reason="comments come back with 35-1-13 (D-002)")
+@pytest.mark.xfail(strict=True, reason="USER comments of a legacy base are not listed on element pages yet (D-056, D-057)")
 @pytest.mark.django_db
 def test_model_comments_exported_together_with_base_model_comments(app: DjangoTestApp):
     user = UserFactory(is_superuser=True)

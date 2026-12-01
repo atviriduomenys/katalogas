@@ -556,7 +556,7 @@ def test_structure_with_existing_structure(app: DjangoTestApp):
     structure.dataset.save()
     metadata_version = create_structure_objects(structure, metadata_version)
     assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 7
-    assert Metadata.objects.get(uuid="2").name == "datasets/gov/ivpk/adp2"
+    assert VersionElement.objects.get(version=metadata_version, uuid="2").current.name == "datasets/gov/ivpk/adp2"
     assert Metadata.objects.get(uuid="3").name == "datasets/gov/ivpk/adp2/CountryUpdated"
     assert Metadata.objects.get(uuid="4").type == "string"
     assert Metadata.objects.filter(uuid="1").count() == 0
@@ -2721,15 +2721,14 @@ def test_structure_export_after_changing_dataset_title_and_description(app: Djan
     WhitelistedCodeNameFactory(organization=representative.content_object, code_name="dataset/org/test/")
     version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
 
+    metadata_pks = set(structure.dataset.metadata.values_list("pk", flat=True))
     form = app.get(reverse("dataset-change", kwargs={"pk": structure.dataset.pk})).forms["dataset-form"]
     form["title"] = "Edited title"
     form["description"] = "Edited description"
     form["name"] = structure.dataset.organization.name + "edited_dataset"
     resp = form.submit()
     assert resp.url == reverse("dataset-detail", kwargs={"pk": structure.dataset.pk})
-    assert structure.dataset.metadata.filter(metadata_version=version).count() == 1
-    assert structure.dataset.metadata.first().title == "Edited title"
-    assert structure.dataset.metadata.first().description == "Edited description"
+    assert set(structure.dataset.metadata.values_list("pk", flat=True)) == metadata_pks
 
     build_manifest(version)  # the post-processing job runs after the change (spec 6.5)
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))

@@ -1231,8 +1231,6 @@ class TestDatasetUpdateView:
         assert Version.objects.get_for_object(dataset).count() == 1
         assert Version.objects.get_for_object(dataset).first().revision.comment == revision_comment.to_json()
         assert dataset.metadata.count() == 1
-        assert dataset.metadata.first().title == "Edited title"
-        assert dataset.metadata.first().description == "edited dataset description"
         assert dataset.get_parent() == parent_dataset
 
     def test_change_form_writes_no_metadata_row_for_the_dataset(self, app: DjangoTestApp):
@@ -1858,9 +1856,9 @@ class TestDatasetCreateView:
         added_dataset = added_datasets.first()
         assert Version.objects.get_for_object(added_dataset).count() == 1
         assert Version.objects.get_for_object(added_dataset).first().revision.comment == revision_comment.to_json()
-        assert added_dataset.metadata.count() == 1
-        assert added_dataset.metadata.first().title == "Added title"
-        assert added_dataset.metadata.first().description == "Added new dataset description"
+        assert added_dataset.metadata.count() == 0
+        assert header_element(added_dataset.latest_version()).title == "Added title"
+        assert header_element(added_dataset.latest_version()).description == "Added new dataset description"
         assert added_dataset.get_parent() == parent_dataset
         assert added_dataset.uuid is not None
 
@@ -2050,7 +2048,7 @@ class TestDatasetCreateView:
         form.submit()
 
         dataset = Dataset.objects.filter(translations__title="Test header dataset").first()
-        header = header_element(dataset.metadata.get().metadata_version)
+        header = header_element(dataset.latest_version())
         assert header is not None
         assert header.name == dataset.name != ""
         assert header.title == "Test header dataset"

@@ -230,7 +230,7 @@ class TestDcatDatasetCreateView:
         form.submit()
 
         dataset = Dataset.objects.filter(translations__title="Dataset Header Test").first()
-        header = header_element(dataset.metadata.get().metadata_version)
+        header = header_element(dataset.latest_version())
         assert header is not None
         assert header.name == dataset.name != ""
         assert header.title == "Dataset Header Test"
@@ -328,7 +328,7 @@ class TestDcatDatasetCreateView:
         assert dataset.languages.filter(pk=language.pk).exists()
         assert dataset.category.filter(pk=category.pk).exists()
         assert Identifier.objects.filter(resource=dataset, notation="5678").exists()
-        assert Metadata.objects.get(dataset=dataset).name == f"{org.name}isallfields"
+        assert dataset.name == f"{org.name}isallfields"
         assert Version.objects.filter(dataset=dataset).count() == 1
 
     def test_post_service_saves_all_fields(self, app: DjangoTestApp):
@@ -461,7 +461,7 @@ class TestDcatDatasetCreateView:
         assert dataset.dataset_type == dataset_type
         assert dataset.was_generated_by.filter(title=activity.title).exists()
         assert dataset.category.filter(pk=category.pk).exists()
-        assert Metadata.objects.get(dataset=dataset).name == f"{org.name}datasetallfields"
+        assert dataset.name == f"{org.name}datasetallfields"
         assert DatasetQualifiedRelation.objects.filter(dataset=dataset, url="https://example.com/relation").exists()
         assert dataset.version_notes == "Initial version"
         assert DatasetAttribution.objects.filter(
@@ -673,7 +673,7 @@ class TestDcatDatasetCreateView:
         assert dataset.is_public_service_status == status_concept
         assert dataset.spatial_coverages.filter(pk=spatial_coverage.pk).exists()
         assert Identifier.objects.filter(resource=dataset, notation="paslauga_1", scheme_agency=pasis_agency).exists()
-        assert Metadata.objects.get(dataset=dataset).name == f"{org.name}/myis/paslauga_1"
+        assert dataset.name == f"{org.name}/myis/paslauga_1"
 
 
 class TestDcatDatasetUpdateView:
@@ -1238,7 +1238,7 @@ class TestDcatDatasetUpdateView:
             dataset=dataset, attribution=creator_attribution, organization=creator_org
         ).exists()
 
-    def test_post_updates_metadata_title_and_name(self, app: DjangoTestApp):
+    def test_post_updates_title_and_name(self, app: DjangoTestApp):
         org = OrganizationFactory()
         subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.INFORMATION_SYSTEM)
         importance_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_IMPORTANCE_SCHEMA_URI)
@@ -1277,11 +1277,10 @@ class TestDcatDatasetUpdateView:
         form["information_system_assessment_url"] = "https://example.com/assessment"
         form.submit()
 
-        metadata = Metadata.objects.get(dataset=dataset)
-        assert metadata.title == "New Title"
-        assert metadata.description == "New description"
-        assert metadata.name == f"{org.name}newname"
-        assert metadata.draft is True
+        dataset.refresh_from_db()
+        assert dataset.title == "New Title"
+        assert dataset.description == "New description"
+        assert dataset.name == f"{org.name}newname"
 
     def test_post_writes_no_metadata_row_for_the_dataset(self, app: DjangoTestApp):
         org = OrganizationFactory()

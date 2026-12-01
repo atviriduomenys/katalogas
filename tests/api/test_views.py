@@ -575,8 +575,7 @@ def test_create_dataset_writes_the_dataset_header(app: DjangoTestApp):
     app.post(reverse("api-dataset"), {"title": "Test dataset", "description": "Test dataset"})
 
     dataset = Dataset.objects.exclude(id=1).get()
-    draft = dataset.metadata.get().metadata_version
-    header = header_element(draft)
+    header = header_element(dataset.latest_version())
     assert header is not None
     assert header.name == dataset.name != ""
     assert header.title == dataset.title == "Test dataset"
@@ -652,22 +651,19 @@ def test_create_dataset(app: DjangoTestApp):
 
     assert dataset_objects.count() == 1
     dataset = dataset_objects.first()
-    dataset_metadata = dataset.metadata.first()
     assert dataset.language == "en lt"
     assert list(dataset.tags.all()) == ["tag1", "tag2"]
     assert dataset.frequency == frequency
     assert list(dataset.category.all()) == [category]
     assert dataset.organization == organization
     assert Version.objects.get_for_object(dataset).count() == 1
-    assert dataset_metadata.metadata_version.status == VersionStatus.DRAFT
-    assert dataset_metadata.title == "Test dataset"
-    assert dataset_metadata.description == "Test dataset"
-    assert dataset_metadata.version == 1
-    assert dataset_metadata.object_id == dataset.pk
+    assert dataset.latest_version().status == VersionStatus.DRAFT
+    assert header_element(dataset.latest_version()).title == "Test dataset"
+    assert header_element(dataset.latest_version()).description == "Test dataset"
     version = Version.objects.get_for_object(dataset).select_related("revision").first()
     assert version.revision.comment == revision_comment.to_json()
     assert version.revision.user == representative.user
-    assert dataset.metadata.count() == 1
+    assert dataset.metadata.count() == 0
     assert res.json == {
         "created": timezone.localtime(dataset.created).isoformat(),
         "id": str(dataset.pk),

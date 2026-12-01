@@ -1,6 +1,7 @@
 """The catalogue name is the `Dataset.name` column (D-064, spec 6.9).
 
-Until 35-1-15 every writer sets the column and the dataset's first `Metadata` row name to the same value.
+Until 35-1-15 every writer sets the column and the dataset's first `Metadata` row name to the same value. From 35-1-15 the
+writers set the column only, and no dataset `Metadata` row is written.
 """
 
 import importlib
@@ -46,6 +47,10 @@ def _assert_column_is_first_metadata_name(dataset: Dataset, expected: str) -> No
     assert _column(dataset) == _first_metadata_name(dataset) == expected
 
 
+def _assert_column_is(dataset: Dataset, expected: str) -> None:
+    assert _column(dataset) == expected
+
+
 def test_import_leaves_the_column_equal_to_the_first_metadata_name():
     name = _name("columnimport")
     dataset = _dataset(name)
@@ -55,7 +60,7 @@ def test_import_leaves_the_column_equal_to_the_first_metadata_name():
     _assert_column_is_first_metadata_name(dataset, name)
 
 
-def test_catalogue_edit_sets_the_column_and_the_first_metadata_name(app: DjangoTestApp):
+def test_catalogue_edit_sets_the_column(app: DjangoTestApp):
     org = OrganizationFactory()
     dataset = DatasetFactory(organization=org)
     app.set_user(UserFactory(is_staff=True))
@@ -65,10 +70,10 @@ def test_catalogue_edit_sets_the_column_and_the_first_metadata_name(app: DjangoT
     form["name"] = f"{org.name}columnedit"
     form.submit()
 
-    _assert_column_is_first_metadata_name(dataset, f"{org.name}columnedit")
+    _assert_column_is(dataset, f"{org.name}columnedit")
 
 
-def test_ui_create_sets_the_column_and_the_first_metadata_name(app: DjangoTestApp):
+def test_ui_create_sets_the_column(app: DjangoTestApp):
     FrequencyFactory(is_default=True)
     subclass = DCATResourceSubclassFactory()
     org = OrganizationFactory(name="data/gov/org")
@@ -81,10 +86,10 @@ def test_ui_create_sets_the_column_and_the_first_metadata_name(app: DjangoTestAp
     form.submit()
 
     dataset = Dataset.objects.filter(translations__title="Column UI title").distinct().get()
-    _assert_column_is_first_metadata_name(dataset, "data/gov/org/columnui")
+    _assert_column_is(dataset, "data/gov/org/columnui")
 
 
-def test_api_create_sets_the_column_and_the_first_metadata_name(app: DjangoTestApp):
+def test_api_create_sets_the_column(app: DjangoTestApp):
     organization = OrganizationFactory()
     representative = RepresentativeFactory(
         content_type=ContentType.objects.get_for_model(organization),
@@ -97,11 +102,10 @@ def test_api_create_sets_the_column_and_the_first_metadata_name(app: DjangoTestA
 
     assert response.status_code == status.HTTP_200_OK
     dataset = Dataset.objects.filter(translations__title="Column API").distinct().get()
-    assert _first_metadata_name(dataset)
-    assert _column(dataset) == _first_metadata_name(dataset) != ""
+    assert _column(dataset) != ""
 
 
-def test_dcat_create_sets_the_column_and_the_first_metadata_name(app: DjangoTestApp):
+def test_dcat_create_sets_the_column(app: DjangoTestApp):
     org = OrganizationFactory()
     subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.DATASET)
     frequency = FrequencyFactory()
@@ -118,10 +122,10 @@ def test_dcat_create_sets_the_column_and_the_first_metadata_name(app: DjangoTest
     form.submit()
 
     dataset = Dataset.objects.filter(translations__title="Column DCAT").distinct().get()
-    _assert_column_is_first_metadata_name(dataset, f"{org.name}columndcat")
+    _assert_column_is(dataset, f"{org.name}columndcat")
 
 
-def test_dcat_edit_sets_the_column_and_the_first_metadata_name(app: DjangoTestApp):
+def test_dcat_edit_sets_the_column(app: DjangoTestApp):
     org = OrganizationFactory()
     subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.INFORMATION_SYSTEM)
     importance = ConceptFactory(
@@ -158,7 +162,7 @@ def test_dcat_edit_sets_the_column_and_the_first_metadata_name(app: DjangoTestAp
     form["information_system_assessment_url"] = "https://example.com/assessment"
     form.submit()
 
-    _assert_column_is_first_metadata_name(dataset, f"{org.name}columnedit")
+    _assert_column_is(dataset, f"{org.name}columnedit")
 
 
 def test_backfill_copies_the_first_metadata_name_of_each_dataset():

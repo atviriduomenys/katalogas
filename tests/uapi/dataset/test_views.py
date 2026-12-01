@@ -62,11 +62,11 @@ class TestCreate:
         assert response.status_code == status.HTTP_201_CREATED
 
         dataset = Dataset.objects.filter(
-            metadata__name=data["name"],
+            name=data["name"],
             access_rights=Dataset.NON_PUBLIC,
             organization=organization,
         ).first()
-        assert Metadata.objects.filter(dataset=dataset).count() == 1
+        assert Metadata.objects.filter(dataset=dataset).count() == 0
         assert dataset
         assert dataset.path is not None
         assert dataset.is_child_of(dataset_parent) is True  # Parent is set.
@@ -199,8 +199,9 @@ class TestCreate:
 
         assert response.status_code == status.HTTP_201_CREATED
         dataset = Dataset.objects.get(pk=response.json["id"])
-        draft = dataset.metadata.get().metadata_version
+        draft = dataset.latest_version()
         assert draft is not None and draft.draft
+        assert not Metadata.objects.filter(dataset=dataset).exists()
         assert Version.objects.filter(dataset=dataset).count() == 1
         header = header_element(draft)
         assert header is not None
@@ -268,11 +269,11 @@ class TestCreate:
         assert response.status_code == status.HTTP_201_CREATED
 
         dataset = Dataset.objects.filter(
-            metadata__name=data["name"],
+            name=data["name"],
             access_rights=Dataset.NON_PUBLIC,
             organization=organization,
         ).first()
-        assert Metadata.objects.filter(dataset=dataset).count() == 1
+        assert Metadata.objects.filter(dataset=dataset).count() == 0
         assert dataset
         assert response.json == {
             "@context": "",
@@ -1188,8 +1189,11 @@ class TestActionGetDatasetStructure:
         assert response.headers["Content-Type"] == "text/csv"
         name = dataset.organization.name
         metadata_to_id_map = dict(Metadata.objects.filter(metadata_version=version).values_list("name", "uuid"))
+        header_uuid = VersionElement.objects.get(
+            version=version, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
+        ).uuid
         expected_csv = f"""id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description
-{metadata_to_id_map[f"{name}test/dataset"]},{name}test/dataset,,,,,,,,,,,,,,,,,,Title of the Dataset,Description of the Dataset.
+{header_uuid},{name}test/dataset,,,,,,,,,,,,,,,,,,Title of the Dataset,Description of the Dataset.
 {metadata_to_id_map["users"]},,users,,,,dask/json,,/path,,,,,,,,,,,users,
 {metadata_to_id_map[f"{name}test/dataset/User"]},,,,User,,,id,users,,,,,4,completed,package,open,,,Pavadinimas,
 {metadata_to_id_map["id"]},,,,,id,integer,,id,,,,,,develop,,,,,,

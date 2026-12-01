@@ -96,6 +96,11 @@ def _implied(version: Version) -> dict:
     return _header_row(version).implied
 
 
+def _dataset_metadata_pks(dataset: Dataset) -> set[int]:
+    rows = Metadata.objects.filter(content_type=ContentType.objects.get_for_model(Dataset), object_id=dataset.pk)
+    return set(rows.values_list("pk", flat=True))
+
+
 def _translations(header: DatasetHeader) -> dict[str, dict[str, str]]:
     rows = header.translations.all()
     return {
@@ -105,19 +110,18 @@ def _translations(header: DatasetHeader) -> dict[str, dict[str, str]]:
 
 
 @pytest.mark.django_db
-def test_import_writes_one_metadata_row_and_one_header_row_with_the_same_identity():
+def test_import_writes_one_header_row_and_no_metadata_row_for_the_dataset():
     dataset = _dataset(_name("dual"))
+    before = _dataset_metadata_pks(dataset)
     version = _import(dataset, _csv(_name("dual"), level="4"))
 
-    meta = Metadata.objects.get(content_type=ContentType.objects.get_for_model(Dataset), object_id=dataset.pk)
     row = _header_row(version)
     header = row.current
-    assert Metadata.objects.filter(metadata_version=version, object_id=dataset.pk).count() == 1
-    assert header.uuid == meta.uuid
-    assert header.name == meta.name == _name("dual")
-    assert row.uuid == meta.uuid
+    assert _dataset_metadata_pks(dataset) - before == set()
+    assert header.uuid == row.uuid
+    assert header.name == _name("dual")
     assert row.previous_id is None and row.kind == "MINOR" and row.origin_id == version.pk
-    assert header.level == 4 == meta.level_given
+    assert header.level == 4
 
 
 @pytest.mark.django_db
@@ -244,15 +248,12 @@ def test_a_catalogue_edit_leaves_a_published_version_header_unchanged():
 @pytest.mark.django_db
 def test_the_status_visibility_and_eli_cells_are_stored_in_the_header_and_not_in_metadata():
     dataset = _dataset(_name("cells"))
+    before = _dataset_metadata_pks(dataset)
     version = _import(dataset, _csv(_name("cells"), status="develop", visibility="public", eli="https://a.example/law"))
 
-    meta = Metadata.objects.get(
-        metadata_version=version, content_type=ContentType.objects.get_for_model(Dataset), object_id=dataset.pk
-    )
     header = _header(version)
     assert (header.status, header.visibility, header.eli) == ("develop", "public", "https://a.example/law")
-    # The Metadata write is unchanged: the dataset's eli is not written there (spec 6.9).
-    assert meta.eli == ""
+    assert _dataset_metadata_pks(dataset) - before == set()
 
 
 @pytest.mark.django_db

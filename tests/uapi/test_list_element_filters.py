@@ -9,6 +9,7 @@ from django.contrib.contenttypes.models import ContentType
 from django_webtest import DjangoTestApp
 from rest_framework import status
 
+from tests.structure.helpers import metadata_of
 from tests.structure.helpers import add_distribution_element, add_header_element
 from tests.uapi.conftest import _build_reverse_uapi_url
 from vitrina.datasets.models import Dataset
@@ -48,7 +49,7 @@ def test_dataset_is_listed_by_its_current_header_row_without_a_metadata_row(
     from vitrina.datasets.factories import DatasetFactory
 
     dataset = DatasetFactory(organization=organization)
-    dataset.metadata.all().delete()
+    metadata_of(dataset).all().delete()
     version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
     add_header_element(version, "test/dataset")
 

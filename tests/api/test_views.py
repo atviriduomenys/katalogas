@@ -11,6 +11,7 @@ from django.utils import timezone
 from django_webtest import DjangoTestApp
 from reversion.models import Version
 
+from tests.structure.helpers import metadata_of
 from vitrina.structure import VersionStatus
 from vitrina.structure.element_reads import header_element
 from vitrina.structure.factories import get_or_create_root_draft
@@ -663,7 +664,7 @@ def test_create_dataset(app: DjangoTestApp):
     version = Version.objects.get_for_object(dataset).select_related("revision").first()
     assert version.revision.comment == revision_comment.to_json()
     assert version.revision.user == representative.user
-    assert dataset.metadata.count() == 0
+    assert metadata_of(dataset).count() == 0
     assert res.json == {
         "created": timezone.localtime(dataset.created).isoformat(),
         "id": str(dataset.pk),

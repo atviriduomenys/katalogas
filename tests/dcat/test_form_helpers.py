@@ -1,6 +1,7 @@
 import pytest
 from django.utils.translation import override as translation_override
 
+from tests.structure.helpers import metadata_of
 from vitrina.classifiers.factories import FormFieldTextFactory
 from vitrina.classifiers.models import FormFieldText
 from vitrina.datasets.factories import DatasetFactory
@@ -34,7 +35,7 @@ class TestGetAvailableDcatNamePrefixes:
     def test_returns_org_prefix_and_whitelist_when_parent_has_no_name(self):
         organization = OrganizationFactory()
         parent = DatasetFactory()
-        parent.metadata.all().delete()
+        metadata_of(parent).all().delete()
 
         result = get_available_dcat_name_prefixes(parent, organization)
 

@@ -5,6 +5,7 @@ from django_webtest import DjangoTestApp
 from unittest.mock import patch
 
 from vitrina import settings
+from tests.structure.helpers import metadata_of
 from vitrina.classifiers.factories import ApplicableLegislationFactory
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
@@ -91,7 +92,7 @@ def test_change_form_correct_login(app: DjangoTestApp, is_versioned: bool):
     assert resp.url == expected_url
     assert resource.title == "Edited title"
     assert resource.description == "edited resource description"
-    assert resource.metadata.count() == expected_metadata_rows
+    assert metadata_of(resource).count() == expected_metadata_rows
     assert resource.name.startswith("resource")
     assert resource.title == "Edited title"
     assert resource.description == "edited resource description"
@@ -141,7 +142,7 @@ def test_add_form_correct_login(app: DjangoTestApp):
     resp = form.submit()
     assert resp.status_code == 302
     assert DatasetDistribution.objects.filter().count() == 1
-    assert DatasetDistribution.objects.first().metadata.count() == 0
+    assert metadata_of(DatasetDistribution.objects.first()).count() == 0
     assert DatasetDistribution.objects.first().name == "resource1"
     assert DatasetDistribution.objects.first().title == "Added title"
     assert DatasetDistribution.objects.first().description == "Added new resource description"
@@ -405,7 +406,7 @@ def test_create_resource_without_name(app: DjangoTestApp):
     new_resource = DatasetDistribution.objects.exclude(pk=resource.pk)
     assert resp.url == new_resource.first().get_absolute_url()
     assert new_resource.count() == 1
-    assert new_resource.first().metadata.count() == 0
+    assert metadata_of(new_resource.first()).count() == 0
     assert new_resource.first().name == f"resource{int(resource_name_number) + 1}"
 
 
@@ -491,7 +492,7 @@ def test_distribution_detail_with_non_public_dataset_with_access(app: DjangoTest
 @pytest.mark.django_db
 def test_distribution_detail_dynamic_resource_json(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
-    metadata_version = dataset.metadata.first().metadata_version
+    metadata_version = metadata_of(dataset).first().metadata_version
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
     add_model_element(metadata_version, "TestModel")
 
@@ -512,7 +513,7 @@ def test_distribution_detail_dynamic_resource_json(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_distribution_detail_dynamic_resource_jsonl(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
-    metadata_version = dataset.metadata.first().metadata_version
+    metadata_version = metadata_of(dataset).first().metadata_version
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
     add_model_element(metadata_version, "TestModel")
 
@@ -533,7 +534,7 @@ def test_distribution_detail_dynamic_resource_jsonl(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_distribution_detail_dynamic_resource_csv(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
-    metadata_version = dataset.metadata.first().metadata_version
+    metadata_version = metadata_of(dataset).first().metadata_version
     resource = DatasetDistributionFactory(uapi_format=True)
     add_model_element(metadata_version, "TestModel")
 
@@ -554,7 +555,7 @@ def test_distribution_detail_dynamic_resource_csv(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_distribution_detail_dynamic_resource_json_multiple_models(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
-    metadata_version = dataset.metadata.first().metadata_version
+    metadata_version = metadata_of(dataset).first().metadata_version
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
     add_model_element(metadata_version, "TestModel")
     add_model_element(metadata_version, "TestModel2")
@@ -581,7 +582,7 @@ def test_distribution_detail_dynamic_resource_json_multiple_models(app: DjangoTe
 @pytest.mark.django_db
 def test_distribution_detail_dynamic_resource_jsonl_multiple_models(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
-    metadata_version = dataset.metadata.first().metadata_version
+    metadata_version = metadata_of(dataset).first().metadata_version
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
     add_model_element(metadata_version, "TestModel")
     add_model_element(metadata_version, "TestModel2")
@@ -608,7 +609,7 @@ def test_distribution_detail_dynamic_resource_jsonl_multiple_models(app: DjangoT
 @pytest.mark.django_db
 def test_distribution_detail_dynamic_resource_csv_multiple_models(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
-    metadata_version = dataset.metadata.first().metadata_version
+    metadata_version = metadata_of(dataset).first().metadata_version
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
     add_model_element(metadata_version, "TestModel")
     add_model_element(metadata_version, "TestModel2")
@@ -821,7 +822,7 @@ def test_create_distribution_with_free_text_access_url(app: DjangoTestApp):
 def test_distribution_detail_dynamic_resource_rdf(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True)
     resource = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
-    metadata_version = dataset.metadata.first().metadata_version
+    metadata_version = metadata_of(dataset).first().metadata_version
     add_model_element(metadata_version, "TestModel")
     user = UserFactory(is_staff=True)
     app.set_user(user)

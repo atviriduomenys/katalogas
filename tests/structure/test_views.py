@@ -23,6 +23,7 @@ from pygments.styles import get_style_by_name
 from reversion import create_revision
 from reversion.models import Version
 
+from tests.structure.helpers import metadata_of
 from tests.structure.helpers import add_distribution_element, import_structure
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_forms import PLAIN_ITEM, UPDATE_ITEM, _enum_import, _routed, _uuid_of
@@ -1573,7 +1574,7 @@ def test_model_create(app: DjangoTestApp):
     app.set_user(user)
 
     dataset = DatasetFactory(metadata="test/dataset")
-    version = dataset.metadata.first().metadata_version
+    version = metadata_of(dataset).first().metadata_version
     model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
     prefix = PrefixElement.objects.create(uuid="dcat-prefix", name="dcat", uri="http://www.w3.org/ns/dcat#")
     add_element(version, prefix, "dcat-prefix")
@@ -1623,7 +1624,7 @@ def test_model_create(app: DjangoTestApp):
 
     new_model = dataset.model_set.exclude(pk=model.pk).first()
     assert resp.url == new_model.get_absolute_url()
-    assert new_model.metadata.count() == 0  # no `Metadata` row for a model (35-1-16)
+    assert metadata_of(new_model).count() == 0  # no `Metadata` row for a model (35-1-16)
     assert new_model.metadata_version == version
     element = VersionElement.objects.get(version=version, uuid=new_model.element_uuid, current_id__isnull=False).current
     assert element.name == "test/dataset/Model"
@@ -1636,7 +1637,7 @@ def test_model_create(app: DjangoTestApp):
     assert new_model.base.model == model
     assert new_model.base.property_list.count() == 1
     assert new_model.base.property_list.first().property == prop
-    assert new_model.base.metadata.count() == 0  # no `Metadata` row for a base (35-1-17 unit 03)
+    assert metadata_of(new_model.base).count() == 0  # no `Metadata` row for a base (35-1-17 unit 03)
     base_row = VersionElement.objects.get(version=version, uuid=new_model.base.element_uuid, current_id__isnull=False)
     assert base_row.current.name == "test/dataset/TestModel"
     assert base_row.current.level_given == 4
@@ -1680,13 +1681,13 @@ def test_model_update(app: DjangoTestApp):
     resp = form.submit()
     model.refresh_from_db()
     assert resp.url == model.get_absolute_url()
-    assert model.metadata.count() == 0  # no `Metadata` row for a model (35-1-16)
+    assert metadata_of(model).count() == 0  # no `Metadata` row for a model (35-1-16)
     element = VersionElement.objects.get(version=version, uuid=model.element_uuid, current_id__isnull=False).current
     assert element.name == "test/dataset/UpdatedModel"
     assert element.prepare == "sort(prop1)"
 
     assert model.base.model == base_model
-    assert model.base.metadata.count() == 0  # no `Metadata` row for a base (35-1-17 unit 03)
+    assert metadata_of(model.base).count() == 0  # no `Metadata` row for a base (35-1-17 unit 03)
     base_row = VersionElement.objects.get(version=version, uuid=model.base.element_uuid, current_id__isnull=False)
     assert base_row.current.name == "test/dataset/BaseModel"
     assert base_row.current.ref == ""
@@ -3162,7 +3163,7 @@ def test_manifest_export_openapi(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
+    version = import_structure(structure, metadata_of(structure.dataset).first().metadata_version)
     version.external_version = "1.0.0"
     version.save()
 
@@ -3228,7 +3229,7 @@ def test_manifest_export_openapi_with_dependent_models(app: DjangoTestApp):
     )
     city_structure.dataset.current_structure = city_structure
     city_structure.dataset.save()
-    import_structure(city_structure, city_structure.dataset.metadata.first().metadata_version)
+    import_structure(city_structure, metadata_of(city_structure.dataset).first().metadata_version)
 
     main_manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -3245,7 +3246,7 @@ def test_manifest_export_openapi_with_dependent_models(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
+    version = import_structure(structure, metadata_of(structure.dataset).first().metadata_version)
 
     ct = ContentType.objects.get_for_model(structure.dataset)
     representative = RepresentativeFactory(
@@ -3321,7 +3322,7 @@ def test_manifest_export_openapi_with_scopes(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
+    version = import_structure(structure, metadata_of(structure.dataset).first().metadata_version)
 
     ct = ContentType.objects.get_for_model(structure.dataset)
     representative = RepresentativeFactory(content_type=ct, object_id=structure.dataset.pk)
@@ -3361,7 +3362,7 @@ def test_manifest_export_openapi_empty_visibility_is_public(app: DjangoTestApp):
     )
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
+    version = import_structure(structure, metadata_of(structure.dataset).first().metadata_version)
 
     ct = ContentType.objects.get_for_model(structure.dataset)
     representative = RepresentativeFactory(content_type=ct, object_id=structure.dataset.pk)
@@ -3803,7 +3804,7 @@ class TestModelDelete:
         user = UserFactory(is_staff=True)
         app.set_user(user)
         dataset = DatasetFactory()
-        metadata_version = dataset.metadata.first().metadata_version
+        metadata_version = metadata_of(dataset).first().metadata_version
         model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         MetadataFactory(
             uuid="m-1",
@@ -3823,7 +3824,7 @@ class TestModelDelete:
         user = UserFactory(is_staff=False)
         app.set_user(user)
         dataset = DatasetFactory()
-        metadata_version = dataset.metadata.first().metadata_version
+        metadata_version = metadata_of(dataset).first().metadata_version
         model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         MetadataFactory(
             uuid="m-1",
@@ -3847,7 +3848,7 @@ class TestModelDelete:
         user = UserFactory(is_staff=False)
         app.set_user(user)
         dataset = DatasetFactory()
-        metadata_version = dataset.metadata.first().metadata_version
+        metadata_version = metadata_of(dataset).first().metadata_version
         metadata_version.status = status
         model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         MetadataFactory(
@@ -3871,7 +3872,7 @@ class TestModelDelete:
         user = UserFactory(is_staff=True)
         app.set_user(user)
         dataset = DatasetFactory()
-        metadata_version = dataset.metadata.first().metadata_version
+        metadata_version = metadata_of(dataset).first().metadata_version
         mirror_legacy_structure(metadata_version)
         resp = app.post(
             reverse("model-delete", args=[dataset.pk, metadata_version.pk, "NonExistent"]), expect_errors=True
@@ -3880,7 +3881,7 @@ class TestModelDelete:
 
     def test_requires_login(self, app: DjangoTestApp):
         dataset = DatasetFactory()
-        metadata_version = dataset.metadata.first().metadata_version
+        metadata_version = metadata_of(dataset).first().metadata_version
         model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         MetadataFactory(
             uuid="m-1",
@@ -3896,11 +3897,11 @@ class TestModelDelete:
         assert resp.status_code == 302  # redirect to login
         assert Model.objects.filter(pk=model.pk).exists()
 
-    def test_deletes_related_metadata(self, app: DjangoTestApp):
+    def test_delete_leaves_the_metadata_row_of_the_model(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
         dataset = DatasetFactory()
-        metadata_version = dataset.metadata.first().metadata_version
+        metadata_version = metadata_of(dataset).first().metadata_version
         model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         metadata = MetadataFactory(
             uuid="m-1",
@@ -3915,13 +3916,14 @@ class TestModelDelete:
         app.post(reverse("model-delete", args=[dataset.pk, metadata_version.pk, "TestModel"]))
 
         assert not Model.objects.filter(pk=model.pk).exists()
-        assert not Metadata.objects.filter(pk=metadata.pk).exists()
+        # No `GenericRelation` (spec 6.9, D-080): the delete no longer removes the row, and nothing reads it.
+        assert Metadata.objects.filter(pk=metadata.pk).exists()
 
     def test_get_method_not_allowed(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
         app.set_user(user)
         dataset = DatasetFactory()
-        metadata_version = dataset.metadata.first().metadata_version
+        metadata_version = metadata_of(dataset).first().metadata_version
         model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         MetadataFactory(
             uuid="m-1",
@@ -5237,7 +5239,7 @@ class TestModelScopeCreate:
         scope = model.model_scopes.first()
         element = _scope_element_of(version, scope)
         assert (element.ref, element.prepare) == ("test_scope", "open")
-        assert not scope.metadata.exists()
+        assert not metadata_of(scope).exists()
 
     def test_permission_denied(self, app: DjangoTestApp):
         user = UserFactory(is_staff=False)
@@ -5396,7 +5398,7 @@ class TestModelScopeUpdate:
             expect_errors=True,
         )
         assert resp.status_code == 403
-        assert scope.metadata.first().ref == "test_scope"
+        assert metadata_of(scope).first().ref == "test_scope"
 
     @pytest.mark.parametrize("status", [s for s in VersionStatus.values if s != VersionStatus.DRAFT])
     def test_non_draft_version(self, app: DjangoTestApp, status: str):
@@ -5423,7 +5425,7 @@ class TestModelScopeUpdate:
 
         assert get_resp.status_code == HTTPStatus.FOUND
         assert post_resp.status_code == HTTPStatus.FOUND
-        assert scope.metadata.first().ref == "test_scope"
+        assert metadata_of(scope).first().ref == "test_scope"
 
 
 class TestModelScopeDelete:
@@ -5442,13 +5444,13 @@ class TestModelScopeDelete:
             metadata_version=version,
         )
         scope = _scope_setup(version, model)
-        scope_metadata = scope.metadata.first()
+        scope_metadata = metadata_of(scope).first()
 
         resp = app.post(reverse("model-scope-delete", args=[dataset.pk, version.pk, "TestModel", "test_scope"]))
 
         assert resp.status_code == HTTPStatus.FOUND
         assert not ModelScope.objects.filter(pk=scope.pk).exists()
-        assert not Metadata.objects.filter(pk=scope_metadata.pk).exists()
+        assert Metadata.objects.filter(pk=scope_metadata.pk).exists()  # no `GenericRelation` (D-080): the row stays
 
     def test_permission_denied(self, app: DjangoTestApp):
         user = UserFactory(is_staff=False)

@@ -783,9 +783,6 @@ class Dataset(Resource):
     )
     # --------------------------->8-------------------------------------
 
-    metadata = GenericRelation(
-        "vitrina_structure.Metadata",
-    )
     comments = GenericRelation(
         "vitrina_comments.Comment",
     )

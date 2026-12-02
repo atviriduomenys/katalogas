@@ -2882,7 +2882,7 @@ class _ParamMixin(PermissionRequiredMixin):
 
     def _resource_url(self) -> str:
         distribution = DatasetDistribution.objects.filter(
-            dataset=self.dataset, metadata_version=self.metadata_version, metadata__uuid=self.owner_uuid
+            dataset=self.dataset, metadata_version=self.metadata_version, element_uuid=self.owner_uuid
         ).first()
         if distribution is None:
             return reverse("dataset-structure", args=[self.dataset.pk, self.metadata_version.pk])

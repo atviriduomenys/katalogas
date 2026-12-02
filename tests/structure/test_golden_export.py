@@ -76,6 +76,16 @@ GOLDEN_WHITELIST = ["datasets/gov/golden/"]
 logger = logging.getLogger(__name__)
 
 
+def _meta_of(obj, rows: QuerySet[Metadata]) -> QuerySet[Metadata]:
+    """The rows of `rows` that belong to `obj`, as the removed `GenericRelation` gave them (D-080)."""
+    return rows.filter(content_type=ContentType.objects.get_for_model(obj), object_id=obj.pk)
+
+
+def _order_key(meta: Metadata | None) -> tuple[bool, int]:
+    """Sorts by `Metadata.order` as the oracle's `order_by` did: NULL last."""
+    return (meta is None or meta.order is None, (meta.order or 0) if meta else 0)
+
+
 @pytest.fixture(autouse=True)
 def _seeded_uuids(monkeypatch):
     """Imported rows without an id get a uuid4; seed it so exported ids are byte-stable.
@@ -266,7 +276,7 @@ def _metadata_dependent_models_to_tabular(dependent_models: list, language: str 
     models = (
         Model.objects.filter(pk__in=child_model_ids)
         .select_related("dataset", "metadata_version", "base")
-        .prefetch_related("metadata", "property_list__property__metadata", "base__metadata")
+        .prefetch_related("property_list__property", "base")
     )
 
     def _pick_metadata(meta_qs: QuerySet[Metadata], version: Version | None) -> Metadata | None:
@@ -277,7 +287,7 @@ def _metadata_dependent_models_to_tabular(dependent_models: list, language: str 
     models_by_dataset: dict[int, dict] = {}
     dependent_model_ids: set[int] = set()
     for model in models:
-        meta = _pick_metadata(model.metadata.all(), model.metadata_version)
+        meta = _pick_metadata(_meta_of(model, Metadata.objects.all()), model.metadata_version)
         if not meta:
             logger.warning(
                 "Missing metadata for dependent model (model_id=%s, dataset_id=%s, metadata_version_id=%s).",
@@ -305,7 +315,7 @@ def _metadata_dependent_models_to_tabular(dependent_models: list, language: str 
             prop_list_qs = prop_list_qs.filter(metadata_version=model.metadata_version)
 
         for prop_list_item in prop_list_qs:
-            prop_meta_qs = prop_list_item.property.metadata.all()
+            prop_meta_qs = _meta_of(prop_list_item.property, Metadata.objects.all())
             if model.metadata_version is not None:
                 prop_meta_qs = prop_meta_qs.filter(metadata_version=model.metadata_version)
             if prop_meta := prop_meta_qs.first():
@@ -350,10 +360,10 @@ def _metadata_dependent_models_to_tabular(dependent_models: list, language: str 
         prop_filter = {"model": target_model, "given": True}
         if version is not None:
             prop_filter["metadata_version"] = version
-        pk_props = Property.objects.filter(**prop_filter).prefetch_related("metadata")
+        pk_props = Property.objects.filter(**prop_filter)
         pk_prop_meta_by_name = {}
         for prop in pk_props:
-            prop_meta_qs = prop.metadata.all()
+            prop_meta_qs = _meta_of(prop, Metadata.objects.all())
             if version is not None:
                 prop_meta_qs = prop_meta_qs.filter(metadata_version=version)
             if prop_meta := prop_meta_qs.first():
@@ -522,7 +532,9 @@ def _metadata_dataset_resources_to_tabular(
     model_filter = {"dataset": dataset, "distribution__isnull": False}
     if version is not None:
         distribution_filter["metadata_version"] = version
-        model_filter["metadata__metadata_version"] = version
+        model_filter["pk__in"] = Metadata.objects.filter(
+            content_type=ContentType.objects.get_for_model(Model), metadata_version=version
+        ).values("object_id")
     # The resources in the element index order, as the oracle reads them (the import writes no `Metadata` order, D-078).
     index = {
         row.uuid: row.index
@@ -548,8 +560,6 @@ def _metadata_models_to_tabular(
     property_list_filter = {}
     metadata_queryset = Metadata.objects.all()
     property_metadata_queryset = Metadata.objects.all()
-    distribution_metadata_queryset = Metadata.objects.all()
-    base_metadata_queryset = Metadata.objects.all()
 
     if version is not None:
         model_filter["metadata_version"] = version
@@ -557,25 +567,14 @@ def _metadata_models_to_tabular(
         property_list_filter["metadata_version"] = version
         metadata_queryset = metadata_queryset.filter(metadata_version=version)
         property_metadata_queryset = property_metadata_queryset.filter(metadata_version=version)
-        distribution_metadata_queryset = distribution_metadata_queryset.filter(metadata_version=version)
-        base_metadata_queryset = base_metadata_queryset.filter(metadata_version=version)
 
-    property_list_queryset = (
-        PropertyList.objects.filter(**property_list_filter)
-        .select_related("property")
-        .prefetch_related(Prefetch("property__metadata", queryset=property_metadata_queryset))
-    )
+    property_list_queryset = PropertyList.objects.filter(**property_list_filter).select_related("property")
 
-    dataset_models = (
+    dataset_models = sorted(
         Model.objects.filter(**model_filter)
         .select_related("distribution", "base")
-        .prefetch_related(
-            Prefetch("metadata", queryset=metadata_queryset.order_by("order")),
-            Prefetch("property_list", queryset=property_list_queryset),
-            Prefetch("distribution__metadata", queryset=distribution_metadata_queryset),
-            Prefetch("base__metadata", queryset=base_metadata_queryset),
-        )
-        .order_by("metadata__order")
+        .prefetch_related(Prefetch("property_list", queryset=property_list_queryset)),
+        key=lambda model: _order_key(_meta_of(model, metadata_queryset).order_by("order").first()),
     )
 
     resource = None
@@ -595,10 +594,10 @@ def _metadata_models_to_tabular(
             yield from _end_marker("base")
             base = None
 
-        if meta := model.metadata.first():
+        if meta := _meta_of(model, metadata_queryset).order_by("order").first():
             prop_names = set()
             for prop_list_item in model.property_list.all():
-                if prop_meta := prop_list_item.property.metadata.first():
+                if prop_meta := _meta_of(prop_list_item.property, property_metadata_queryset).first():
                     prop_names.add(prop_meta.name)
             yield to_row(
                 DATASET,
@@ -636,14 +635,12 @@ def _metadata_properties_to_tabular(model: Model, version: Version | None = None
         prop_filter["metadata_version"] = version
         property_metadata_queryset = property_metadata_queryset.filter(metadata_version=version)
 
-    props = (
-        Property.objects.filter(**prop_filter)
-        .prefetch_related(Prefetch("metadata", queryset=property_metadata_queryset.order_by("order")))
-        .order_by("metadata__order", "pk")
+    props_list = sorted(
+        Property.objects.filter(**prop_filter),
+        key=lambda prop: (_order_key(_meta_of(prop, property_metadata_queryset).order_by("order").first()), prop.pk),
     )
-    props_list = list(props)
     for prop in props_list:
-        if meta := prop.metadata.first():
+        if meta := _meta_of(prop, property_metadata_queryset).order_by("order").first():
             yield to_row(
                 DATASET,
                 {
@@ -681,14 +678,12 @@ def _metadata_enums_to_tabular(obj, separator: bool = False, version: Version | 
         metadata_queryset = metadata_queryset.filter(metadata_version=version)
         enum_item_filter["metadata_version"] = version
 
-    enum_item_queryset = EnumItem.objects.filter(**enum_item_filter).prefetch_related(
-        Prefetch("metadata", queryset=metadata_queryset.order_by("order"))
-    )
+    enum_item_queryset = EnumItem.objects.filter(**enum_item_filter)
     enums = Enum.objects.filter(**enum_filter).prefetch_related(Prefetch("enumitem_set", queryset=enum_item_queryset))
     for enum in enums:
         first = True
         for item in list(enum.enumitem_set.all()):
-            if meta := item.metadata.first():
+            if meta := _meta_of(item, metadata_queryset).order_by("order").first():
                 yield to_row(
                     DATASET,
                     {
@@ -725,16 +720,14 @@ def _metadata_params_to_tabular(obj, separator: bool = False, version: Version |
         metadata_queryset = metadata_queryset.filter(metadata_version=version)
         param_item_filter["metadata_version"] = version
 
-    param_item_queryset = ParamItem.objects.filter(**param_item_filter).prefetch_related(
-        Prefetch("metadata", queryset=metadata_queryset.order_by("order"))
-    )
+    param_item_queryset = ParamItem.objects.filter(**param_item_filter)
     params = Param.objects.filter(**param_filter).prefetch_related(
         Prefetch("paramitem_set", queryset=param_item_queryset)
     )
     for param in params:
         first = True
         for item in list(param.paramitem_set.all()):
-            if meta := item.metadata.first():
+            if meta := _meta_of(item, metadata_queryset).order_by("order").first():
                 yield to_row(
                     DATASET,
                     {
@@ -762,7 +755,10 @@ def _metadata_prop_ref_to_tabular(prop: Property, meta: Metadata) -> str:
     ref = meta.ref
     if meta.type == "ref":
         ref_model = _to_relative_model_name(meta.ref, meta.dataset)
-        ref_props = prop.property_list.values_list("property__metadata__name", flat=True)
+        property_pks = prop.property_list.values_list("property_id", flat=True)
+        ref_props = Metadata.objects.filter(
+            content_type=ContentType.objects.get_for_model(Property), object_id__in=property_pks
+        ).values_list("name", flat=True)
         if ref_props:
             ref_props = ", ".join(ref_props)
             ref = f"{ref_model}[{ref_props}]"

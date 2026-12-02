@@ -8,6 +8,7 @@ import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 
+from tests.structure.helpers import metadata_of
 from vitrina.classifiers.factories import StatusFactory
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import VersionStatus
@@ -182,5 +183,5 @@ def mirror_legacy_structure(version) -> None:
     for metadata in Metadata.objects.filter(
         metadata_version=version, content_type=ContentType.objects.get_for_model(Property)
     ):
-        model_metadata = metadata.object.model.metadata.first()
+        model_metadata = metadata_of(metadata.object.model).first()
         add_property(version, str(metadata.uuid), str(model_metadata.uuid), metadata.name, type=metadata.type)

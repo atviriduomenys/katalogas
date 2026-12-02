@@ -14,6 +14,7 @@ from reversion.models import Version
 from webtest import Upload
 from unittest.mock import patch
 
+from tests.structure.helpers import metadata_of
 from vitrina.catalogs.factories import CatalogFactory
 from vitrina.classifiers.factories import (
     CategoryFactory,
@@ -1229,7 +1230,7 @@ class TestDatasetUpdateView:
         assert dataset.description == "edited dataset description"
         assert Version.objects.get_for_object(dataset).count() == 1
         assert Version.objects.get_for_object(dataset).first().revision.comment == revision_comment.to_json()
-        assert dataset.metadata.count() == 1
+        assert metadata_of(dataset).count() == 1
         assert dataset.get_parent() == parent_dataset
 
     def test_change_form_writes_no_metadata_row_for_the_dataset(self, app: DjangoTestApp):
@@ -1855,7 +1856,7 @@ class TestDatasetCreateView:
         added_dataset = added_datasets.first()
         assert Version.objects.get_for_object(added_dataset).count() == 1
         assert Version.objects.get_for_object(added_dataset).first().revision.comment == revision_comment.to_json()
-        assert added_dataset.metadata.count() == 0
+        assert metadata_of(added_dataset).count() == 0
         assert header_element(added_dataset.latest_version()).title == "Added title"
         assert header_element(added_dataset.latest_version()).description == "Added new dataset description"
         assert added_dataset.get_parent() == parent_dataset
@@ -4499,8 +4500,8 @@ def test_dataset_rdf_download__dataset_with_landing_page(app: DjangoTestApp):
         licence=LicenceFactory(url=f"{po}/licence/CC_BY_4_0"),
         conditions="platinimo sąlygos",
     )
-    ModelFactory(dataset=dataset, distribution=dist1, metadata_version=dataset.metadata.first().metadata_version)
-    ModelFactory(dataset=dataset, distribution=dist2, metadata_version=dataset.metadata.first().metadata_version)
+    ModelFactory(dataset=dataset, distribution=dist1, metadata_version=metadata_of(dataset).first().metadata_version)
+    ModelFactory(dataset=dataset, distribution=dist2, metadata_version=metadata_of(dataset).first().metadata_version)
 
     res = app.get(reverse("dataset-rdf-download", args=[dataset.pk]))
 
@@ -4659,8 +4660,8 @@ def test_dataset_rdf_download__dataset_without_landing_page(app: DjangoTestApp):
         licence=LicenceFactory(url=f"{po}/licence/CC_BY_4_0"),
         conditions="platinimo sąlygos",
     )
-    ModelFactory(dataset=dataset, distribution=dist1, metadata_version=dataset.metadata.first().metadata_version)
-    ModelFactory(dataset=dataset, distribution=dist2, metadata_version=dataset.metadata.first().metadata_version)
+    ModelFactory(dataset=dataset, distribution=dist1, metadata_version=metadata_of(dataset).first().metadata_version)
+    ModelFactory(dataset=dataset, distribution=dist2, metadata_version=metadata_of(dataset).first().metadata_version)
 
     res = app.get(reverse("dataset-rdf-download", args=[dataset.pk]))
 
@@ -4783,7 +4784,7 @@ def test_dataset_rdf_distribution_modified_uses_created_not_metadata_modified(ap
         format=FileFormat(uri=f"{po}/file-type/CSV"),
         access_url="https://access-url.com",
     )
-    ModelFactory(dataset=dataset, distribution=dist, metadata_version=dataset.metadata.first().metadata_version)
+    ModelFactory(dataset=dataset, distribution=dist, metadata_version=metadata_of(dataset).first().metadata_version)
 
     # created = real publication date (old); modified = later metadata churn; no storage date.
     DatasetDistribution.objects.filter(pk=dist.pk).update(
@@ -4837,8 +4838,8 @@ def test_dataset_rdf_download__dataset_with_spinta_data(app: DjangoTestApp):
         conditions="platinimo sąlygos",
     )
     # `_get_distribution` hides the UAPI distribution when the current version has a model (D-030).
-    ModelFactory(dataset=dataset, metadata_version=dataset.metadata.first().metadata_version)
-    add_model_element(dataset.metadata.first().metadata_version, "test/dataset/TestModel")
+    ModelFactory(dataset=dataset, metadata_version=metadata_of(dataset).first().metadata_version)
+    add_model_element(metadata_of(dataset).first().metadata_version, "test/dataset/TestModel")
     (
         FileFormat(
             title="JSON",

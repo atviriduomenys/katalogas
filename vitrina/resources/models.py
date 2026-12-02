@@ -444,7 +444,6 @@ class DatasetDistribution(TranslatableModel):
         null=True,
     )
 
-    metadata = GenericRelation("vitrina_structure.Metadata")
     params = GenericRelation("vitrina_structure.Param")
 
     objects = TranslatableManager()

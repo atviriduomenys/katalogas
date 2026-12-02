@@ -9,6 +9,7 @@ from django.urls import reverse
 from django_webtest import DjangoTestApp
 from factory.django import FileField
 
+from tests.structure.helpers import metadata_of
 from tests.structure.helpers import import_structure
 from tests.structure.test_dataset_header import _csv, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
@@ -730,7 +731,7 @@ def test_structure_with_resource_and_without_distribution(app: DjangoTestApp):
 
     assert DatasetDistribution.objects.count() == 1
     distribution = DatasetDistribution.objects.first()
-    assert distribution.metadata.count() == 0
+    assert metadata_of(distribution).count() == 0
     assert resource_element(distribution.metadata_version, distribution.element_uuid).source == "http://www.example.com"
     assert Model.objects.get(element_uuid="2").distribution == distribution
     assert Model.objects.get(element_uuid="5").distribution == distribution
@@ -1672,7 +1673,7 @@ def test_average_level(app: DjangoTestApp):
     create_structure_objects(structure)
     assert _stored_average(structure.dataset) == 4
     build_manifest(
-        structure.dataset.metadata.first().metadata_version
+        metadata_of(structure.dataset).first().metadata_version
     )  # the implied level comes with the manifest (5.9)
     assert _model_average("1") == 4
     assert _model_average("2") == 5
@@ -1696,7 +1697,7 @@ def test_average_level_without_given_level(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    build_manifest(structure.dataset.metadata.first().metadata_version)
+    build_manifest(metadata_of(structure.dataset).first().metadata_version)
     # Field levels 3, 3, 3, 3, 4, 5 average to 3.5, which rounds to 4 (the average of each model, 5.9). The implied
     # levels are written by the Manifest build, so the dataset average is taken then (spec 5.9, 6.5).
     assert _stored_average(structure.dataset) == 4
@@ -1724,7 +1725,7 @@ def test_implied_level_of_a_row_with_no_given_level_is_the_legacy_default(app: D
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    build_manifest(structure.dataset.metadata.first().metadata_version)
+    build_manifest(metadata_of(structure.dataset).first().metadata_version)
     implied = {
         f"{row.current.__class__.__name__}:{row.current.name}": (row.implied or {}).get("level")
         for row in VersionElement.objects.filter(
@@ -2007,7 +2008,7 @@ def test_structure_export__with_resource_params(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
 
-    version = structure.dataset.metadata.first().metadata_version
+    version = metadata_of(structure.dataset).first().metadata_version
     import_structure(structure, version)
 
     resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, version.pk]))
@@ -2744,18 +2745,18 @@ def test_structure_export_after_changing_model_name(app: DjangoTestApp):
     form["name"] = "Modelis"
     resp = form.submit()
     assert resp.url == model.get_absolute_url()
-    assert model.metadata.first().name == "dataset/org/test/test_dataset/Modelis"
+    assert metadata_of(model).first().name == "dataset/org/test/test_dataset/Modelis"
     assert model.ref_model_base.count() == 1
-    assert model.ref_model_base.first().metadata.first().name == "dataset/org/test/test_dataset/Modelis"
+    assert metadata_of(model.ref_model_base.first()).first().name == "dataset/org/test/test_dataset/Modelis"
 
     model = Model.objects.get(dataset=structure.dataset, metadata__name="dataset/org/test/test_dataset/Country")
     form = app.get(reverse("model-update", args=[structure.dataset.pk, version.pk, model.name])).forms["model-form"]
     form["name"] = "Salis"
     resp = form.submit()
     assert resp.url == model.get_absolute_url()
-    assert model.metadata.first().name == "dataset/org/test/test_dataset/Salis"
+    assert metadata_of(model).first().name == "dataset/org/test/test_dataset/Salis"
     assert model.ref_model_properties.count() == 1
-    assert model.ref_model_properties.first().metadata.first().ref == "dataset/org/test/test_dataset/Salis"
+    assert metadata_of(model.ref_model_properties.first()).first().ref == "dataset/org/test/test_dataset/Salis"
 
     build_manifest(version)  # the post-processing job runs after the change (spec 6.5)
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
@@ -2797,16 +2798,16 @@ def test_structure_export_after_changing_dataset_title_and_description(app: Djan
     structure.dataset.organization = representative.content_object
     structure.dataset.save()
     WhitelistedCodeNameFactory(organization=representative.content_object, code_name="dataset/org/test/")
-    version = import_structure(structure, structure.dataset.metadata.first().metadata_version)
+    version = import_structure(structure, metadata_of(structure.dataset).first().metadata_version)
 
-    metadata_pks = set(structure.dataset.metadata.values_list("pk", flat=True))
+    metadata_pks = set(metadata_of(structure.dataset).values_list("pk", flat=True))
     form = app.get(reverse("dataset-change", kwargs={"pk": structure.dataset.pk})).forms["dataset-form"]
     form["title"] = "Edited title"
     form["description"] = "Edited description"
     form["name"] = structure.dataset.organization.name + "edited_dataset"
     resp = form.submit()
     assert resp.url == reverse("dataset-detail", kwargs={"pk": structure.dataset.pk})
-    assert set(structure.dataset.metadata.values_list("pk", flat=True)) == metadata_pks
+    assert set(metadata_of(structure.dataset).values_list("pk", flat=True)) == metadata_pks
 
     build_manifest(version)  # the post-processing job runs after the change (spec 6.5)
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
@@ -2852,7 +2853,7 @@ def test_structure_export_after_changing_distribution_title_and_description(app:
     assert resp.url == reverse(
         "resource-detail", args=[structure.dataset.pk, distribution.metadata_version.pk, distribution.pk]
     )
-    assert distribution.metadata.count() == 0
+    assert metadata_of(distribution).count() == 0
     element = resource_element(distribution.metadata_version, distribution.element_uuid)
     assert element.safe_translation_getter("title", any_language=True) == "Edited title"
     assert element.safe_translation_getter("description", any_language=True) == "Edited description"
@@ -2903,7 +2904,7 @@ def test_structure_export_after_changing_distribution_level(app: DjangoTestApp):
     assert resp.url == reverse(
         "resource-detail", args=[structure.dataset.pk, distribution.metadata_version.pk, distribution.pk]
     )
-    assert distribution.metadata.count() == 0
+    assert metadata_of(distribution).count() == 0
     assert resource_element(distribution.metadata_version, distribution.element_uuid).level_given == 2
 
     build_manifest(version)  # the post-processing job runs after the change (spec 6.5)
@@ -2944,7 +2945,7 @@ def test_structure_export__visibility_row(app: DjangoTestApp):
 
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    import_structure(structure, structure.dataset.metadata.first().metadata_version)
+    import_structure(structure, metadata_of(structure.dataset).first().metadata_version)
 
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
     assert resp.text == (
@@ -2986,7 +2987,7 @@ def test_structure_export__eli_row(app: DjangoTestApp):
 
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    import_structure(structure, structure.dataset.metadata.first().metadata_version)
+    import_structure(structure, metadata_of(structure.dataset).first().metadata_version)
 
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
     assert resp.text == (
@@ -3028,7 +3029,7 @@ def test_structure_export__status_row(app: DjangoTestApp, setup_default_status_d
 
     structure.dataset.current_structure = structure
     structure.dataset.save()
-    import_structure(structure, structure.dataset.metadata.first().metadata_version)
+    import_structure(structure, metadata_of(structure.dataset).first().metadata_version)
 
     resp = app.get(reverse("dataset-structure-export-no-version", args=[structure.dataset.pk]))
     assert resp.text == (

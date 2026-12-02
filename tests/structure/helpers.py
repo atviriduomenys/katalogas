@@ -370,3 +370,10 @@ def restore_distribution_and_comment_metadata(version) -> None:
             version=1,
             order=row.index,
         )
+
+
+def metadata_of(obj):
+    """The `Metadata` rows of `obj`, by content type and object id (the rows the removed `GenericRelation` gave, D-080)."""
+    from vitrina.structure.models import Metadata
+
+    return Metadata.objects.filter(content_type=ContentType.objects.get_for_model(obj), object_id=obj.pk)

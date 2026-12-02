@@ -12,6 +12,7 @@ from factory.django import FileField
 from rest_framework import status
 from rest_framework.exceptions import ErrorDetail
 
+from tests.structure.helpers import metadata_of
 from tests.conftest import _normalize_csv
 from tests.structure.helpers import add_header_element
 from tests.uapi.conftest import _generate_test_token, _build_reverse_uapi_url
@@ -657,7 +658,7 @@ class TestList:
 
         response = app.get(
             url_dataset,
-            params={"name": dataset.metadata.first().name},
+            params={"name": metadata_of(dataset).first().name},
             extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
         )  # w/ Query parameters, we should only get one.
 
@@ -805,7 +806,7 @@ class TestList:
 
         response = app.get(
             url_dataset,
-            params={"name": dataset.metadata.first().name},
+            params={"name": metadata_of(dataset).first().name},
             extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
             expect_errors=True,
         )
@@ -818,7 +819,7 @@ class TestList:
             "template": "The requested Dataset could not be found.",
             "message": (
                 f"No dataset matched the provided query — "
-                f"http://testserver/uapi/datasets/gov/vssa/ror/dcat/Dataset/?name={quote(dataset.metadata.first().name, safe='')}."
+                f"http://testserver/uapi/datasets/gov/vssa/ror/dcat/Dataset/?name={quote(metadata_of(dataset).first().name, safe='')}."
             ),
             "additionalProperties": None,
         }

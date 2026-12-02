@@ -11,6 +11,7 @@ from rest_framework import status
 from rest_framework.exceptions import ErrorDetail
 from reversion.models import Version
 
+from tests.structure.helpers import metadata_of
 from tests.uapi.conftest import _generate_test_token
 from vitrina import settings
 from vitrina.datasets.models import Dataset
@@ -50,7 +51,7 @@ class TestCreate:
 
         assert response.status_code == status.HTTP_201_CREATED
         distribution = DatasetDistribution.objects.filter(
-            metadata__name=dataset.datasetdistribution_set.first().metadata.name,
+            pk=dataset.datasetdistribution_set.first().pk,
             dataset__organization__kind=organization.kind,
             dataset__organization__name=organization.name,
         ).first()
@@ -107,7 +108,7 @@ class TestCreate:
 
         assert response.status_code == status.HTTP_201_CREATED
         distribution = DatasetDistribution.objects.filter(
-            metadata__name=dataset.datasetdistribution_set.first().metadata.name,
+            pk=dataset.datasetdistribution_set.first().pk,
             dataset__organization__kind=organization.kind,
             dataset__organization__name=organization.name,
         ).first()
@@ -484,7 +485,7 @@ class TestList:
 
         response = app.get(
             url_distribution,
-            params={"dataset._id": dataset.id, "name": distribution.metadata.first().name},
+            params={"dataset._id": dataset.id, "name": metadata_of(distribution).first().name},
             extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
         )  # w/ Query parameters, we should only get one.
 
@@ -580,7 +581,7 @@ class TestList:
             url_distribution,
             params={
                 "dataset._id": dataset.id,
-                "name": distribution.metadata.first().name,
+                "name": metadata_of(distribution).first().name,
             },
             extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
             expect_errors=True,
@@ -612,7 +613,7 @@ class TestList:
             url_distribution,
             params={
                 "dataset._id": dataset.id,
-                "name": distribution.metadata.first().name,
+                "name": metadata_of(distribution).first().name,
             },
             extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
             expect_errors=True,
@@ -646,7 +647,7 @@ class TestList:
                 url_distribution,
                 params={
                     "dataset._id": dataset.id,
-                    "name": distribution.metadata.first().name,
+                    "name": metadata_of(distribution).first().name,
                 },
                 extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
                 expect_errors=True,

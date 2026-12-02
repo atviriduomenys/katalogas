@@ -133,7 +133,6 @@ def dataset_index_queryset():
             "type",
             "part_of",
             "related_datasets",
-            "metadata",
             "project_set",
             Prefetch(
                 "datasetdistribution_set",

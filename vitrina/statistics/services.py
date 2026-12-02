@@ -177,7 +177,7 @@ def _update_dataset_maturity_level_and_object_count_stats(stats, published_datas
 def build_dataset_stats():
     stats = {}
 
-    published_datasets = Dataset.objects.filter(published__isnull=False).prefetch_related("metadata")
+    published_datasets = Dataset.objects.filter(published__isnull=False)
 
     with transaction.atomic():
         stats = _update_dataset_maturity_level_and_object_count_stats(stats, published_datasets)

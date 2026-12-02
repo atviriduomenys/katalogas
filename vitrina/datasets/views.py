@@ -208,7 +208,6 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
         "category",
         "category__datasetgroupcategoryuri_set",
         "excluded_groups",
-        "metadata",
         "datasetdistribution_set__format",
     )
     paginate_by = 20

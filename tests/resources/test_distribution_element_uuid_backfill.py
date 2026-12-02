@@ -11,6 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.resources.models import DatasetDistribution
+from vitrina.structure import VersionStatus
 from vitrina.structure.factories import MetadataFactory, VersionFactory
 
 backfill = importlib.import_module("vitrina.resources.migrations.0022_datasetdistribution_element_uuid_backfill")
@@ -55,7 +56,7 @@ def test_backfill_keeps_the_empty_element_uuid_of_a_distribution_with_no_metadat
 def test_backfill_ignores_a_metadata_row_of_another_version():
     dataset = DatasetFactory()
     version = VersionFactory(dataset=dataset)
-    other = VersionFactory(dataset=dataset)
+    other = VersionFactory(dataset=dataset, status=VersionStatus.PRE_RELEASE)
     distribution = DatasetDistributionFactory(dataset=dataset, metadata_version=version, element_uuid="")
     _metadata_row(dataset, other, distribution, "uuid-of-the-other")
 

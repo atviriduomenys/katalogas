@@ -1,5 +1,6 @@
 import pytest
 from django.utils.translation import override as translation_override
+from tests.structure.helpers import metadata_of
 from vitrina.classifiers.factories import (
     ApplicableLegislationFactory,
     CategoryFactory,
@@ -116,7 +117,7 @@ class TestDatasetNameMixin:
     def test_create_form_raise_error_when_url_parent_that_has_no_metadata_name(self):
         organization = OrganizationFactory(name="")
         url_parent = DatasetFactory()
-        url_parent.metadata.all().delete()
+        metadata_of(url_parent).all().delete()
 
         form = InformationSystemResourceForm(
             organization=organization,

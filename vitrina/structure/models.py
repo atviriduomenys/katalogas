@@ -41,7 +41,6 @@ class Prefix(models.Model):
     object_id = models.PositiveIntegerField(_("Objekto id"), null=True, blank=True)
     object = GenericForeignKey("content_type", "object_id")
 
-    metadata = GenericRelation("Metadata")
     objects = models.Manager()
     metadata_version = models.ForeignKey("Version", models.SET_NULL, verbose_name=_("Versija"), null=True, blank=True)
     # The uuid of the prefix's `PrefixElement` row in `metadata_version` (decided D-075, as `EnumItem.element_uuid`, D-072).
@@ -163,7 +162,6 @@ class Base(ElementKeyed, models.Model):
     # The uuid of the item's `BaseElement` row in `metadata_version` (decided D-074, as `EnumItem`, D-072).
     element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
-    metadata = GenericRelation("Metadata")
     property_list = GenericRelation("PropertyList")
     objects = models.Manager()
     metadata_version = models.ForeignKey(
@@ -202,7 +200,6 @@ class Model(ElementKeyed, models.Model):
     element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
     objects = models.Manager()
-    metadata = GenericRelation("Metadata")
     property_list = GenericRelation("PropertyList")
     params = GenericRelation("Param")
     requests = GenericRelation("vitrina_requests.RequestObject")
@@ -376,7 +373,6 @@ class Property(ElementKeyed, models.Model):
     element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
     objects = models.Manager()
-    metadata = GenericRelation("Metadata")
     property_list = GenericRelation("PropertyList")
     enums = GenericRelation("Enum")
     requests = GenericRelation("vitrina_requests.RequestObject")
@@ -467,7 +463,6 @@ class Enum(models.Model):
     object_id = models.PositiveIntegerField(_("Objekto id"), null=True, blank=True)
     object = GenericForeignKey("content_type", "object_id")
 
-    metadata = GenericRelation("Metadata")
     objects = models.Manager()
     metadata_version = models.ForeignKey("Version", models.SET_NULL, verbose_name=_("Versija"), null=True, blank=True)
 
@@ -484,7 +479,6 @@ class EnumItem(ElementKeyed, models.Model):
     # The uuid of the item's `EnumItemElement` row in `metadata_version` (decided D-072, as `Model.element_uuid`, D-065).
     element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
-    metadata = GenericRelation("Metadata")
     objects = models.Manager()
     metadata_version = models.ForeignKey("Version", models.SET_NULL, verbose_name=_("Versija"), null=True, blank=True)
 
@@ -509,7 +503,6 @@ class Param(models.Model):
     object_id = models.PositiveIntegerField(_("Objekto id"), null=True, blank=True)
     object = GenericForeignKey("content_type", "object_id")
 
-    metadata = GenericRelation("Metadata")
     objects = models.Manager()
     metadata_version = models.ForeignKey("Version", models.SET_NULL, verbose_name=_("Versija"), null=True, blank=True)
 
@@ -526,7 +519,6 @@ class ParamItem(ElementKeyed, models.Model):
     # The uuid of the item's `ParamItemElement` row in `metadata_version` (decided D-073, as `EnumItem.element_uuid`, D-072).
     element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
-    metadata = GenericRelation("Metadata")
     objects = models.Manager()
     metadata_version = models.ForeignKey("Version", models.SET_NULL, verbose_name=_("Versija"), null=True, blank=True)
 
@@ -1120,7 +1112,6 @@ class MetadataVersion(models.Model):
 class ModelScope(models.Model):
     # Null for the rows the element code writes: they link to the model by `ModelScopeElement.model_uuid` (spec 6.2).
     model = models.ForeignKey(Model, models.CASCADE, related_name="model_scopes", null=True, blank=True)
-    metadata = GenericRelation("Metadata")
     metadata_version = models.ForeignKey("Version", models.CASCADE, verbose_name=_("Versija"))
     # The uuid of the scope's `ModelScopeElement` row in `metadata_version` (decided D-076, as `Prefix.element_uuid`, D-075).
     element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)

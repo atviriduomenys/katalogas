@@ -14,8 +14,10 @@ from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_model_scope_element import _scope, _scoped
 from vitrina.structure.models import (
+    BaseElement,
     EnumItemElement,
     Metadata,
+    Model,
     ModelElement,
     ModelScopeElement,
     PropertyElement,
@@ -314,4 +316,23 @@ def test_base_property_delete_on_a_copy_deletes_only_its_own_row(app: DjangoTest
     assert response.status_code == 302
     assert _current_id(draft, prop_type, own) is None
     assert _current_id(released, prop_type, own) == before
+    assert not Metadata.objects.filter(metadata_version=draft).exists()
+
+
+@pytest.mark.django_db
+def test_model_create_with_a_base_on_a_copy_writes_the_base_row_and_links_the_released_model(app: DjangoTestApp):
+    """A base chosen on a copy: its element row is written in the draft, and its legacy row points to the released model (D-044, D-084)."""
+    app.set_user(UserFactory(is_staff=True))
+    dataset, released, draft = _copy_of_released("copy-base-model-create", list(_model("Person")))
+    person = _uuid_of(draft, ModelElement, "Person")
+
+    form = app.get(reverse("model-create", args=[dataset.pk, draft.pk])).forms["model-form"]
+    form["name"] = "Child"
+    form["base"].force_value(person)
+    form.submit()
+
+    child = Model.objects.get(metadata_version=draft, element_uuid=_uuid_of(draft, ModelElement, "Child"))
+    assert child.base.model.metadata_version == released
+    assert child.base.model.element_uuid == person
+    assert _current_row(draft, ContentType.objects.get_for_model(BaseElement), child.base.element_uuid) is not None
     assert not Metadata.objects.filter(metadata_version=draft).exists()

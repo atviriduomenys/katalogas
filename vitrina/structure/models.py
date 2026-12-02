@@ -7,6 +7,7 @@ from django.core.validators import MaxValueValidator
 from django.db import models
 from django.db.models import OuterRef, Q, QuerySet, F, Subquery
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from parler.models import TranslatableModel, TranslatedFields
@@ -1142,6 +1143,28 @@ class Manifest(models.Model):
     error = models.TextField(blank=True, null=True)
     # Messages of the `lang` rows that the last import ignored. Kept on each run until the next import (spec 6.9).
     import_errors = models.JSONField(default=list, blank=True)
+
+
+class StructureImportState(models.TextChoices):
+    QUEUED = "queued", _("Eilėje")
+    RUNNING = "running", _("Vykdoma")
+    FAILED = "failed", _("Klaida")
+    DONE = "done", _("Baigta")
+
+
+class StructureImport(models.Model):
+    """An uploaded structure file for a draft and the state of its import job (spec 6.6). Spinta reads the file (task 40)."""
+
+    version = models.ForeignKey(Version, on_delete=models.CASCADE, related_name="structure_imports")
+    state = models.CharField(max_length=20, choices=StructureImportState.choices, default=StructureImportState.QUEUED)
+    state_at = models.DateTimeField(default=timezone.now, help_text="When the current state was set.")
+    task_id = models.CharField(max_length=255, blank=True, null=True)
+    file_name = models.CharField(max_length=255)
+    # The file as it was uploaded, unchanged.
+    content = models.BinaryField()
+    sha256 = models.CharField(max_length=64)
+    error = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
 
 class ValidationStatus(models.TextChoices):

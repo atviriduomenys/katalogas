@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from uuid import UUID
 from vitrina.structure.services import generate_mermaid_diagram
 from vitrina.structure.manifest_build import run_manifest_job
+from vitrina.structure.imports import run_structure_import
 
 
 @shared_task
@@ -64,3 +65,9 @@ def update_uml_diagram(uml_id: UUID) -> None:
 def build_manifest_task(self, version_id: int) -> None:
     """Post-processing job of a draft (spec 6.5). Its id is the Manifest `task_id`, which a newer job replaces."""
     run_manifest_job(version_id, self.request.id)
+
+
+@shared_task(bind=True)
+def run_structure_import_task(self, import_id: int) -> None:
+    """The import job of an uploaded structure file (spec 6.6). Its id is the record's `task_id`."""
+    run_structure_import(import_id, self.request.id)

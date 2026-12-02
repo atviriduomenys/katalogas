@@ -283,9 +283,8 @@ class TestDatasetDetailView:
         from vitrina.structure.factories import MetadataFactory, ModelFactory
 
         dataset = DatasetFactory()
-        dataset_metadata = dataset.metadata.first()
-        dataset_metadata.average_level = 2
-        dataset_metadata.save()
+        Dataset.objects.filter(pk=dataset.pk).update(average_level=2)
+        dataset.refresh_from_db()
         model = ModelFactory(dataset=dataset)
         MetadataFactory(dataset=dataset, object=model, average_level=5)
 

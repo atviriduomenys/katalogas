@@ -22,7 +22,6 @@ from vitrina.orgs.factories import OrganizationFactory
 from vitrina.requests.factories import RequestFactory
 from vitrina.requests.models import Request, RequestAssignment, RequestObject
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
-from vitrina.structure.models import Metadata
 
 FACET_MODELS = {
     "organization": "orgs",
@@ -131,11 +130,7 @@ def corpus(db):
     )
 
     for dataset, level in ((dataset_a, 4), (dataset_b, 2), (dataset_c, 4)):
-        Metadata.objects.filter(
-            dataset=dataset,
-            content_type=ContentType.objects.get_for_model(Dataset),
-            object_id=dataset.pk,
-        ).update(average_level=level)
+        Dataset.objects.filter(pk=dataset.pk).update(average_level=level)
 
     request_a = RequestFactory(
         dataset=dataset_a,

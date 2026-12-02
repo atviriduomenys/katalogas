@@ -14,7 +14,7 @@ from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.search import indexing
 from vitrina.search.indexing import dataset_index_queryset, index_dataset, rebuild
 from vitrina.search.models import DatasetSearchDoc, DatasetSearchFacet, RequestSearchDoc
-from vitrina.structure.factories import MetadataFactory, ModelFactory, VersionFactory
+from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import PropertyElement
 from tests.structure.helpers import add_element_row, add_model_element
 
@@ -145,8 +145,8 @@ class TestSearchDataFollowsTheDatabase:
 
     def test_update_level_refreshes_the_level_facet(self):
         dataset = DatasetFactory()
-        model = ModelFactory(dataset=dataset)
-        MetadataFactory(dataset=dataset, object=model, level=4)
+        version = VersionFactory(dataset=dataset)
+        add_model_element(version, "datasets/x/Leveled", level_given=4)
 
         dataset.update_level()
 

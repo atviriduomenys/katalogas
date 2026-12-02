@@ -98,6 +98,11 @@ def _model_named(full_name: str) -> Model:
     return Model.objects.get(metadata_version=rows.get().version, element_uuid=rows.get().uuid)
 
 
+def _stored_average(dataset: Dataset) -> int | None:
+    """The maturity column of `dataset`, read from the table (the instance may be stale after an update)."""
+    return Dataset.objects.values_list("average_level", flat=True).get(pk=dataset.pk)
+
+
 def _model_average(element_uuid: str) -> int | None:
     """The average level of the model element `element_uuid` (spec 5.9), from its element rows and its implied level."""
     row = VersionElement.objects.get(
@@ -1663,7 +1668,7 @@ def test_average_level(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    assert structure.dataset.metadata.first().average_level == 4
+    assert _stored_average(structure.dataset) == 4
     build_manifest(
         structure.dataset.metadata.first().metadata_version
     )  # the implied level comes with the manifest (5.9)
@@ -1689,9 +1694,10 @@ def test_average_level_without_given_level(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    # Field levels 3, 3, 3, 3, 4, 5 average to 3.5, which rounds to 4 (the average of each model, 5.9).
-    assert structure.dataset.metadata.first().average_level == 4
     build_manifest(structure.dataset.metadata.first().metadata_version)
+    # Field levels 3, 3, 3, 3, 4, 5 average to 3.5, which rounds to 4 (the average of each model, 5.9). The implied
+    # levels are written by the Manifest build, so the dataset average is taken then (spec 5.9, 6.5).
+    assert _stored_average(structure.dataset) == 4
     assert _model_average("1") == 3
     assert _model_average("2") == 4
 
@@ -1712,7 +1718,8 @@ def test_dataset_average_level_is_rounded(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    assert structure.dataset.metadata.first().average_level == 4
+    assert _stored_average(structure.dataset) == 4
+    structure.dataset.refresh_from_db()
     assert structure.dataset.get_level() == 4
 
 

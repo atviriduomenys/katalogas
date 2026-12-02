@@ -1,12 +1,21 @@
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
+from django.utils import translation
 from django.utils.html import escape
 
 from vitrina.comments.factories import CommentFactory
 from vitrina.comments.models import Comment
-from vitrina.datasets.factories import DatasetFactory
+from vitrina.datasets.factories import DatasetFactory, DatasetStructureFactory
+from vitrina.datasets.models import Dataset, DatasetStructure
 from vitrina.orgs.factories import OrganizationFactory
+from vitrina.orgs.models import Organization
+from vitrina.projects.factories import ProjectFactory
+from vitrina.projects.models import Project
+from vitrina.requests.factories import RequestFactory
+from vitrina.requests.models import Request
+from vitrina.resources.factories import DatasetDistributionFactory
+from vitrina.resources.models import DatasetDistribution
 from vitrina.plans.factories import PlanFactory
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import ModelFactory, VersionFactory
@@ -86,3 +95,56 @@ def test_structure_comment_access_hides_a_private_comment_from_a_visitor():
 
     assert [comment for comment, _form, _child in result["comments"]] == [public]
     assert private not in [comment for comment, _form, _child in result["comments"]]
+
+
+@pytest.mark.parametrize(
+    "model, verbose_name",
+    [
+        (Dataset, "Duomenų rinkinys"),
+        (Request, "Prašymas"),
+        (Project, "Panaudojimo atvejis"),
+        (Organization, "Organizacija"),
+        (DatasetStructure, "Struktūra"),
+        (DatasetDistribution, "Pateiktis"),
+    ],
+)
+def test_comment_target_model_has_lithuanian_verbose_name(model, verbose_name):
+    assert "verbose_name" in model._meta.original_attrs
+    assert model._meta.verbose_name == verbose_name
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "make, expected",
+    [
+        pytest.param(
+            lambda: DatasetFactory(title={"lt": "Rinkinio pavadinimas", "en": "Dataset title"}),
+            "Rinkinio pavadinimas",
+            id="dataset",
+        ),
+        pytest.param(
+            lambda: RequestFactory(translations__title_lt="Prašymo pavadinimas"), "Prašymo pavadinimas", id="request"
+        ),
+        pytest.param(lambda: ProjectFactory(title="Atvejo pavadinimas"), "Atvejo pavadinimas", id="project"),
+        pytest.param(
+            lambda: OrganizationFactory(title="Organizacijos pavadinimas"),
+            "Organizacijos pavadinimas",
+            id="organization",
+        ),
+        pytest.param(
+            lambda: DatasetStructureFactory(dataset=DatasetFactory(title={"lt": "Rinkinys", "en": "Dataset"})),
+            "Rinkinys",
+            id="structure",
+        ),
+        pytest.param(
+            lambda: DatasetDistributionFactory(title={"lt": "Pateikties pavadinimas", "en": "Distribution"}),
+            "Pateikties pavadinimas",
+            id="distribution",
+        ),
+    ],
+)
+def test_comment_target_str_is_its_title(make, expected):
+    obj = make()
+    fresh = type(obj).objects.get(pk=obj.pk)
+    with translation.override("lt"):
+        assert str(fresh) == expected

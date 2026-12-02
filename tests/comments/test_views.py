@@ -6,9 +6,11 @@ from django_webtest import DjangoTestApp
 from vitrina.structure import VersionStatus
 from reversion.models import Version
 from vitrina.structure.models import PrefixElement, VersionElement
+from vitrina.tasks.models import Task
 
 from vitrina.classifiers.factories import FrequencyFactory
 from vitrina.comments.factories import CommentFactory
+from vitrina.comments.helpers import NEW_COMMENT, get_title_description_by_comment_type
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset
@@ -1234,3 +1236,44 @@ def test_reply_hides_parent_author_name(app: DjangoTestApp):
     resp = app.get(dataset.get_absolute_url()).follow()
     assert "Jonaitis" not in resp.text
     assert "Sistemos naudotojas" in resp.text
+
+
+@pytest.mark.django_db
+def test_project_comment_task_title_uses_model_label_and_title(app: DjangoTestApp):
+    project = ProjectFactory(title="Atvejis")
+    user = UserFactory()
+    app.set_user(user)
+    ct = ContentType.objects.get_for_model(project)
+
+    app.post(reverse("comment", kwargs={"content_type_id": ct.pk, "object_id": project.pk}), {"body": "Labas"})
+
+    task = Task.objects.get(user=user, type=Task.COMMENT)
+    assert task.title == f"Parašytas komentaras Panaudojimo atvejis objektui: {project}"
+    assert "id:" not in task.title
+
+
+@pytest.mark.django_db
+def test_project_reply_task_title_uses_model_label_and_title(app: DjangoTestApp):
+    project = ProjectFactory(title="Atvejis")
+    user = UserFactory()
+    app.set_user(user)
+    ct = ContentType.objects.get_for_model(project)
+    parent = CommentFactory(content_type=ct, object_id=project.pk)
+
+    app.post(
+        reverse("reply", kwargs={"content_type_id": ct.pk, "object_id": project.pk, "parent_id": parent.pk}),
+        {"body": "Atsakymas", "is_public": True},
+    )
+
+    task = Task.objects.get(user=user, type=Task.COMMENT)
+    assert task.title == f"Parašytas atsakymas komentarui Panaudojimo atvejis objektui: {project}"
+    assert "id:" not in task.title
+
+
+@pytest.mark.django_db
+def test_comment_task_title_falls_back_to_id_when_object_is_missing():
+    ct = ContentType.objects.get_for_model(Project)
+
+    title, _ = get_title_description_by_comment_type(NEW_COMMENT, ct, 999999)
+
+    assert title == f"Parašytas komentaras objektui: {ct}, id: 999999"

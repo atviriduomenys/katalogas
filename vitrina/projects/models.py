@@ -64,6 +64,8 @@ class Project(models.Model):
 
     class Meta:
         db_table = "usecase"
+        verbose_name = _("Panaudojimo atvejis")
+        verbose_name_plural = _("Panaudojimo atvejai")
         permissions = [("manage_projects", _("Gali tvarkyti panaudojimo atvejus"))]
 
     objects = models.Manager()

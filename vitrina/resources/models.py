@@ -472,6 +472,8 @@ class DatasetDistribution(TranslatableModel):
 
     class Meta:
         db_table = "dataset_distribution"
+        verbose_name = _("Pateiktis")
+        verbose_name_plural = _("Pateiktys")
 
     def __str__(self):
         return self.safe_translation_getter("title", language_code=self.get_current_language()) or ""

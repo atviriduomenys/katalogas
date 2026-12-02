@@ -804,7 +804,8 @@ class Dataset(Resource):
 
     class Meta:
         db_table = "dataset"
-        verbose_name = _("Dataset")
+        verbose_name = _("Duomenų rinkinys")
+        verbose_name_plural = _("Duomenų rinkiniai")
         unique_together = (("internal_id", "organization_id"),)
 
     def __str__(self):
@@ -1702,6 +1703,8 @@ class DatasetStructure(models.Model):
 
     class Meta:
         db_table = "dataset_structure"
+        verbose_name = _("Struktūra")
+        verbose_name_plural = _("Struktūros")
 
     def __str__(self):
         if self.dataset is None:

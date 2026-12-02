@@ -14,13 +14,26 @@ NEW_COMMENT = "New"
 REPLY_COMMENT = "Reply"
 
 
-def get_title_description_by_comment_type(comment_type, content_type, object_id):
+def get_commented_object(content_type, object_id):
+    if not isinstance(content_type, ContentType) or object_id is None:
+        return None
+    model = content_type.model_class()
+    return model._base_manager.filter(pk=object_id).first() if model else None
+
+
+def get_title_description_by_comment_type(comment_type, content_type, object_id, obj=None):
     if comment_type == REPLY_COMMENT:
-        title = f"Parašytas atsakymas komentarui: {content_type}, id: {object_id}"
         description = f"Atsakyta į komentarą {content_type}, id: {object_id}."
+        if obj is None:
+            title = f"Parašytas atsakymas komentarui: {content_type}, id: {object_id}"
+        else:
+            title = f"Parašytas atsakymas komentarui {obj._meta.verbose_name} objektui: {obj}"
     else:
-        title = f"Parašytas komentaras objektui: {content_type}, id: {object_id}"
         description = f"Prie {content_type} {object_id} parašytas naujas komentaras."
+        if obj is None:
+            title = f"Parašytas komentaras objektui: {content_type}, id: {object_id}"
+        else:
+            title = f"Parašytas komentaras {obj._meta.verbose_name} objektui: {obj}"
     return title, description
 
 
@@ -35,8 +48,9 @@ def create_task(
 ):
     organization = obj.organization if hasattr(obj, "organization") else None
 
+    title_obj = obj if obj is not None else get_commented_object(content_type, object_id)
     title, description = get_title_description_by_comment_type(
-        comment_type, comment_ct if comment_ct else content_type, object_id
+        comment_type, comment_ct if comment_ct else content_type, object_id, obj=title_obj
     )
     Task.objects.create(
         title=title,

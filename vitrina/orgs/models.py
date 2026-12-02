@@ -114,6 +114,8 @@ class Organization(MP_Node):
 
     class Meta:
         db_table = "organization"
+        verbose_name = _("Organizacija")
+        verbose_name_plural = _("Organizacijos")
         permissions = [("manage_is_metadata", _("Gali tvarkyti IS metaduomenis"))]
 
     def __str__(self):

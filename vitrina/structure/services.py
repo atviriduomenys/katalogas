@@ -3635,42 +3635,147 @@ def datasets_to_tabular(dataset: Dataset, version: Version | None = None, langua
 
 
 def _legacy_model_pks(dependent_models: list) -> dict[tuple[int, str], int]:
-    """The legacy `Model` pk of each dependent model, by (version, element uuid): the export's legacy row (task 36)."""
+    """The legacy `Model` pk of each dependent model, by (version, element uuid), through the element key (D-065)."""
     keys = {(dep["child_version_id"], dep["child_element_uuid"]) for dep in dependent_models}
     if not keys:
         return {}
-    rows = Metadata.objects.filter(
-        content_type=ContentType.objects.get_for_model(Model),
-        metadata_version_id__in={version_id for version_id, _ in keys},
-        uuid__in={uuid_ for _, uuid_ in keys},
-    ).values_list("metadata_version_id", "uuid", "object_id")
-    return {(version_id, uuid_): object_id for version_id, uuid_, object_id in rows if (version_id, uuid_) in keys}
+    rows = (
+        Model.objects.filter(
+            metadata_version_id__in={version_id for version_id, _ in keys},
+            element_uuid__in={uuid_ for _, uuid_ in keys},
+        )
+        .order_by("pk")
+        .values_list("metadata_version_id", "element_uuid", "pk")
+    )
+    pks: dict[tuple[int, str], int] = {}
+    for version_id, uuid_, pk in rows:
+        pks.setdefault((version_id, uuid_), pk)
+    return {key: pks[key] for key in keys if key in pks}
+
+
+def _element_model(version: Version | None, uuid_: str) -> VersionElement | None:
+    """The current row of the model `uuid_` in `version` (the oracle's read of a model row, spec 6.9), None if none."""
+    if version is None or not uuid_:
+        return None
+    return VersionElement.objects.filter(
+        version=version,
+        element_type=ContentType.objects.get_for_model(ModelElement),
+        uuid=uuid_,
+        current_id__isnull=False,
+    ).first()
+
+
+def _legacy_row(model: type[models.Model], version: Version | None, element_uuid: str) -> models.Model | None:
+    """The legacy `Model` or `Property` row of an element, through its key (D-065). It keeps the pk the kinds that stay
+    on `Metadata` link to (params, scopes, comments, enums)."""
+    if version is None or not element_uuid:
+        return None
+    return model.objects.filter(metadata_version=version, element_uuid=element_uuid).order_by("pk").first()
+
+
+def _element_text(element: models.Model, name: str) -> str:
+    """A translated text of an element, in the current language or else in any language (as `_comments_to_tabular`)."""
+    return element.safe_translation_getter(name, any_language=True) or ""
+
+
+def _ref_keys(ref: str | None) -> list[str]:
+    """The keys of a `ref` cell, in order: its comma-separated names."""
+    if not ref:
+        return []
+    return [key.strip() for key in ref.split(",") if key.strip()]
+
+
+def _property_elements(version: Version, model_uuid: str) -> list[PropertyElement]:
+    """The current properties of the model `model_uuid` in `version`, in index order."""
+    rows = _current_rows(version, PropertyElement, PropertyElement.objects.filter(model_uuid=model_uuid))
+    elements = PropertyElement.objects.in_bulk([row.current_id for row in rows])
+    return [elements[row.current_id] for row in rows if row.current_id in elements]
+
+
+def _model_ref(version: Version, model_uuid: str, element: ModelElement) -> str:
+    """The `ref` cell of a model: the names in its `ref` that are its properties, sorted, else the `ref` as written."""
+    props = {prop.name for prop in _property_elements(version, model_uuid)}
+    return ", ".join(sorted(key for key in _ref_keys(element.ref) if key in props)) or (element.ref or "")
+
+
+def _model_to_row(dataset: Dataset, element: ModelElement, ref: str) -> dict:
+    return to_row(
+        DATASET,
+        {
+            "id": element.uuid,
+            "model": _to_relative_model_name(element.name, dataset),
+            "level": element.level_given,
+            "access": element.access,
+            "title": _element_text(element, "title"),
+            "description": _element_text(element, "description"),
+            "uri": element.uri,
+            "source": element.source,
+            "status": element.status,
+            "visibility": element.visibility,
+            "eli": element.eli,
+            "prepare": spinta_adapter.canonical_expression(element.prepare),
+            "ref": ref,
+        },
+    )
+
+
+def _property_cells(element: PropertyElement, dataset: Dataset) -> dict:
+    return {
+        "id": element.uuid,
+        "property": element.name,
+        "type": get_type_repr(element),
+        "level": element.level_given,
+        "access": element.access,
+        "uri": element.uri,
+        "title": _element_text(element, "title"),
+        "description": _element_text(element, "description"),
+        "source": element.source,
+        "prepare": spinta_adapter.canonical_expression(element.prepare),
+        "ref": _prop_ref_to_tabular(element, dataset),
+        "status": element.status,
+        "visibility": element.visibility,
+        "eli": element.eli,
+    }
 
 
 def _dependent_models_to_tabular(dependent_models: list, language: str | None = None) -> Generator:
     """
-    Render dependent (child) models in tabular format.
+    Render dependent (child) models in tabular format. The model and property rows are read from the element rows.
     """
     if not dependent_models:
         return
 
-    child_model_ids = set(_legacy_model_pks(dependent_models).values())
     models = (
-        Model.objects.filter(pk__in=child_model_ids)
-        .select_related("dataset", "metadata_version", "base")
-        .prefetch_related("metadata", "property_list__property__metadata", "base__metadata")
+        Model.objects.filter(pk__in=set(_legacy_model_pks(dependent_models).values()))
+        .select_related("dataset", "metadata_version", "base__model")
+        .order_by("pk")
     )
+    places: dict[int, dict[int, int]] = {}
 
-    def _pick_metadata(meta_qs: QuerySet[Metadata], version: Version | None) -> Metadata | None:
-        if version is None:
-            return meta_qs.first()
-        return meta_qs.filter(metadata_version=version).first()
+    def _place(version: Version, row: VersionElement) -> int:
+        """The place of a model row among the models of its version: the order the table gives them."""
+        if version.pk not in places:
+            rows = _current_rows(version, ModelElement, ModelElement.objects.all())
+            places[version.pk] = {model_row.pk: place for place, model_row in enumerate(rows, 1)}
+        return places[version.pk][row.pk]
+
+    def _header_name(header: VersionElement | None, version: Version | None) -> str:
+        if header is None:
+            return ""
+        name = header.current.name
+        if version and version.status != VersionStatus.DRAFT and version.major is not None:
+            name = f"{name}/{version.major}"
+        return name
+
+    def _sort_key(entry: dict) -> tuple[int, str]:
+        return (entry["place"], entry["row"].current.name)
 
     models_by_dataset: dict[int, dict] = {}
     dependent_model_ids: set[int] = set()
     for model in models:
-        meta = _pick_metadata(model.metadata.all(), model.metadata_version)
-        if not meta:
+        version = model.metadata_version
+        row = _element_model(version, model.element_uuid)
+        if row is None:
             logger.warning(
                 "Missing metadata for dependent model (model_id=%s, dataset_id=%s, metadata_version_id=%s).",
                 model.id,
@@ -3681,101 +3786,25 @@ def _dependent_models_to_tabular(dependent_models: list, language: str | None = 
         dependent_model_ids.add(model.id)
 
         dataset = model.dataset
-        dataset_meta = _dataset_header_row(dataset, model.metadata_version)
-        dataset_name = dataset_meta.current.name if dataset_meta else ""
-        if (
-            dataset_meta
-            and model.metadata_version
-            and model.metadata_version.status != VersionStatus.DRAFT
-            and model.metadata_version.major is not None
-        ):
-            dataset_name = f"{dataset_meta.current.name}/{model.metadata_version.major}"
-
-        prop_names = set()
-        prop_list_qs = model.property_list.all()
-        if model.metadata_version is not None:
-            prop_list_qs = prop_list_qs.filter(metadata_version=model.metadata_version)
-
-        for prop_list_item in prop_list_qs:
-            prop_meta_qs = prop_list_item.property.metadata.all()
-            if model.metadata_version is not None:
-                prop_meta_qs = prop_meta_qs.filter(metadata_version=model.metadata_version)
-            if prop_meta := prop_meta_qs.first():
-                prop_names.add(prop_meta.name)
-
+        dataset_meta = _dataset_header_row(dataset, version)
         dataset_bucket = models_by_dataset.setdefault(
             dataset.id,
             {
                 "dataset": dataset,
                 "dataset_meta": dataset_meta,
-                "dataset_name": dataset_name,
+                "dataset_name": _header_name(dataset_meta, version),
                 "models": [],
             },
         )
         if dataset_bucket["dataset_meta"] is None and dataset_meta is not None:
             dataset_bucket["dataset_meta"] = dataset_meta
-            dataset_bucket["dataset_name"] = dataset_name
+            dataset_bucket["dataset_name"] = _header_name(dataset_meta, version)
 
-        dataset_bucket["models"].append(
-            {
-                "model": model,
-                "meta": meta,
-                "prop_names": prop_names,
-            }
-        )
+        dataset_bucket["models"].append({"model": model, "row": row, "place": _place(version, row)})
 
-    def _dataset_sort_key(entry: dict) -> str:
-        dataset_name = entry["dataset_name"] or entry["dataset"].name or ""
-        return dataset_name
-
-    def _model_sort_key(entry: dict) -> tuple[int, str]:
-        meta = entry["meta"]
-        order = meta.order if meta.order is not None else 0
-        return (order, meta.name)
-
-    def _parse_ref_keys(ref_value: str | None) -> list[str]:
-        if not ref_value:
-            return []
-        return [key.strip() for key in ref_value.split(",") if key.strip()]
-
-    def _yield_pk_properties(target_model: Model, target_meta: Metadata, version: Version | None) -> Generator:
-        prop_filter = {"model": target_model, "given": True}
-        if version is not None:
-            prop_filter["metadata_version"] = version
-        pk_props = Property.objects.filter(**prop_filter).prefetch_related("metadata")
-        pk_prop_meta_by_name = {}
-        for prop in pk_props:
-            prop_meta_qs = prop.metadata.all()
-            if version is not None:
-                prop_meta_qs = prop_meta_qs.filter(metadata_version=version)
-            if prop_meta := prop_meta_qs.first():
-                pk_prop_meta_by_name[prop_meta.name] = (prop, prop_meta)
-
-        for ref_key in _parse_ref_keys(target_meta.ref):
-            if ref_key in pk_prop_meta_by_name:
-                prop, prop_meta = pk_prop_meta_by_name[ref_key]
-                yield to_row(
-                    DATASET,
-                    {
-                        "id": prop_meta.uuid,
-                        "property": prop_meta.name,
-                        "type": get_type_repr(prop_meta),
-                        "level": prop_meta.level_given,
-                        "access": _get_access(prop_meta.access),
-                        "uri": prop_meta.uri,
-                        "title": prop_meta.title,
-                        "description": prop_meta.description,
-                        "source": prop_meta.source,
-                        "prepare": spinta_adapter.canonical_expression(prop_meta.prepare),
-                        "ref": _prop_ref_to_tabular(prop, prop_meta),
-                        "status": _get_title(prop_meta.status),
-                        "visibility": _get_visibility(prop_meta.visibility),
-                        "eli": prop_meta.eli,
-                        "count": prop_meta.count,
-                    },
-                )
-
-    sorted_datasets = sorted(models_by_dataset.values(), key=_dataset_sort_key)
+    sorted_datasets = sorted(
+        models_by_dataset.values(), key=lambda entry: entry["dataset_name"] or entry["dataset"].name or ""
+    )
     for dataset_index, dataset_entry in enumerate(sorted_datasets):
         dataset = dataset_entry["dataset"]
         dataset_meta = dataset_entry["dataset_meta"]
@@ -3800,47 +3829,24 @@ def _dependent_models_to_tabular(dependent_models: list, language: str | None = 
         for model_entry in dataset_entry["models"]:
             base = model_entry["model"].base.model if model_entry["model"].base else None
             if base and base.id not in dependent_model_ids:
-                base_meta = _pick_metadata(base.metadata.all(), base.metadata_version)
-                if base_meta:
-                    base_models.append(
-                        {
-                            "model": base,
-                            "meta": base_meta,
-                            "prop_names": set(),
-                        }
-                    )
+                base_row = _element_model(base.metadata_version, base.element_uuid)
+                if base_row is not None:
+                    place = _place(base.metadata_version, base_row)
+                    base_models.append({"model": base, "row": base_row, "place": place})
 
-        for base_entry in sorted(base_models, key=_model_sort_key):
+        for base_entry in sorted(base_models, key=_sort_key):
             base_model = base_entry["model"]
-            base_meta = base_entry["meta"]
             if base_model.id in rendered_model_ids:
                 continue
-            yield to_row(
-                DATASET,
-                {
-                    "id": base_meta.uuid,
-                    "model": _to_relative_model_name(base_meta.name, dataset),
-                    "level": base_meta.level_given,
-                    "access": _get_access(base_meta.access),
-                    "title": base_meta.title,
-                    "description": base_meta.description,
-                    "uri": base_meta.uri,
-                    "source": base_meta.source,
-                    "status": _get_title(base_meta.status),
-                    "visibility": _get_visibility(base_meta.visibility),
-                    "count": base_meta.count,
-                    "eli": base_meta.eli,
-                    "prepare": spinta_adapter.canonical_expression(base_meta.prepare),
-                    "ref": base_meta.ref or "",
-                },
-            )
-            yield from _yield_pk_properties(base_model, base_meta, base_model.metadata_version)
+            base_element = base_entry["row"].current
+            yield _model_to_row(dataset, base_element, base_element.ref or "")
+            yield from _yield_pk_properties(base_entry["row"].uuid, base_element.ref, base_model.metadata_version)
             rendered_model_ids.add(base_model.id)
 
         current_base_key: tuple[int, int | None] | None = None
-        for model_entry in sorted(dataset_entry["models"], key=_model_sort_key):
+        for model_entry in sorted(dataset_entry["models"], key=_sort_key):
             model = model_entry["model"]
-            meta = model_entry["meta"]
+            element = model_entry["row"].current
             if model.id in rendered_model_ids:
                 continue
             next_base_key = None
@@ -3854,28 +3860,135 @@ def _dependent_models_to_tabular(dependent_models: list, language: str | None = 
                     base_version = model.metadata_version or model.base.metadata_version
                     yield from _base_to_tabular(model.base, version=base_version)
                 current_base_key = next_base_key
-            yield to_row(
-                DATASET,
-                {
-                    "id": meta.uuid,
-                    "model": _to_relative_model_name(meta.name, dataset),
-                    "level": meta.level_given,
-                    "access": _get_access(meta.access),
-                    "title": meta.title,
-                    "description": meta.description,
-                    "uri": meta.uri,
-                    "source": meta.source,
-                    "status": _get_title(meta.status),
-                    "visibility": _get_visibility(meta.visibility),
-                    "count": meta.count,
-                    "eli": meta.eli,
-                    "prepare": spinta_adapter.canonical_expression(meta.prepare),
-                    "ref": meta.ref or "",
-                },
-            )
-            yield from _yield_pk_properties(model, meta, model.metadata_version)
+            yield _model_to_row(dataset, element, element.ref or "")
+            yield from _yield_pk_properties(model_entry["row"].uuid, element.ref, model.metadata_version)
         if current_base_key is not None and dataset_index < len(sorted_datasets) - 1:
             yield from _end_marker("base")
+
+
+def _yield_pk_properties(model_uuid: str, model_ref: str | None, version: Version | None) -> Generator:
+    """The key properties of a model, in the order its `ref` names them (the rows of a dependent model)."""
+    if version is None:
+        return
+    by_name = {element.name: element for element in _property_elements(version, model_uuid)}
+    for ref_key in _ref_keys(model_ref):
+        if element := by_name.get(ref_key):
+            yield to_row(DATASET, _property_cells(element, version.dataset))
+
+
+def _models_to_tabular(
+    dataset: Dataset, separator: bool = False, version: Version | None = None, language: str | None = None
+) -> Generator:
+    version = version or dataset.latest_version()
+    if version is None:
+        return
+    resource = None
+    base = None
+    for row in _current_rows(version, ModelElement, ModelElement.objects.all()):
+        element = row.current
+        model = _legacy_row(Model, version, row.uuid)
+        distribution = model.distribution if model is not None else None
+        if distribution != resource:
+            if resource:
+                yield from _end_marker("resource")
+            if distribution:
+                yield from _resource_to_tabular(distribution, version=version, language=language)
+            resource = distribution
+
+        model_base = model.base if model is not None else None
+        if model_base and not base:
+            yield from _base_to_tabular(model_base, version=version)
+            base = model_base
+        elif not model_base and base:
+            yield from _end_marker("base")
+            base = None
+
+        yield _model_to_row(dataset, element, _model_ref(version, row.uuid, element))
+        if model is not None:
+            yield from _comments_to_tabular(model)
+            yield from _params_to_tabular(model, version=version)
+            yield from _scopes_to_tabular(model, version=version)
+        yield from _properties_to_tabular(dataset, row.uuid, version)
+        if separator:
+            yield to_row(DATASET, {})
+
+
+def _resource_models_to_tabular(
+    resource: DatasetDistribution, separator: bool = False, version: Version | None = None
+) -> Generator:
+    version = version or resource.metadata_version
+    if version is None or not resource.element_uuid:
+        return
+    rows = _current_rows(version, ModelElement, ModelElement.objects.filter(distribution_uuid=resource.element_uuid))
+    base = None
+    for row in rows:
+        element = row.current
+        model = _legacy_row(Model, version, row.uuid)
+        model_base = model.base if model is not None else None
+        if model_base and not base:
+            yield from _base_to_tabular(model_base, version=version)
+            base = model_base
+        elif not model_base and base:
+            yield from _end_marker("base")
+            base = None
+
+        yield _model_to_row(resource.dataset, element, _model_ref(version, row.uuid, element))
+        if model is not None:
+            yield from _params_to_tabular(model, version=version)
+            yield from _scopes_to_tabular(model, version=version)
+        yield from _properties_to_tabular(resource.dataset, row.uuid, version)
+        if separator:
+            yield to_row(DATASET, {})
+
+
+def _properties_to_tabular(dataset: Dataset, model_uuid: str, version: Version) -> Generator:
+    """The property rows of a model, in index order, from `PropertyElement`. Their comments and enums are the legacy
+    rows' (D-065), which the kinds that stay on `Metadata` link to."""
+    for row in _current_rows(version, PropertyElement, PropertyElement.objects.filter(model_uuid=model_uuid)):
+        element = row.current
+        yield to_row(DATASET, _property_cells(element, dataset))
+        if prop := _legacy_row(Property, version, element.uuid):
+            yield from _comments_to_tabular(prop)
+            yield from _enums_to_tabular(prop, version=version)
+
+
+def _prop_ref_to_tabular(element: PropertyElement, dataset: Dataset) -> str:
+    """The `ref` cell of a property: a reference is `Model[key, ...]`, its keys from `ref_props` (spec 6.9)."""
+    if element.type != "ref":
+        return element.ref
+    ref_model = _to_relative_model_name(element.ref, dataset)
+    keys = _ref_keys(element.ref_props)
+    return f"{ref_model}[{', '.join(keys)}]" if keys else ref_model
+
+
+def _dataset_resources_to_tabular(
+    dataset: Dataset, version: Version | None = None, language: str | None = None
+) -> Generator:
+    version = version or dataset.latest_version()
+    distribution_filter = {"dataset": dataset}
+    metadata_queryset = Metadata.objects.all()
+    if version is not None:
+        distribution_filter["metadata_version"] = version
+        metadata_queryset = metadata_queryset.filter(metadata_version=version)
+    distributions = (
+        DatasetDistribution.objects.filter(**distribution_filter)
+        .prefetch_related(Prefetch("metadata", queryset=metadata_queryset.order_by("order")))
+        .order_by("metadata__order")
+    )
+    # A resource that a model of the version is in is written with the model (its `distribution_uuid`, spec 6.2).
+    with_models: set[str] = set()
+    if version is not None:
+        model_rows = VersionElement.objects.filter(
+            version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
+        ).values("current_id")
+        with_models = set(
+            ModelElement.objects.filter(pk__in=model_rows)
+            .exclude(distribution_uuid="")
+            .values_list("distribution_uuid", flat=True)
+        )
+    for distribution in distributions:
+        if distribution.element_uuid not in with_models:
+            yield from _resource_to_tabular(distribution, version=version, language=language)
 
 
 def to_row(keys, values) -> Dict:
@@ -3957,27 +4070,6 @@ def _dataset_to_tabular(
     yield from _params_to_tabular(dataset, separator=separator, version=version)
     yield from _dataset_resources_to_tabular(dataset, version=version, language=language)
     yield from _models_to_tabular(dataset, separator=separator, version=version, language=language)
-
-
-def _dataset_resources_to_tabular(
-    dataset: Dataset, version: Version | None = None, language: str | None = None
-) -> Generator:
-    distribution_filter = {"dataset": dataset, "model__isnull": True}
-    model_filter = {"dataset": dataset, "distribution__isnull": False}
-    metadata_queryset = Metadata.objects.all()
-    if version is not None:
-        distribution_filter["metadata_version"] = version
-        model_filter["metadata__metadata_version"] = version
-        metadata_queryset = metadata_queryset.filter(metadata_version=version)
-    distributions = (
-        DatasetDistribution.objects.filter(**distribution_filter)
-        .prefetch_related(Prefetch("metadata", queryset=metadata_queryset.order_by("order")))
-        .order_by("metadata__order")
-    )
-    distributions_with_models = set(Model.objects.filter(**model_filter).values_list("distribution_id", flat=True))
-    for distribution in distributions:
-        if distribution.pk not in distributions_with_models:
-            yield from _resource_to_tabular(distribution, version=version, language=language)
 
 
 def _enums_to_tabular(obj: models.Model, separator: bool = False, version: Version | None = None) -> Generator:
@@ -4105,169 +4197,6 @@ def _scopes_to_tabular(model: Model, version: Version | None = None) -> Generato
         )
 
 
-def _models_to_tabular(
-    dataset: Dataset, separator: bool = False, version: Version | None = None, language: str | None = None
-) -> Generator:
-    model_filter = {"dataset": dataset}
-    model_metadata_filter = {}
-    property_list_filter = {}
-    metadata_queryset = Metadata.objects.all()
-    property_metadata_queryset = Metadata.objects.all()
-    distribution_metadata_queryset = Metadata.objects.all()
-    base_metadata_queryset = Metadata.objects.all()
-
-    if version is not None:
-        model_filter["metadata_version"] = version
-        model_metadata_filter["metadata_version"] = version
-        property_list_filter["metadata_version"] = version
-        metadata_queryset = metadata_queryset.filter(metadata_version=version)
-        property_metadata_queryset = property_metadata_queryset.filter(metadata_version=version)
-        distribution_metadata_queryset = distribution_metadata_queryset.filter(metadata_version=version)
-        base_metadata_queryset = base_metadata_queryset.filter(metadata_version=version)
-
-    property_list_queryset = (
-        PropertyList.objects.filter(**property_list_filter)
-        .select_related("property")
-        .prefetch_related(Prefetch("property__metadata", queryset=property_metadata_queryset))
-    )
-
-    dataset_models = (
-        Model.objects.filter(**model_filter)
-        .select_related("distribution", "base")
-        .prefetch_related(
-            Prefetch("metadata", queryset=metadata_queryset.order_by("order")),
-            Prefetch("property_list", queryset=property_list_queryset),
-            Prefetch("distribution__metadata", queryset=distribution_metadata_queryset),
-            Prefetch("base__metadata", queryset=base_metadata_queryset),
-        )
-        .order_by("metadata__order")
-    )
-
-    resource = None
-    base = None
-    for model in dataset_models:
-        if model.distribution != resource:
-            if resource:
-                yield from _end_marker("resource")
-            if model.distribution:
-                yield from _resource_to_tabular(model.distribution, version=version, language=language)
-            resource = model.distribution
-
-        if model.base and not base:
-            yield from _base_to_tabular(model.base, version=version)
-            base = model.base
-        elif not model.base and base:
-            yield from _end_marker("base")
-            base = None
-
-        if meta := model.metadata.first():
-            prop_names = set()
-            for prop_list_item in model.property_list.all():
-                if prop_meta := prop_list_item.property.metadata.first():
-                    prop_names.add(prop_meta.name)
-            yield to_row(
-                DATASET,
-                {
-                    "id": meta.uuid,
-                    "model": _to_relative_model_name(meta.name, dataset),
-                    "level": meta.level_given,
-                    "access": _get_access(meta.access),
-                    "title": meta.title,
-                    "description": meta.description,
-                    "uri": meta.uri,
-                    "source": meta.source,
-                    "status": _get_title(meta.status),
-                    "visibility": _get_visibility(meta.visibility),
-                    "count": meta.count,
-                    "eli": meta.eli,
-                    "prepare": spinta_adapter.canonical_expression(meta.prepare),
-                    "ref": ", ".join(sorted(prop_names)) if prop_names else (meta.ref or ""),
-                },
-            )
-
-            yield from _comments_to_tabular(model)
-            yield from _params_to_tabular(model, version=version)
-            yield from _scopes_to_tabular(model, version=version)
-            yield from _properties_to_tabular(model, version=version)
-            if separator:
-                yield to_row(DATASET, {})
-
-
-def _resource_models_to_tabular(
-    resource: DatasetDistribution, separator: bool = False, version: Version | None = None
-) -> Generator:
-    model_filter = {"distribution": resource, "dataset": resource.dataset}
-    model_metadata_filter = {}
-    property_list_filter = {}
-    metadata_queryset = Metadata.objects.all()
-    property_metadata_queryset = Metadata.objects.all()
-    distribution_metadata_queryset = Metadata.objects.all()
-    base_metadata_queryset = Metadata.objects.all()
-
-    if version is not None:
-        model_filter["metadata_version"] = version
-        model_metadata_filter["metadata_version"] = version
-        property_list_filter["metadata_version"] = version
-        metadata_queryset = metadata_queryset.filter(metadata_version=version)
-        property_metadata_queryset = property_metadata_queryset.filter(metadata_version=version)
-        distribution_metadata_queryset = distribution_metadata_queryset.filter(metadata_version=version)
-        base_metadata_queryset = base_metadata_queryset.filter(metadata_version=version)
-
-    property_list_queryset = (
-        PropertyList.objects.filter(**property_list_filter)
-        .select_related("property")
-        .prefetch_related(Prefetch("property__metadata", queryset=property_metadata_queryset))
-    )
-
-    resource_models = (
-        Model.objects.filter(**model_filter)
-        .select_related("base")
-        .prefetch_related(
-            Prefetch("metadata", queryset=metadata_queryset.order_by("order")),
-            Prefetch("property_list", queryset=property_list_queryset),
-            Prefetch("distribution__metadata", queryset=distribution_metadata_queryset),
-            Prefetch("base__metadata", queryset=base_metadata_queryset),
-        )
-        .order_by("metadata__order")
-    )
-
-    base = None
-    for model in resource_models:
-        if model.base and not base:
-            yield from _base_to_tabular(model.base, version=version)
-            base = model.base
-        elif not model.base and base:
-            yield from _end_marker("base")
-            base = None
-
-        if meta := model.metadata.first():
-            prop_names = set()
-            for prop_list_item in model.property_list.all():
-                if prop_meta := prop_list_item.property.metadata.first():
-                    prop_names.add(prop_meta.name)
-
-            yield to_row(
-                DATASET,
-                {
-                    "id": meta.uuid,
-                    "model": _to_relative_model_name(meta.name, resource.dataset),
-                    "level": meta.level_given,
-                    "access": _get_access(meta.access),
-                    "title": meta.title,
-                    "description": meta.description,
-                    "uri": meta.uri,
-                    "source": meta.source,
-                    "prepare": spinta_adapter.canonical_expression(meta.prepare),
-                    "ref": ", ".join(sorted(prop_names)) if prop_names else (meta.ref or ""),
-                },
-            )
-            yield from _params_to_tabular(model, version=version)
-            yield from _scopes_to_tabular(model, version=version)
-            yield from _properties_to_tabular(model, version=version)
-            if separator:
-                yield to_row(DATASET, {})
-
-
 def _resource_to_tabular(
     resource: DatasetDistribution, version: Version | None = None, language: str | None = None
 ) -> Generator:
@@ -4341,47 +4270,6 @@ def _base_to_tabular(base: Base, version: Version | None = None) -> Generator:
         yield from _comments_to_tabular(base)
 
 
-def _properties_to_tabular(model: Model, version: Version | None = None) -> Generator:
-    prop_filter = {"model": model, "given": True}
-    property_metadata_queryset = Metadata.objects.all()
-
-    if version is not None:
-        prop_filter["metadata_version"] = version
-        property_metadata_queryset = property_metadata_queryset.filter(metadata_version=version)
-
-    props = (
-        Property.objects.filter(**prop_filter)
-        .prefetch_related(Prefetch("metadata", queryset=property_metadata_queryset.order_by("order")))
-        .order_by("metadata__order", "pk")
-    )
-    props_list = list(props)
-    for prop in props_list:
-        if meta := prop.metadata.first():
-            yield to_row(
-                DATASET,
-                {
-                    "id": meta.uuid,
-                    "property": meta.name,
-                    "type": get_type_repr(meta),
-                    "level": meta.level_given,
-                    "access": _get_access(meta.access),
-                    "uri": meta.uri,
-                    "title": meta.title,
-                    "description": meta.description,
-                    "source": meta.source,
-                    "prepare": spinta_adapter.canonical_expression(meta.prepare),
-                    "ref": _prop_ref_to_tabular(prop, meta),
-                    "status": _get_title(meta.status),
-                    "visibility": _get_visibility(meta.visibility),
-                    "eli": meta.eli,
-                    "count": meta.count,
-                },
-            )
-
-            yield from _comments_to_tabular(prop)
-            yield from _enums_to_tabular(prop, version=version)
-
-
 def _to_relative_model_name(name: str, dataset: Dataset) -> str:
     if dataset.name:
         if name == dataset.name:
@@ -4418,19 +4306,6 @@ def _get_visibility(visibility: int) -> str:
 
 def _get_title(obj: Status | None) -> str:
     return "" if obj is None else obj.codename
-
-
-def _prop_ref_to_tabular(prop: Property, meta: Metadata) -> str:
-    ref = meta.ref
-    if meta.type == "ref":
-        ref_model = _to_relative_model_name(meta.ref, meta.dataset)
-        ref_props = prop.property_list.values_list("property__metadata__name", flat=True)
-        if ref_props:
-            ref_props = ", ".join(ref_props)
-            ref = f"{ref_model}[{ref_props}]"
-        else:
-            ref = ref_model
-    return ref
 
 
 def get_srid(type_args):

@@ -81,8 +81,8 @@ def add_header_element(version, name: str):
 
 
 def restore_legacy_metadata(version) -> None:
-    """Writes the `Metadata` rows of the legacy models, properties, enum items, param items, bases and prefixes of `version`,
-    as the import wrote them before the stop (35-1-16, 35-1-17 units 01 to 04).
+    """Writes the `Metadata` rows of the legacy models, properties, enum items, param items, bases, prefixes and scopes of
+    `version`, as the import wrote them before the stop (35-1-16, 35-1-17 units 01 to 04). Scopes: `restore_scope_metadata`.
 
     The backfills of the element rows read these rows (D-065). The content is the element row's, so each backfill gets the
     content the import had. The row's uuid is the element key.
@@ -256,6 +256,44 @@ def restore_legacy_metadata(version) -> None:
             source=element.source,
             status=Status.objects.filter(codename=element.status).first(),
             level_given=element.level_given,
+            title=element.safe_translation_getter("title", any_language=True) or "",
+            description=element.safe_translation_getter("description", any_language=True) or "",
+            version=1,
+            order=row.index,
+        )
+
+
+def restore_scope_metadata(version) -> None:
+    """Writes the `Metadata` rows of the scopes of `version`, as the import wrote them before unit 05 (35-1-17).
+
+    Only the scope tests call it: the rows the scope backfills read (0047, 0067, 0069). The row's uuid is the element key.
+    """
+    from vitrina.structure.element_reads import access_level
+    from vitrina.structure.models import Metadata, ModelScope, ModelScopeElement
+
+    for legacy in ModelScope.objects.filter(metadata_version=version).exclude(element_uuid=""):
+        row = VersionElement.objects.filter(
+            version=version,
+            element_type=ContentType.objects.get_for_model(ModelScopeElement),
+            uuid=legacy.element_uuid,
+            current_id__isnull=False,
+        ).first()
+        if row is None:
+            continue
+        element = row.current
+        Metadata.objects.create(
+            uuid=legacy.element_uuid,
+            dataset=version.dataset,
+            content_type=ContentType.objects.get_for_model(ModelScope),
+            object_id=legacy.pk,
+            metadata_version=version,
+            name=element.name,
+            uri=element.uri,
+            ref=element.ref,
+            prepare=element.prepare,
+            level_given=element.level_given,
+            access=access_level(element.access),
+            eli=element.eli,
             title=element.safe_translation_getter("title", any_language=True) or "",
             description=element.safe_translation_getter("description", any_language=True) or "",
             version=1,

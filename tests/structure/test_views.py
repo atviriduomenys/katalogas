@@ -5325,6 +5325,8 @@ def _scope_setup(version, model, ref: str = "test_scope", prepare: str = "open")
         prepare=prepare,
         metadata_version=version,
     )
+    scope.element_uuid = str(scope_meta.uuid)  # the key the views find the legacy row by (D-076)
+    scope.save()
     mirror_legacy_structure(version)
     _mirror_scope(version, scope_meta, ref)
     return scope

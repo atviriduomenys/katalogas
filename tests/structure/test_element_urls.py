@@ -520,14 +520,15 @@ class TestScopeRoutes:
         person = VersionElement.objects.get(
             version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
         )
-        legacy = Metadata.objects.get(
-            metadata_version=version, content_type=ContentType.objects.get_for_model(ModelScope)
-        )
+        legacy = ModelScope.objects.get(metadata_version=version)
         html = app.get(reverse("model-structure", args=[version.dataset_id, version.pk, "Person"])).text
 
         assert row.current.name == "ids"
         assert row.current.model_uuid == person.uuid
-        assert legacy.uuid == row.uuid
+        assert legacy.element_uuid == row.uuid
+        assert not Metadata.objects.filter(
+            metadata_version=version, content_type=ContentType.objects.get_for_model(ModelScope)
+        ).exists()
         assert _scope_url(version, "Person", "ids") in html
 
 
@@ -577,13 +578,12 @@ class TestElementWrites:
         resp = form.submit()
 
         row = VersionElement.objects.get(version=version, uuid=scope_uuid, current_id__isnull=False).current
-        legacy = Metadata.objects.get(
-            metadata_version=version, content_type=ContentType.objects.get_for_model(ModelScope), uuid=scope_uuid
-        )
         html = app.get(_model_page_url(version)).text
         assert resp.location == _model_page_url(version)
         assert (row.name, row.ref, row.prepare, row.title) == ("codes", "codes", "select(code)", "Kodai")
-        assert (legacy.ref, legacy.prepare) == ("codes", "select(code)")
+        assert not Metadata.objects.filter(
+            metadata_version=version, content_type=ContentType.objects.get_for_model(ModelScope)
+        ).exists()
         assert _current_scope_uuid(version, "ids") is None
         assert _scope_url(version, "Person", "codes") in html
         assert _scope_url(version, "Person", "ids") not in html
@@ -603,10 +603,6 @@ class TestElementWrites:
 
         assert "ref" in resp.context["form"].errors
         assert VersionElement.objects.get(version=version, uuid=scope_uuid).current.name == "codes"
-        legacy = Metadata.objects.get(
-            metadata_version=version, content_type=ContentType.objects.get_for_model(ModelScope), uuid=scope_uuid
-        )
-        assert legacy.ref == "codes"
 
     def test_scope_create_refuses_a_name_the_model_has(self, app: DjangoTestApp):
         app.set_user(UserFactory(is_staff=True))

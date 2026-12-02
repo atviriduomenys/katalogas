@@ -22,8 +22,9 @@ from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.statistics.factories import ModelDownloadStatsFactory
 from vitrina.statistics.services import _update_dataset_maturity_level_and_object_count_stats
 from vitrina.structure import VersionStatus
+from vitrina.structure.element_reads import element_child
 from vitrina.structure.factories import MetadataFactory, ModelFactory, VersionFactory
-from vitrina.structure.models import Model
+from vitrina.structure.models import Model, ModelElement
 from vitrina.users.factories import UserFactory
 from tests.structure.helpers import add_model_element
 
@@ -120,18 +121,13 @@ def test_dynamic_resource_retrieve_data_reads_the_model_rows_of_the_version():
 
 
 @pytest.mark.django_db
-def test_a_dataset_rename_renames_the_legacy_model_rows_of_the_element_rows(app: DjangoTestApp):
+def test_a_dataset_rename_renames_the_model_elements_of_the_drafts_and_not_a_released_version(app: DjangoTestApp):
+    """The model names of each draft follow a dataset rename, and a released version keeps its names (D-082)."""
     dataset = DatasetFactory()
-    version = _draft(dataset)
-    add_model_element(version, "old/Person", "m-1")
-    meta = MetadataFactory(
-        content_type=ContentType.objects.get_for_model(Model),
-        object_id=0,
-        dataset=dataset,
-        uuid="m-1",
-        name="old/Person",
-        metadata_version=version,
-    )
+    draft = _draft(dataset)
+    released = VersionFactory(dataset=dataset, status=VersionStatus.STABLE)
+    add_model_element(draft, "old/Person", "m-1")
+    add_model_element(released, "old/Person", "m-2")
     new_name = f"{dataset.organization.name}renamed"
     user = UserFactory(is_staff=True)
     app.set_user(user)
@@ -140,8 +136,8 @@ def test_a_dataset_rename_renames_the_legacy_model_rows_of_the_element_rows(app:
     form["name"] = new_name
     form.submit()
 
-    meta.refresh_from_db()
-    assert meta.name == f"{new_name}/Person"
+    assert element_child(draft, ModelElement, "m-1").name == f"{new_name}/Person"
+    assert element_child(released, ModelElement, "m-2").name == "old/Person"
 
 
 @pytest.mark.django_db

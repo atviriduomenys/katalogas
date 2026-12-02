@@ -27,7 +27,8 @@ from vitrina.resources.models import (
     DISTRIBUTION_STANDARD_URI,
 )
 from vitrina.structure.factories import MetadataFactory, VersionFactory, get_or_create_root_draft
-from vitrina.structure.models import Metadata, VersionElement
+from vitrina.structure.element_reads import element_child
+from vitrina.structure.models import DistributionElement, Metadata, VersionElement
 from tests.structure.helpers import add_distribution_element
 from vitrina.users.factories import UserFactory
 
@@ -517,20 +518,15 @@ class TestDcatDistributionUpdateView:
 
         assert response.status_code == 200
 
-    def test_post_updates_metadata_when_it_exists(self, app: DjangoTestApp):
+    def test_post_updates_the_resource_row_of_the_draft(self, app: DjangoTestApp):
         org = OrganizationFactory()
         dataset = DatasetFactory(organization=org, is_public=False)
         availability_schema, _ = ConceptSchema.objects.get_or_create(uri=DISTRIBUTION_AVAILABILITY_SCHEMA_URI)
         availability = ConceptFactory(concept_schemas=[availability_schema])
-        distribution = DatasetDistributionFactory(dataset=dataset, availability=availability)
-        metadata = MetadataFactory.create(
-            dataset=dataset,
-            content_type=ContentType.objects.get_for_model(distribution),
-            object_id=distribution.pk,
-            name="old-name",
-            title="Old Title",
-            description="Old description",
-            version=1,
+        draft = get_or_create_root_draft(dataset)
+        row = add_distribution_element(draft, "old-name")
+        distribution = DatasetDistributionFactory(
+            dataset=dataset, availability=availability, element_uuid=row.uuid, metadata_version=draft, name="old-name"
         )
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -550,11 +546,10 @@ class TestDcatDistributionUpdateView:
         form["description"] = "New description"
         form.submit()
 
-        metadata.refresh_from_db()
-        assert metadata.name == "new-name"
-        assert metadata.title == "New Title"
-        assert metadata.description == "New description"
-        assert metadata.version == 2
+        element = element_child(draft, DistributionElement, row.uuid)
+        assert element.name == "new-name"
+        assert element.title == "New Title"
+        assert element.description == "New description"
 
     def test_post_updates_all_fields(self, app: DjangoTestApp):
         org = OrganizationFactory()

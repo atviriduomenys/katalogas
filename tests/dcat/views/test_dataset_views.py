@@ -36,6 +36,7 @@ from vitrina.datasets.factories import (
     RelationFactory,
 )
 from vitrina.structure.factories import MetadataFactory, VersionFactory, get_or_create_root_draft
+from tests.structure.helpers import add_model_element
 from tests.structure.test_element_rows import add_model, add_property
 from vitrina.datasets.models import (
     Attribution,
@@ -59,9 +60,10 @@ from vitrina.identifiers.factories import IdentifierFactory
 from vitrina.identifiers.models import Identifier, Agency
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.orgs.models import Representative
-from vitrina.structure.element_reads import header_element
+from vitrina.structure.element_reads import element_child, header_element
 from vitrina.structure.services import create_draft, ensure_dataset_header
-from vitrina.structure.models import Metadata, Version, VersionElement
+from vitrina.structure import VersionStatus
+from vitrina.structure.models import Metadata, ModelElement, Version, VersionElement
 from vitrina.users.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -1330,6 +1332,50 @@ class TestDcatDatasetUpdateView:
         )
         assert metadata.count() == 0
         assert header_element(draft).title == "Catalogue Without Metadata"
+
+    def test_post_renames_the_model_elements_of_the_drafts_and_not_a_released_version(self, app: DjangoTestApp):
+        """D-082: a dataset rename renames the model elements of its drafts; a released version keeps its names."""
+        org = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.INFORMATION_SYSTEM)
+        importance_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_IMPORTANCE_SCHEMA_URI)
+        importance = ConceptFactory(concept_schemas=[importance_schema])
+        is_type_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_TYPE_SCHEMA_URI)
+        is_type = ConceptFactory(concept_schemas=[is_type_schema])
+        dataset = DatasetFactory(
+            organization=org,
+            subclass=subclass,
+            is_public=False,
+            information_system_importance=importance,
+            information_system_type=is_type,
+            information_system_publishers=[org],
+        )
+        DatasetAttributionFactory(
+            dataset=dataset,
+            attribution=Attribution.objects.get(name=Attribution.CREATOR),
+            organization=org,
+        )
+        draft = create_draft(dataset)
+        released = VersionFactory(dataset=dataset, status=VersionStatus.STABLE)
+        add_model_element(draft, f"{dataset.name}/Person", "m-1")
+        add_model_element(released, f"{dataset.name}/Person", "m-2")
+        old_name = dataset.name
+        app.set_user(UserFactory(is_staff=True))
+
+        url = reverse("dcat-dataset-update", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk})
+        form = app.get(url).forms["wizard-fragment-form"]
+        form["name"] = "renamedmodels"
+        form["identifier"] = "1234"
+        form["information_system_importance"] = importance.pk
+        form["information_system_type"] = is_type.pk
+        form["information_system_publishers"] = [str(org.pk)]
+        form["creator"].force_value(str(org.pk))
+        form["information_system_assessment_url"] = "https://example.com/assessment"
+        form.submit()
+
+        dataset.refresh_from_db()
+        assert dataset.name != old_name
+        assert element_child(draft, ModelElement, "m-1").name == f"{dataset.name}/Person"
+        assert element_child(released, ModelElement, "m-2").name == f"{old_name}/Person"
 
     def test_post_updates_the_draft_header(self, app: DjangoTestApp):
         org = OrganizationFactory()

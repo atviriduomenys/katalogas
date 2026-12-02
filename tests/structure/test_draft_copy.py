@@ -288,16 +288,32 @@ def test_a_copied_draft_keeps_the_header_it_copied(app: DjangoTestApp):
 
 
 @pytest.mark.django_db
-def test_ensure_dataset_header_takes_the_uuid_of_the_dataset_metadata_row():
-    """The header of a draft has the uuid of the dataset's own `Metadata` row in the version, so an import finds it."""
-    dataset = _dataset(_name("header-uuid"))
+def test_ensure_dataset_header_restores_the_deleted_header_row_with_its_own_uuid():
+    """A deleted header row is restored with its own uuid, whatever the dataset's `Metadata` rows say (D-017)."""
+    dataset = _dataset(_name("header-uuid-restore"))
+    draft = create_draft(dataset)
+    ensure_dataset_header(draft)
+    [header_row] = _header_rows(draft)
+    Metadata.objects.filter(metadata_version=draft).update(uuid="not-the-header")
+    # A deleted header row keeps its previous element (spec 6.3): the row is deleted, not removed.
+    VersionElement.objects.filter(pk=header_row.pk).update(previous_id=header_row.current_id, current_id=None)
+
+    ensure_dataset_header(draft)
+
+    [row] = _header_rows(draft)
+    assert row.uuid == header_row.uuid
+
+
+@pytest.mark.django_db
+def test_ensure_dataset_header_gives_a_new_uuid_when_the_draft_has_no_header_row():
+    """A draft with no header row gets a new uuid, not the uuid of its `Metadata` row (D-017, D-043)."""
+    dataset = _dataset(_name("header-uuid-new"))
     draft = create_draft(dataset)
     meta = Metadata.objects.get(
         content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk, metadata_version=draft
     )
 
     ensure_dataset_header(draft)
-    ensure_dataset_header(draft)
 
     [header] = _header_rows(draft)
-    assert header.uuid == meta.uuid
+    assert header.uuid != meta.uuid

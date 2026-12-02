@@ -1615,6 +1615,7 @@ def test_model_create(app: DjangoTestApp):
         type="integer",
         metadata_version=version,
     )
+    mirror_legacy_structure(version)
 
     url = reverse("model-create", args=[dataset.pk, version.pk])
     revision_comment = RevisionComment(

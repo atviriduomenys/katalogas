@@ -66,17 +66,13 @@ def test_get_level_is_none_when_the_column_is_empty():
 def test_backfill_copies_the_first_catalogue_row_average_of_each_dataset():
     named = DatasetFactory()
     other = DatasetFactory()
-    # A model row of the dataset's pk, older than its catalogue rows, must not be the maturity.
-    MetadataFactory(content_type=ContentType.objects.get_for_model(Model), object_id=named.pk, average_level=9)
-    MetadataFactory(
-        dataset=named, content_type=ContentType.objects.get_for_model(Dataset), object_id=named.pk, average_level=3
-    )
+    # The factory's catalogue row is the lowest pk, so its value is the maturity; the later row and the model row are not.
+    Metadata.objects.filter(pk=_catalogue_rows(named).order_by("pk").first().pk).update(average_level=3)
     MetadataFactory(
         dataset=named, content_type=ContentType.objects.get_for_model(Dataset), object_id=named.pk, average_level=5
     )
-    MetadataFactory(
-        dataset=other, content_type=ContentType.objects.get_for_model(Dataset), object_id=other.pk, average_level=2
-    )
+    MetadataFactory(content_type=ContentType.objects.get_for_model(Model), object_id=named.pk, average_level=9)
+    _catalogue_rows(other).update(average_level=2)
     Dataset.objects.filter(pk__in=[named.pk, other.pk]).update(average_level=None)
 
     importlib.import_module(BACKFILL).fill_dataset_average_level(django_apps, None)

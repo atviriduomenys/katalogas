@@ -130,7 +130,7 @@ def corpus(db):
     )
 
     for dataset, level in ((dataset_a, 4), (dataset_b, 2), (dataset_c, 4)):
-        Dataset.objects.filter(pk=dataset.pk).update(average_level=level)
+        dataset.average_level = level  # saved with the datasets below
 
     request_a = RequestFactory(
         dataset=dataset_a,

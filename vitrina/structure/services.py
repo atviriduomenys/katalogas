@@ -667,11 +667,23 @@ def _set_kind(row: VersionElement, parent: VersionElement | None) -> None:
         row.origin_id = parent.origin_id
 
 
+def _has_no_given_level(element: Element) -> bool:
+    return isinstance(element, (ModelElement, PropertyElement, BaseElement)) and element.level_given is None
+
+
+def _legacy_default_level(element: Element) -> int:
+    """The level the legacy import gave a row with no given level: 5 with `ref` and `uri`, 4 with `ref`, else 3 (D-085)."""
+    if element.ref and element.uri:
+        return 5
+    return 4 if element.ref else 3
+
+
 def record_implied(version: Version, implied: Mapping[int, Mapping[str, Any]]) -> None:
     """Writes the implied values of the own elements of the draft or released `version`, then recomputes its changes.
 
     `implied` maps each element index of the Manifest document to its implied values (spec 6.5). A row with no index,
-    and a deleted row, gets null. Only the rows whose value differs are written. Then `change`, `kind` and `origin` of
+    and a deleted row, gets null. A model, property or base with no given level gets the legacy default level (D-085).
+    Only the rows whose value differs are written. Then `change`, `kind` and `origin` of
     each row with a `previous` and a `current` are computed again against the parent's rows, with the implied part
     (spec 6.3, 6.5, 6.7). Then the dataset's maturity is averaged again, with the implied levels (spec 5.9).
     """
@@ -683,6 +695,9 @@ def record_implied(version: Version, implied: Mapping[int, Mapping[str, Any]]) -
         if row.current_id is not None and row.element_type_id == header_type.pk:
             # The header's rule values (spec 6.9) take the place of the same fields that Spinta derived.
             value = {**(value or {}), **implied_header(version)}
+        elif row.current_id is not None and row.index is not None and _has_no_given_level(row.current):
+            # The legacy default level of a row with no given level (spec 5.9, D-085), over Spinta's value.
+            value = {**(value or {}), "level": _legacy_default_level(row.current)}
         if row.implied != value:
             row.implied = value
             written.append(row)

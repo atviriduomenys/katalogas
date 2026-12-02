@@ -277,24 +277,31 @@ def model_access(version: Version, model_uuid: str) -> int | None:
 
 
 def model_levels(version: Version, model_uuid: str) -> list[int]:
-    """The given levels of the model `model_uuid`, its properties and its base row (the levels the average is taken of)."""
+    """The level of the model `model_uuid`, of each of its properties and of its base row, each once: the given level,
+    else the implied one (the levels the average is taken of, spec 5.9, D-070).
+    """
     rows = [element_child(version, ModelElement, model_uuid), *property_elements(version, model_uuid)]
     base = base_element(version, model_uuid)
     if base is not None:
         rows.append(base)
-    return [row.level_given for row in rows if row is not None and row.level_given is not None]
+    levels = []
+    for row in rows:
+        if row is None:
+            continue
+        level = row.level_given if row.level_given is not None else implied_of(version, row.uuid).get("level")
+        if level is not None:
+            levels.append(level)
+    return levels
 
 
 def model_average_level(version: Version | None, model_uuid: str) -> int | None:
-    """The average of the levels of the model `model_uuid` (spec 5.9): `model_levels` and its implied `level`, rounded.
+    """The average of the levels of the model `model_uuid` (spec 5.9): `model_levels`, rounded.
 
     None when the model has no key or no level.
     """
     if version is None or not model_uuid:
         return None
     levels = model_levels(version, model_uuid)
-    if (implied := implied_of(version, model_uuid).get("level")) is not None:
-        levels.append(implied)
     return round(sum(levels) / len(levels)) if levels else None
 
 

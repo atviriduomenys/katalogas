@@ -71,3 +71,12 @@ def test_user_data_parsing(app: DjangoTestApp):
             "personal_code": "30000000000",
         }
         assert expected_user_data == _parse_user_data(xmlFile.read())
+
+
+def test_user_data_parsing_strips_whitespace(app: DjangoTestApp):
+    with open("tests/viisp/resources/response_with_user_data.xml", "r") as xmlFile:
+        xml = xmlFile.read().replace(
+            "<authentication:stringValue>test@test.lt</authentication:stringValue>",
+            "<authentication:stringValue>\n  test@test.lt \n</authentication:stringValue>",
+        )
+    assert _parse_user_data(xml)["email"] == "test@test.lt"

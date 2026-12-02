@@ -376,3 +376,50 @@ def test_fake_viisp_returns_http_404_if_debug_false(app: DjangoTestApp):
     response = app.post(reverse("fake-viisp-complete-login"), params={}, expect_errors=True)
 
     assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_viisp_complete_login_token_email_mismatch_shows_mismatch_reason(app: DjangoTestApp, caplog):
+    _seed_viisp_key()
+    key = Fernet.generate_key()
+    ViispTokenKey.objects.create(key_content=key.decode())
+    UserFactory(email="portal@example.com")
+    token = Fernet(key).encrypt(b"portal@example.com").decode()
+    user_data = _viisp_user_data(email="other@example.com", ticket_id="tok-mm")
+    with mock.patch("vitrina.viisp.views.get_response_with_user_data", return_value=user_data):
+        resp = app.post(
+            reverse("viisp-complete-login-token", kwargs={"token": token}),
+            params={"ticket": "tok-mm"},
+        )
+    assert resp.url == reverse("change-email") + "?reason=mismatch"
+    assert "reason=mismatch" in caplog.text
+    assert "viisp_email_domain='example.com'" in caplog.text
+    assert "portal@example.com" not in caplog.text
+    assert "39001010000" not in caplog.text
+    page = resp.follow()
+    assert "nesutampa el.paštas" in page.text
+
+
+@pytest.mark.django_db
+def test_viisp_complete_login_without_email_shows_missing_reason(app: DjangoTestApp, caplog):
+    _seed_viisp_key()
+    user_data = _viisp_user_data(ticket_id="tok-missing", proxy_type="legal", lt_company_code="12345678")
+    del user_data["email"]
+    with mock.patch("vitrina.viisp.views.get_response_with_user_data", return_value=user_data):
+        resp = app.post(reverse("viisp-complete-login"), params={"ticket": "tok-missing"})
+    assert resp.url == reverse("change-email") + "?reason=missing"
+    assert "reason=missing proxy_type='legal' has_company_code=True" in caplog.text
+    page = resp.follow()
+    assert "neperdavė el. pašto" in page.text
+    assert "nesutampa el.paštas" not in page.text
+
+
+@pytest.mark.django_db
+def test_viisp_account_merge_bad_token_shows_invalid_link_reason(app: DjangoTestApp, caplog):
+    ViispTokenKey.objects.create(key_content="test-secret-key")
+    resp = app.get(reverse("viisp-account-merge", kwargs={"token": "not-a-valid-token"}))
+    assert resp.url == reverse("change-email") + "?reason=invalid-link"
+    assert "reason=invalid-link" in caplog.text
+    page = resp.follow()
+    assert "nuoroda neteisinga" in page.text
+    assert "nesutampa el.paštas" not in page.text

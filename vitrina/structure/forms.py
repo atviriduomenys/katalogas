@@ -2,6 +2,7 @@ import datetime
 
 import markdown
 from django import forms
+from django.db import models
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Field, Submit, HTML
 from django.contrib.auth.models import AnonymousUser
@@ -33,6 +34,7 @@ from vitrina.structure.element_reads import (
     enum_items,
     header_element,
     implied_of,
+    key_search,
     model_elements,
     param_element,
     param_lines,
@@ -536,15 +538,30 @@ class OrderMixin:
         return groups
 
 
-class RefWidget(OrderMixin, ModelSelect2MultipleWidget):
+class ElementSearchMixin:
+    """The search of a choice widget: the name and the title of each choice's element row (D-065), not its `Metadata` row."""
+
+    element_type: type[models.Model]
+
+    def get_search_fields(self):
+        return []
+
+    def filter_queryset(self, request, term, queryset=None, **dependent_fields):
+        if queryset is None:
+            queryset = self.get_queryset()
+        queryset = super().filter_queryset(request, "", queryset, **dependent_fields)
+        return key_search(queryset, term or "", self.element_type)
+
+
+class RefWidget(ElementSearchMixin, OrderMixin, ModelSelect2MultipleWidget):
     model = Property
-    search_fields = ["metadata__name__icontains"]
+    element_type = PropertyElement
     dependent_fields = {"model_id": "model__pk"}
 
 
-class BaseWidget(ModelSelect2Widget):
+class BaseWidget(ElementSearchMixin, ModelSelect2Widget):
     model = Model
-    search_fields = ["metadata__name__icontains", "metadata__title__icontains"]
+    element_type = ModelElement
 
     def label_from_instance(self, obj):
         if obj.title:
@@ -553,15 +570,15 @@ class BaseWidget(ModelSelect2Widget):
             return obj.name
 
 
-class BaseRefWidget(OrderMixin, ModelSelect2MultipleWidget):
+class BaseRefWidget(ElementSearchMixin, OrderMixin, ModelSelect2MultipleWidget):
     model = Property
-    search_fields = ["metadata__name__icontains"]
+    element_type = PropertyElement
     dependent_fields = {"base": "model"}
 
 
-class RefPropsWidget(OrderMixin, ModelSelect2MultipleWidget):
+class RefPropsWidget(ElementSearchMixin, OrderMixin, ModelSelect2MultipleWidget):
     model = Property
-    search_fields = ["metadata__name__icontains"]
+    element_type = PropertyElement
     dependent_fields = {"ref": "model"}
 
 
@@ -1010,9 +1027,9 @@ PROPERTY_LEVEL_CHOICES = (
 )
 
 
-class PropertyRefWidget(ModelSelect2Widget):
+class PropertyRefWidget(ElementSearchMixin, ModelSelect2Widget):
     model = Model
-    search_fields = ["metadata__name__icontains", "metadata__title__icontains"]
+    element_type = ModelElement
     dependent_fields = {"dataset_id": "dataset__pk"}
 
     def label_from_instance(self, obj):

@@ -10,7 +10,7 @@ from collections.abc import Iterable
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
 from vitrina.structure.models import (
     BaseElement,
@@ -285,6 +285,19 @@ def model_levels(version: Version, model_uuid: str) -> list[int]:
     return [row.level_given for row in rows if row is not None and row.level_given is not None]
 
 
+def model_average_level(version: Version | None, model_uuid: str) -> int | None:
+    """The average of the levels of the model `model_uuid` (spec 5.9): `model_levels` and its implied `level`, rounded.
+
+    None when the model has no key or no level.
+    """
+    if version is None or not model_uuid:
+        return None
+    levels = model_levels(version, model_uuid)
+    if (implied := implied_of(version, model_uuid).get("level")) is not None:
+        levels.append(implied)
+    return round(sum(levels) / len(levels)) if levels else None
+
+
 def version_levels(version: Version) -> list[int]:
     """The level of each model, property and base row of `version` (spec 5.9, D-070): `level_given`, else the implied `level`."""
     types = [ModelElement, PropertyElement, BaseElement]
@@ -308,6 +321,25 @@ def version_levels(version: Version) -> list[int]:
             if level is not None:
                 levels.append(level)
     return levels
+
+
+def key_search(queryset: models.QuerySet, term: str, element_type: type[models.Model]) -> models.QuerySet:
+    """The rows of `queryset` (legacy models or properties) whose element row (found by the key, D-065) has a name or a
+    title that contains each word of `term`.
+    """
+    translation = element_type._parler_meta.root_model
+    key_rows = VersionElement.objects.filter(
+        version_id=OuterRef("metadata_version_id"),
+        uuid=OuterRef("element_uuid"),
+        element_type=ContentType.objects.get_for_model(element_type),
+        current_id__isnull=False,
+    )
+    for word in term.split():
+        titled = translation.objects.filter(title__icontains=word).values("master_id")
+        queryset = queryset.filter(
+            Exists(key_rows.filter(name__icontains=word)) | Exists(key_rows.filter(current_id__in=titled))
+        )
+    return queryset
 
 
 def prefix_element(version: Version, name: str) -> PrefixElement | None:

@@ -1,13 +1,11 @@
 import builtins
-import functools
-import operator
 
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator
 from django.db import models
-from django.db.models import Q, Max, QuerySet, F
+from django.db.models import OuterRef, Q, QuerySet, F, Subquery
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
@@ -169,7 +167,30 @@ class Base(models.Model):
         return ""
 
 
-class Model(models.Model):
+class ElementKeyed:
+    """The reads of a legacy `Model` or `Property` through its element key `(metadata_version, element_uuid)` (D-065)."""
+
+    def _has_key(self) -> bool:
+        return bool(self.element_uuid) and self.metadata_version_id is not None
+
+    def _key_row(self) -> "VersionElement | None":
+        from vitrina.structure.element_reads import element_of
+
+        return element_of(self.metadata_version, self.element_uuid) if self._has_key() else None
+
+    def _key_element(self, element_type: type[models.Model]) -> models.Model | None:
+        from vitrina.structure.element_reads import element_child
+
+        return element_child(self.metadata_version, element_type, self.element_uuid) if self._has_key() else None
+
+    def _translated(self, element_type: type[models.Model], field_name: str) -> str:
+        from vitrina.structure.element_rows import translated
+
+        element = self._key_element(element_type)
+        return translated(element, field_name) if element else ""
+
+
+class Model(ElementKeyed, models.Model):
     created = models.DateTimeField(blank=True, null=True, auto_now_add=True)
     dataset = models.ForeignKey("vitrina_datasets.Dataset", models.CASCADE, verbose_name=_("Duomenų rinkinys"))
     distribution = models.ForeignKey(
@@ -205,74 +226,42 @@ class Model(models.Model):
         ]
         verbose_name = _("Modelis")
 
-    def _get_first_metadata(self) -> Metadata | None:
-        prefetched = getattr(self, "_prefetched_objects_cache", {})
-        if "metadata" in prefetched:
-            if not hasattr(self, "_cached_first_metadata"):
-                metadata_list = list(self.metadata.all())
-                self._cached_first_metadata = metadata_list[0] if metadata_list else None
-            return self._cached_first_metadata
-        return self.metadata.first()
-
-    def __str__(self) -> str:
-        if metadata := self._get_first_metadata():
-            return metadata.name
-        return ""
-
     @property
     def name(self) -> str:
-        if metadata := self._get_first_metadata():
-            return metadata.name.split("/")[-1]
+        if row := self._key_row():
+            return row.name.split("/")[-1]
         return ""
 
     @property
     def full_name(self) -> str:
-        if metadata := self._get_first_metadata():
-            return metadata.name
+        if row := self._key_row():
+            return row.name
         return ""
 
     @property
     def title(self) -> str:
-        if metadata := self._get_first_metadata():
-            return metadata.title
-        return ""
+        return self._translated(ModelElement, "title")
 
     @property
     def description(self) -> str:
-        if metadata := self._get_first_metadata():
-            return metadata.description
-        return ""
+        return self._translated(ModelElement, "description")
 
     @property
     def visibility(self) -> int | None:
-        if metadata := self._get_first_metadata():
-            return metadata.visibility
-        return None
+        from vitrina.structure.element_reads import visibility_level
+
+        element = self._key_element(ModelElement)
+        return visibility_level(element.visibility) if element else None
+
+    def __str__(self) -> str:
+        return self.full_name
 
     def update_level(self) -> None:
+        from vitrina.structure.element_reads import model_average_level
+
         if metadata := self.metadata.first():
-            prop_ids = self.model_properties.values_list("pk", flat=True)
-            where = [
-                Q(
-                    content_type=ContentType.objects.get_for_model(Model),
-                    object_id=self.pk,
-                ),
-                Q(
-                    content_type=ContentType.objects.get_for_model(Property),
-                    object_id__in=prop_ids,
-                ),
-            ]
-            if self.base:
-                where.append(
-                    Q(
-                        content_type=ContentType.objects.get_for_model(Base),
-                        object_id=self.base.pk,
-                    )
-                )
-            where = functools.reduce(operator.or_, where)
-            levels = Metadata.objects.filter(where, level__isnull=False).values_list("level", flat=True)
-            if levels:
-                metadata.average_level = round(sum(levels) / len(levels))
+            if (average := model_average_level(self.metadata_version, self.element_uuid)) is not None:
+                metadata.average_level = average
                 metadata.save()
 
     def get_absolute_url(self) -> str | None:
@@ -299,14 +288,30 @@ class Model(models.Model):
         return None
 
     def get_given_props(self) -> QuerySet:
-        return self.model_properties.filter(given=True).order_by("metadata__order")
+        from vitrina.structure.element_reads import property_elements
+
+        if not self._has_key():
+            return self.model_properties.none()
+        index = VersionElement.objects.filter(
+            version_id=OuterRef("metadata_version_id"),
+            uuid=OuterRef("element_uuid"),
+            element_type=ContentType.objects.get_for_model(PropertyElement),
+            current_id__isnull=False,
+        ).values("index")[:1]
+        uuids = property_elements(self.metadata_version, self.element_uuid).values("uuid")
+        return (
+            self.model_properties.filter(given=True, element_uuid__in=uuids)
+            .annotate(element_index=Subquery(index))
+            .order_by("element_index", "pk")
+        )
 
     def get_props_excluding_base(self) -> QuerySet:
-        base_props = []
-        for props in self.get_base_props().values():
-            base_props.extend(props.values_list("metadata__name", flat=True))
+        from vitrina.structure.element_reads import props_excluding_base
 
-        return self.get_given_props().exclude(metadata__name__in=base_props)
+        if not self._has_key():
+            return self.model_properties.none()
+        own = props_excluding_base(self.metadata_version, self.element_uuid).values("uuid")
+        return self.get_given_props().filter(element_uuid__in=own)
 
     def get_acl_parents(self) -> list:
         return [self.dataset]
@@ -321,7 +326,9 @@ class Model(models.Model):
 
     @property
     def access_display_value(self) -> str:
-        access = Model.objects.annotate(access=Max("model_properties__metadata__access")).get(pk=self.pk).access
+        from vitrina.structure.element_reads import model_access
+
+        access = model_access(self.metadata_version, self.element_uuid) if self._has_key() else None
         if access is not None:
             for type in AccessType.choices:
                 if type[0] == access:
@@ -359,7 +366,7 @@ class Model(models.Model):
             distribution.delete_resource_metadata_if_has_no_models()
 
 
-class Property(models.Model):
+class Property(ElementKeyed, models.Model):
     created = models.DateTimeField(blank=True, null=True, auto_now_add=True)
     model = models.ForeignKey(
         Model,
@@ -401,20 +408,6 @@ class Property(models.Model):
         ]
         verbose_name = _("Savybė")
 
-    def _get_first_metadata(self) -> Metadata | None:
-        prefetched = getattr(self, "_prefetched_objects_cache", {})
-        if "metadata" in prefetched:
-            if not hasattr(self, "_cached_first_metadata"):
-                metadata_list = list(self.metadata.all())
-                self._cached_first_metadata = metadata_list[0] if metadata_list else None
-            return self._cached_first_metadata
-        return self.metadata.first()
-
-    def __str__(self):
-        if metadata := self._get_first_metadata():
-            return metadata.name
-        return ""
-
     def get_absolute_url(self):
         if self.model.name and self.name:
             return reverse(
@@ -430,27 +423,27 @@ class Property(models.Model):
 
     @builtins.property
     def name(self):
-        if metadata := self._get_first_metadata():
-            return metadata.name
+        if row := self._key_row():
+            return row.name
         return ""
 
     @builtins.property
     def title(self):
-        if metadata := self._get_first_metadata():
-            return metadata.title
-        return ""
+        return self._translated(PropertyElement, "title")
 
     @builtins.property
     def description(self):
-        if metadata := self._get_first_metadata():
-            return metadata.description
-        return ""
+        return self._translated(PropertyElement, "description")
 
     @builtins.property
     def visibility(self) -> int | None:
-        if metadata := self._get_first_metadata():
-            return metadata.visibility
-        return None
+        from vitrina.structure.element_reads import visibility_level
+
+        element = self._key_element(PropertyElement)
+        return visibility_level(element.visibility) if element else None
+
+    def __str__(self):
+        return self.name
 
     def get_acl_parents(self):
         return [self.model.dataset]

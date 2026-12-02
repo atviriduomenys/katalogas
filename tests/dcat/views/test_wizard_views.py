@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import Group
@@ -198,8 +200,7 @@ class TestOrganizationDetailWizardButton:
         assert (response.html.find(id="change_organization") is not None) is sees_edit
 
 
-def test_aprof_is_listed_as_a_dataset_node_of_the_organization(app: DjangoTestApp):
-    # The wizard tree has no node type of its own for an APROF: the existing mapping gives it the dataset node.
+def test_aprof_is_an_organization_create_option_and_its_own_node_type(app: DjangoTestApp):
     org = OrganizationFactory()
     subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
     dataset = DatasetFactory(organization=org, subclass=subclass, is_public=False)
@@ -207,8 +208,18 @@ def test_aprof_is_listed_as_a_dataset_node_of_the_organization(app: DjangoTestAp
 
     response = app.get(reverse("organization-wizard-nodes", kwargs={"pk": org.pk}))
 
-    node = response.json[f"dataset:{dataset.pk}"]
-    assert node["type"] == "dataset"
+    org_node = response.json[f"org:{org.pk}"]
+    assert org_node["create_urls"]["aprof"] == reverse(
+        "dcat-dataset-create",
+        kwargs={"organization_id": org.pk, "subclass_uuid": subclass.pk},
+    )
+    node = response.json[f"aprof:{dataset.pk}"]
+    assert node["type"] == "aprof"
+    assert node["create_urls"] == {}
     assert node["fragment_url"] == reverse(
         "dcat-dataset-update", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk}
     )
+    assert f"dataset:{dataset.pk}" not in response.json
+
+    page = app.get(reverse("organization-wizard", kwargs={"pk": org.pk}))
+    assert "aprof" in json.loads(page.html.find(id="wizard-creatable-types").string)

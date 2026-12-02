@@ -87,7 +87,9 @@ class ResourceSubclassTypeField(ModelChoiceField):
 class ResourceSubclassForm(TranslatableModelForm, TranslatableModelFormMixin):
     subclass = ResourceSubclassTypeField(
         label=_("Duomenų ištekliaus rūšis"),
-        queryset=DCATResourceSubclass.objects.all().exclude(name=DCATResourceSubclass.IS_PUBLIC_SERVICE),
+        queryset=DCATResourceSubclass.objects.all().exclude(
+            name__in=[DCATResourceSubclass.IS_PUBLIC_SERVICE, DCATResourceSubclass.APROF]
+        ),
         widget=forms.RadioSelect,
     )
 
@@ -112,7 +114,7 @@ class ResourceSubclassForm(TranslatableModelForm, TranslatableModelFormMixin):
 
         if user and (user.is_open_data_representative_for(parent or self.organization)):
             self.fields["subclass"].queryset = DCATResourceSubclass.objects.exclude(
-                name=DCATResourceSubclass.INFORMATION_SYSTEM
+                name__in=[DCATResourceSubclass.INFORMATION_SYSTEM, DCATResourceSubclass.APROF]
             )
 
     def clean_subclass(self):

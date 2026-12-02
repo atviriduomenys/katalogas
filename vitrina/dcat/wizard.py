@@ -11,14 +11,16 @@ WIZARD_NODE_SERVICE = "service"
 WIZARD_NODE_DATASET = "dataset"
 WIZARD_NODE_DISTRIBUTION = "distribution"
 WIZARD_NODE_IS_PUBLIC_SERVICE = "is_public_service"
+WIZARD_NODE_APROF = "aprof"
 
 WIZARD_ALLOWED_CHILDREN: dict[str, list[str]] = {
-    WIZARD_NODE_ORGANIZATION: [WIZARD_NODE_IS],
+    WIZARD_NODE_ORGANIZATION: [WIZARD_NODE_IS, WIZARD_NODE_APROF],
     WIZARD_NODE_IS: [WIZARD_NODE_IS, WIZARD_NODE_IS_PUBLIC_SERVICE, WIZARD_NODE_SERVICE, WIZARD_NODE_DATASET],
     WIZARD_NODE_SERVICE: [WIZARD_NODE_DATASET],
     WIZARD_NODE_DATASET: [WIZARD_NODE_DISTRIBUTION],
     WIZARD_NODE_DISTRIBUTION: [],
     WIZARD_NODE_IS_PUBLIC_SERVICE: [],
+    WIZARD_NODE_APROF: [],
 }
 
 WIZARD_NODE_ICONS: dict[str, str] = {
@@ -28,6 +30,7 @@ WIZARD_NODE_ICONS: dict[str, str] = {
     WIZARD_NODE_DATASET: "fa-database",
     WIZARD_NODE_DISTRIBUTION: "fa-file-alt",
     WIZARD_NODE_IS_PUBLIC_SERVICE: "fa-globe",
+    WIZARD_NODE_APROF: "fa-file-code",
 }
 
 WIZARD_NODE_LABELS: dict[str, str] = {
@@ -37,6 +40,7 @@ WIZARD_NODE_LABELS: dict[str, str] = {
     WIZARD_NODE_DATASET: _("Duomenų rinkinys"),
     WIZARD_NODE_DISTRIBUTION: _("Pateiktis"),
     WIZARD_NODE_IS_PUBLIC_SERVICE: _("E. paslauga"),
+    WIZARD_NODE_APROF: _("Taikomasis profilis"),
 }
 
 WIZARD_NODE_LABELS_PLURAL: dict[str, str] = {
@@ -46,6 +50,7 @@ WIZARD_NODE_LABELS_PLURAL: dict[str, str] = {
     WIZARD_NODE_DATASET: _("Duomenų rinkiniai"),
     WIZARD_NODE_DISTRIBUTION: _("Pateiktys"),
     WIZARD_NODE_IS_PUBLIC_SERVICE: _("E. paslaugos"),
+    WIZARD_NODE_APROF: _("Taikomieji profiliai"),
 }
 
 WIZARD_TYPE_ORDER: dict[str, int] = {
@@ -55,6 +60,7 @@ WIZARD_TYPE_ORDER: dict[str, int] = {
     WIZARD_NODE_SERVICE: 3,
     WIZARD_NODE_DATASET: 4,
     WIZARD_NODE_DISTRIBUTION: 5,
+    WIZARD_NODE_APROF: 6,
 }
 
 WIZARD_NODE_HELPERS: dict[str, str] = {
@@ -63,6 +69,7 @@ WIZARD_NODE_HELPERS: dict[str, str] = {
     WIZARD_NODE_SERVICE: _("Sukurti naują duomenų paslaugą po šiuo elementu."),
     WIZARD_NODE_DATASET: _("Sukurti naują duomenų rinkinį po šiuo elementu."),
     WIZARD_NODE_DISTRIBUTION: _("Pridėti naują duomenų rinkinio pateiktį."),
+    WIZARD_NODE_APROF: _("Sukurti naują taikomąjį profilį šioje organizacijoje."),
 }
 
 WIZARD_TYPE_TO_SUBCLASS_NAME: dict[str, str] = {
@@ -70,6 +77,7 @@ WIZARD_TYPE_TO_SUBCLASS_NAME: dict[str, str] = {
     WIZARD_NODE_IS_PUBLIC_SERVICE: DCATResourceSubclass.IS_PUBLIC_SERVICE,
     WIZARD_NODE_SERVICE: DCATResourceSubclass.SERVICE,
     WIZARD_NODE_DATASET: DCATResourceSubclass.DATASET,
+    WIZARD_NODE_APROF: DCATResourceSubclass.APROF,
 }
 
 WIZARD_SUBCLASS_TO_NODE_TYPE: dict[str, str] = {
@@ -77,6 +85,7 @@ WIZARD_SUBCLASS_TO_NODE_TYPE: dict[str, str] = {
     DCATResourceSubclass.IS_PUBLIC_SERVICE: WIZARD_NODE_IS_PUBLIC_SERVICE,
     DCATResourceSubclass.SERVICE: WIZARD_NODE_SERVICE,
     DCATResourceSubclass.DATASET: WIZARD_NODE_DATASET,
+    DCATResourceSubclass.APROF: WIZARD_NODE_APROF,
 }
 
 WIZARD_CREATABLE_TYPES: list[str] = sorted(
@@ -108,6 +117,8 @@ def wizard_node_type(dataset: Dataset) -> str:
         return WIZARD_NODE_IS_PUBLIC_SERVICE
     if name == DCATResourceSubclass.SERVICE:
         return WIZARD_NODE_SERVICE
+    if name == DCATResourceSubclass.APROF:
+        return WIZARD_NODE_APROF
     return WIZARD_NODE_DATASET
 
 
@@ -137,6 +148,7 @@ def _build_wizard_tree(organization: Organization) -> tuple[list[dict], dict[str
                 DCATResourceSubclass.IS_PUBLIC_SERVICE,
                 DCATResourceSubclass.SERVICE,
                 DCATResourceSubclass.DATASET,
+                DCATResourceSubclass.APROF,
             ]
         )
     }

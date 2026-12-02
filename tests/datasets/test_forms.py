@@ -352,6 +352,43 @@ class TestCatalogResourceForm:
 
 
 class TestResourceSubclassForm:
+    def test_aprof_is_not_offered(self, app: DjangoTestApp):
+        organization = OrganizationFactory()
+        DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
+        user = UserFactory()
+        RepresentativeFactory(
+            organization=organization,
+            content_type=ContentType.objects.get_for_model(organization),
+            object_id=organization.pk,
+            user=user,
+            role=Representative.RESOURCE_MANAGER,
+        )
+        app.set_user(user)
+
+        form = app.get(reverse("resource-subclass-add", kwargs={"pk": organization.id})).context["form"]
+
+        subclass_names = {s.name for s in form.fields["subclass"].queryset}
+        assert DCATResourceSubclass.APROF not in subclass_names
+        assert DCATResourceSubclass.INFORMATION_SYSTEM in subclass_names
+
+    def test_aprof_is_not_offered_to_open_data_representative(self, app: DjangoTestApp):
+        organization = OrganizationFactory(kind=Organization.GOV)
+        DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
+        user = UserFactory()
+        RepresentativeFactory(
+            organization=organization,
+            content_type=ContentType.objects.get_for_model(organization),
+            object_id=organization.pk,
+            user=user,
+            role=Representative.OPEN_DATA_MANAGER,
+        )
+        app.set_user(user)
+
+        form = app.get(reverse("resource-subclass-add", kwargs={"pk": organization.id})).context["form"]
+
+        subclass_names = {s.name for s in form.fields["subclass"].queryset}
+        assert DCATResourceSubclass.APROF not in subclass_names
+
     def test_information_system_excluded_if_user_open_data_representative(self, app: DjangoTestApp):
         organization = OrganizationFactory(kind=Organization.GOV)
         user = UserFactory()

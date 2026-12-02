@@ -990,6 +990,24 @@ class TestParamRoutes:
 
         assert app.get(url, expect_errors=True).status_code == 404
 
+    def test_redirect_of_a_released_param_finds_the_resource_by_its_element_uuid_with_no_metadata_row(
+        self, app: DjangoTestApp
+    ):
+        app.set_user(UserFactory(is_staff=True))
+        version = _param_version("url-param-redirect", {"prepare": '"ONE"'})
+        distribution = DatasetDistribution.objects.get(dataset_id=version.dataset_id, metadata_version=version)
+        assert distribution.element_uuid == _distribution_uuid(version)
+        Metadata.objects.filter(
+            content_type=ContentType.objects.get_for_model(DatasetDistribution), object_id=distribution.pk
+        ).delete()
+        Version.objects.filter(pk=version.pk).update(draft=False, status=VersionStatus.PRE_RELEASE)
+
+        url = reverse("param-update", args=[version.dataset_id, version.pk, "case", "result"])
+
+        assert app.get(url).location.endswith(
+            reverse("resource-detail", args=[version.dataset_id, version.pk, distribution.pk])
+        )
+
 
 class TestParamLines:
     """The param form saves each non-empty line as one `ParamItemElement`, in order (spec 6.9; task 35-1-02f, transitional)."""

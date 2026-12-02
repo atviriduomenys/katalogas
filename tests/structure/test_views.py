@@ -1546,7 +1546,7 @@ def test_param_create_for_resource(app: DjangoTestApp, role: str):
     form["description"] = "Param for testing"
     resp = form.submit()
 
-    distribution = DatasetDistribution.objects.get(metadata__uuid=_resource_uuid(version))
+    distribution = DatasetDistribution.objects.get(element_uuid=_resource_uuid(version))
     assert resp.url == distribution.get_absolute_url()
     [line] = _param_lines_of(version, "test")
     assert (line.prepare, line.source, line.name) == ("param", "src", "test")

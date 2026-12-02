@@ -159,6 +159,42 @@ def test_the_row_title_is_the_one_the_export_writes():
 
 
 @pytest.mark.django_db
+def test_import_writes_no_metadata_row_for_a_distribution():
+    """The import writes the resource row and the legacy distribution, which holds the row's uuid, and no `Metadata` row."""
+    dataset = _dataset(_name("res-no-meta"))
+    version = _import(dataset, _csv(_name("res-no-meta"), rows=[_resource("r1", title="Res"), _resource("r2")]))
+
+    rows = list(_rows(version))
+    distributions = list(DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version))
+    assert len(rows) == len(distributions) == 2
+    assert {distribution.element_uuid for distribution in distributions} == {row.uuid for row in rows}
+    assert _metas(version) == []
+    assert not Metadata.objects.filter(
+        content_type=ContentType.objects.get_for_model(DatasetDistribution),
+        object_id__in=[distribution.pk for distribution in distributions],
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_a_distribution_written_by_a_model_gets_its_element_uuid_and_no_metadata_row():
+    dataset = _dataset(_name("res-model-no-meta"))
+    version = create_draft(dataset)
+    distribution = DatasetDistributionFactory(
+        dataset=dataset, name="created", title="Pavadinimas", access=Metadata.PUBLIC
+    )
+
+    distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+
+    [row] = _rows(version)
+    distribution.refresh_from_db()
+    assert row.current.name == "created"
+    assert distribution.element_uuid == row.uuid
+    assert not Metadata.objects.filter(
+        content_type=ContentType.objects.get_for_model(DatasetDistribution), object_id=distribution.pk
+    ).exists()
+
+
+@pytest.mark.django_db
 def test_a_resource_row_the_import_changes_is_edited_in_place():
     dataset = _dataset(_name("res-change"))
     version = _import(dataset, _csv(_name("res-change"), rows=[_resource("r1", prepare="http(body: xml)")]))

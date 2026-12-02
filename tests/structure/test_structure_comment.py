@@ -144,6 +144,48 @@ def test_import_writes_one_metadata_row_and_one_comment_row_with_the_same_conten
 
 
 @pytest.mark.django_db
+def test_import_writes_no_metadata_row_for_a_comment():
+    """The import writes the comment row and links the `Comment` to it, and writes no `Metadata` row."""
+    dataset = _dataset(_name("comment-no-meta"))
+    version = _import(
+        dataset,
+        _csv(
+            _name("comment-no-meta"),
+            rows=_with_comments(PERSON, _comment(ref="type", title="Pastaba", description="Aprašymas")),
+        ),
+    )
+
+    [row] = _rows(version)
+    [comment] = Comment.objects.filter(
+        type=Comment.STRUCTURE, element_type=ContentType.objects.get_for_model(VersionElement), element_id=row.pk
+    )
+    assert _translations(row.current) == {"title": {"lt": "Pastaba"}, "description": {"lt": "Aprašymas"}}
+    assert _legacy(version) == []
+    assert not Metadata.objects.filter(
+        content_type=ContentType.objects.get_for_model(Comment), object_id=comment.pk
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_import_writes_no_metadata_row_for_a_distribution_comment():
+    dataset = _dataset(_name("comment-dist-no-meta"))
+    version = _import(
+        dataset,
+        _csv(
+            _name("comment-dist-no-meta"),
+            rows=[
+                {"resource": "r1", "type": "csv", "source": "http://example.com/r1.csv"},
+                _comment(ref="resource-note", title="R"),
+            ],
+        ),
+    )
+
+    [row] = _rows(version)
+    assert row.current.parent_element_type_id == _type_of(DistributionElement)
+    assert _legacy(version) == []
+
+
+@pytest.mark.django_db
 def test_a_comment_is_under_the_element_above_it_and_keeps_the_kind_of_that_element():
     dataset = _dataset(_name("comment-parent"))
     version = _import(

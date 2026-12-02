@@ -1,4 +1,5 @@
 import pytest
+from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from django.utils.html import escape
@@ -10,6 +11,7 @@ from vitrina.structure.factories import (
     MetadataFactory,
     PropertyFactory,
     EnumFactory,
+    PrefixFactory,
 )
 from tests.structure.helpers import add_distribution_element
 from tests.structure.test_dataset_header import _csv, _model, _name
@@ -473,6 +475,22 @@ class TestModelFormsReadElementRows:
         assert "uri" not in form.errors
         assert not Prefix.objects.filter(metadata_version=version).exists()
 
+    def test_uri_prefix_that_only_a_legacy_prefix_row_has_is_refused(self):
+        version = _model_import("model-legacy-prefix")
+        PrefixFactory(name="legacy", metadata_version=version)
+        data = {
+            "name": "Other",
+            "uri": "legacy:thing",
+            "level": "None",
+            "visibility": "None",
+            "base_ref": [],
+            "ref": [],
+        }
+
+        form = ModelCreateForm(None, version.dataset, version, data=data)
+
+        assert "uri" in form.errors
+
     def test_prepare_checks_the_properties_of_the_model_row(self):
         version = _model_import("model-prepare", rows=[{"property": "size", "type": "integer"}])
         model_uuid = _model_uuid(version)
@@ -602,6 +620,12 @@ class TestParamFormReadsElementRows:
         form = ParamForm(metadata_version=version, param_uuid=_uuid_of(version, ParamElement, name="result"))
 
         assert form.initial["prepare"].split("\n") == ['"THREE"', '"TWO"', '"ONE"']
+
+
+@pytest.mark.parametrize("form_class", [ModelCreateForm, ModelUpdateForm, PropertyForm, ModelScopeForm])
+def test_structure_forms_are_plain_forms_not_model_forms(form_class):
+    """The structure forms have no `Metadata` model (spec 6.9): the views read their cleaned data (A14)."""
+    assert not issubclass(form_class, forms.ModelForm)
 
 
 @pytest.mark.django_db

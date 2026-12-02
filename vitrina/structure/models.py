@@ -532,8 +532,10 @@ class Param(models.Model):
         return self.name
 
 
-class ParamItem(models.Model):
+class ParamItem(ElementKeyed, models.Model):
     param = models.ForeignKey(Param, models.CASCADE, verbose_name=_("Parametras"), null=True, blank=True)
+    # The uuid of the item's `ParamItemElement` row in `metadata_version` (decided D-073, as `EnumItem.element_uuid`, D-072).
+    element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
     metadata = GenericRelation("Metadata")
     objects = models.Manager()
@@ -544,9 +546,8 @@ class ParamItem(models.Model):
         verbose_name = _("Parametro dalis")
 
     def __str__(self):
-        if metadata := self.metadata.first():
-            return metadata.name
-        return ""
+        element = self._key_element(ParamItemElement)
+        return element.name if element else ""
 
 
 class Version(models.Model):

@@ -12,8 +12,8 @@ from django.urls import reverse
 from django_webtest import DjangoTestApp
 
 from tests.structure.test_dataset_header import _csv, _name
+from tests.structure.helpers import as_lt, restore_legacy_metadata
 from tests.structure.test_manifest_dependencies import _dataset, _import
-from tests.structure.helpers import as_lt
 from vitrina.comments.models import Comment
 from vitrina.resources.models import DatasetDistribution
 from vitrina.orgs.factories import RepresentativeFactory
@@ -96,10 +96,7 @@ def _param_rows(version: Version):
 
 def _item_row(version: Version, prepare: str) -> VersionElement:
     """The item row of the item whose `prepare` cell is `prepare`, as the table writes it."""
-    meta = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(ParamItem), metadata_version=version, prepare=prepare
-    )
-    return _item_rows(version).get(uuid=meta.uuid)
+    return next(row for row in _item_rows(version) if row.current.prepare == prepare)
 
 
 def _header_uuid(version: Version) -> str:
@@ -162,7 +159,7 @@ def _copy_legacy_params(version: Version, second: Version) -> None:
             name=param.name, content_type_id=param.content_type_id, object_id=param.object_id, metadata_version=second
         )
         for item in ParamItem.objects.filter(param=param, metadata_version=version):
-            copy_item = ParamItem.objects.create(param=copy, metadata_version=second)
+            copy_item = ParamItem.objects.create(param=copy, metadata_version=second, element_uuid=item.element_uuid)
             for meta in Metadata.objects.filter(content_type=item_ct, object_id=item.pk, metadata_version=version):
                 meta.pk = None
                 meta.object_id = copy_item.pk
@@ -171,26 +168,21 @@ def _copy_legacy_params(version: Version, second: Version) -> None:
 
 
 @pytest.mark.django_db
-def test_import_writes_one_metadata_row_and_one_item_row_with_the_same_content():
+def test_import_writes_one_item_row_and_no_metadata_row_for_the_item():
     dataset = _dataset(_name("param-dual"))
     version = _import(dataset, _csv(_name("param-dual"), rows=_owned(*_param("lookup", ACTIVE))))
 
-    meta = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(ParamItem), metadata_version=version, prepare='"ACTIVE"'
-    )
+    assert not Metadata.objects.filter(
+        content_type=ContentType.objects.get_for_model(ParamItem), metadata_version=version
+    ).exists()
     row = _item_row(version, '"ACTIVE"')
     element = row.current
-    assert element.uuid == meta.uuid == row.uuid
-    assert (element.name, element.uri, element.ref) == (meta.name, meta.uri, meta.ref) == ("lookup", "dct:x", "lookup")
-    assert (
-        (element.source, element.prepare, element.level_given)
-        == (meta.source, meta.prepare, meta.level_given)
-        == ("src", '"ACTIVE"', 3)
-    )
-    assert (element.status, element.access, element.visibility) == (meta.status.codename, "public", "")
-    assert (meta.access, meta.status.codename, meta.visibility) == (2, "develop", None)
-    assert (element.eli, meta.eli) == ("", "")
-    assert (element.count, meta.count) == (None, None)
+    assert element.uuid == row.uuid
+    assert (element.name, element.uri, element.ref) == ("lookup", "dct:x", "lookup")
+    assert (element.source, element.prepare, element.level_given) == ("src", '"ACTIVE"', 3)
+    assert (element.status, element.access, element.visibility) == ("develop", "public", "")
+    assert element.eli == ""
+    assert element.count is None
     assert _translations(element) == {"title": {"lt": "Aktyvus"}, "description": {"lt": "Galioja"}}
     assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
 
@@ -234,7 +226,7 @@ def test_a_resource_param_is_owned_by_its_resource_with_the_resource_uuid():
 
 @pytest.mark.django_db
 def test_render_reads_the_item_content_from_the_item_row():
-    """A change of the item row shows in the document, and the Metadata row is not read for it."""
+    """A change of the item row shows in the document, and no Metadata row is read or written for the item (D-073)."""
     dataset = _dataset(_name("param-reader"))
     version = _import(dataset, _csv(_name("param-reader"), rows=_owned(*_param("lookup", ACTIVE))))
     edit_element(version, _item_row(version, '"ACTIVE"').uuid, {"title": {"lt": "Pakeistas"}})
@@ -244,10 +236,9 @@ def test_render_reads_the_item_content_from_the_item_row():
     [path] = [key for key in doc["param"] if key.endswith("/lookup")]
     assert doc["param"][path]["given"]["title"] == "Pakeistas"
     assert doc["param"][path]["given"]["type"] == "param"
-    meta = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(ParamItem), metadata_version=version, prepare='"ACTIVE"'
-    )
-    assert meta.title == "Aktyvus"
+    assert not Metadata.objects.filter(
+        content_type=ContentType.objects.get_for_model(ParamItem), metadata_version=version
+    ).exists()
 
 
 @pytest.mark.django_db
@@ -389,6 +380,7 @@ def test_backfill_gives_the_param_and_item_rows_their_content_and_a_unique_index
 
     rows = [*_param_rows(version), *_item_rows(version)]
     imported = {row.uuid: content(row) for row in rows}
+    restore_legacy_metadata(version)  # the items' `Metadata` rows, as the import wrote them before the stop (D-073)
     _forget_params()
 
     backfill.backfill_params(django_apps, None)
@@ -416,6 +408,7 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
         minor=version.minor,
         patch=version.patch,
     )
+    restore_legacy_metadata(version)  # the items' `Metadata` rows, as the import wrote them before the stop (D-073)
     _copy_legacy_params(version, second)
     _forget_params()
 

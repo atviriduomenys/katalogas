@@ -1743,16 +1743,15 @@ def _load_enums(
 
 
 def _load_params(
-    dataset: Dataset,
     params: Dict[str, List[struct.Param]],
     obj: Union[Dataset, Model, DatasetDistribution],
     metadata_version: Version,
-    metadata_cache: MetadataCache = None,
     *,
     owner_uuid: str,
     index: _ProvisionalIndex,
 ):
     """Writes the params of `obj`: the legacy rows and the `ParamElement` and `ParamItemElement` rows (spec 6.2, task 30).
+    A param item has no `Metadata` row (spec 6.9, D-073).
 
     `owner_uuid` is the uuid of `obj` in the version. A param gets a row only when one of its items is written.
     """
@@ -1778,7 +1777,6 @@ def _load_params(
         if any(not meta.errors for meta in param_items):
             loaded_param_uuids.add(_load_param_element(metadata_version, name, owner_uuid, element_uuid, index.take()))
 
-        local_cache = metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
         uuid_by_item = _current_uuids(
             metadata_version,
             ParamItemElement,
@@ -1786,7 +1784,7 @@ def _load_params(
             lambda item: (item.name, item.prepare),
         )
 
-        for order, meta in enumerate(param_items, 1):
+        for meta in param_items:
             if meta.errors:
                 if isinstance(obj, Dataset):
                     _create_errors(meta.errors, obj.current_structure)
@@ -1797,14 +1795,11 @@ def _load_params(
                     meta.id = uuid_
 
                 param_item = ParamItem(param=param, metadata_version=metadata_version)
-                param_item, metadata = _create_or_update_metadata(
-                    dataset, meta, param_item, order, metadata_version=metadata_version, metadata_cache=local_cache
-                )
-                if param_item.pk:
-                    loaded_legacy_item_pks.append(param_item.pk)
-                loaded_item_uuids.add(
-                    _load_param_item_element(metadata_version, meta, metadata.uuid, element_uuid, index.take())
-                )
+                key = _write_legacy_element(meta, param_item, metadata_version)
+                # The param FK follows the param by the item's pk (a write handle, D-026), as the list FK does.
+                ParamItem.objects.filter(pk=param_item.pk).update(param=param)
+                loaded_legacy_item_pks.append(param_item.pk)
+                loaded_item_uuids.add(_load_param_item_element(metadata_version, meta, key, element_uuid, index.take()))
 
         loaded_param_names.append(name)
 
@@ -2520,7 +2515,6 @@ _ELEMENT_OF_LEGACY: dict[type[models.Model], type[models.Model]] = {
     Dataset: DatasetHeader,
     Model: ModelElement,
     Property: PropertyElement,
-    ParamItem: ParamItemElement,
     Prefix: PrefixElement,
     ModelScope: ModelScopeElement,
     Base: BaseElement,
@@ -2559,7 +2553,7 @@ def _changed_from(row: VersionElement) -> bool:
 
 
 def _write_legacy_element(obj_meta: struct.Metadata, obj: models.Model, metadata_version: Version) -> str:
-    """Writes the legacy `Model`, `Property` or `EnumItem` row `obj` of the import, with no `Metadata` row (spec 6.9, D-065, D-066, D-072).
+    """Writes the legacy `Model`, `Property`, `EnumItem` or `ParamItem` row `obj` of the import, with no `Metadata` row (spec 6.9, D-065, D-066, D-072, D-073).
 
     The row is the one of `metadata_version` with the element key of `obj_meta` (`element_uuid`); a new row takes the key.
     Returns the element uuid.
@@ -2776,11 +2770,9 @@ def _link_resource_distributions(
         )
 
         _load_params(
-            dataset,
             resource_meta.params,
             distribution,
             metadata_version,
-            metadata_cache=metadata_cache,
             owner_uuid=metadata.uuid,
             index=index,
         )
@@ -3859,7 +3851,6 @@ def _models_to_tabular(
         yield _model_to_row(dataset, element, _model_ref(version, row.uuid, element))
         if model is not None:
             yield from _comments_to_tabular(model)
-            yield from _params_to_tabular(model, version=version)
             yield from _scopes_to_tabular(model, version=version)
         yield from _properties_to_tabular(dataset, row.uuid, version)
         if separator:
@@ -3887,7 +3878,6 @@ def _resource_models_to_tabular(
 
         yield _model_to_row(resource.dataset, element, _model_ref(version, row.uuid, element))
         if model is not None:
-            yield from _params_to_tabular(model, version=version)
             yield from _scopes_to_tabular(model, version=version)
         yield from _properties_to_tabular(resource.dataset, row.uuid, version)
         if separator:
@@ -4023,7 +4013,6 @@ def _dataset_to_tabular(
     yield from _prefixes_to_tabular(dataset, separator=separator, version=version)
     if header_row is not None:
         yield from _enums_to_tabular(header_row.uuid, header_version, named=True, separator=separator)
-    yield from _params_to_tabular(dataset, separator=separator, version=version)
     yield from _dataset_resources_to_tabular(dataset, version=version, language=language)
     yield from _models_to_tabular(dataset, separator=separator, version=version, language=language)
 
@@ -4061,53 +4050,33 @@ def _enums_to_tabular(owner_uuid: str, version: Version, *, named: bool, separat
         yield to_row(DATASET, {})
 
 
-def _params_to_tabular(
-    obj: models.Model | Dataset | DatasetDistribution, separator: bool = False, version: Version | None = None
-) -> Generator:
-    ct = ContentType.objects.get_for_model(obj)
-    param_filter = {"content_type": ct, "object_id": obj.pk}
-    metadata_queryset = Metadata.objects.all()
-    param_item_filter = {}
+def _params_to_tabular(owner_uuid: str, version: Version) -> Generator:
+    """The params of a resource in `version` and their items, from `ParamElement` and `ParamItemElement` (spec 6.2).
 
-    if version is not None:
-        param_filter["metadata_version"] = version
-        metadata_queryset = metadata_queryset.filter(metadata_version=version)
-        param_item_filter["metadata_version"] = version
-
-    param_item_queryset = ParamItem.objects.filter(**param_item_filter).prefetch_related(
-        Prefetch("metadata", queryset=metadata_queryset.order_by("order"))
-    )
-
-    params = Param.objects.filter(**param_filter).prefetch_related(
-        Prefetch("paramitem_set", queryset=param_item_queryset)
-    )
-
-    for param in params:
+    The first item of a param names it (`type`, `ref`). A param has no row of its own in the document.
+    """
+    for param in _current_rows(version, ParamElement, ParamElement.objects.filter(owner_uuid=owner_uuid)):
         first = True
-        param_items = list(param.paramitem_set.all())
-        for item in param_items:
-            if meta := item.metadata.first():
-                yield to_row(
-                    DATASET,
-                    {
-                        "id": meta.uuid,
-                        "type": "param" if first else "",
-                        "ref": param.name if first else "",
-                        "source": meta.source,
-                        "prepare": spinta_adapter.canonical_expression(meta.prepare),
-                        "access": _get_access(meta.access),
-                        "title": meta.title,
-                        "description": meta.description,
-                        "status": _get_title(meta.status),
-                        "visibility": _get_visibility(meta.visibility),
-                        "eli": meta.eli,
-                        "count": meta.count,
-                    },
-                )
-                first = False
-
-    if separator and params:
-        yield to_row(DATASET, {})
+        for row in _current_rows(version, ParamItemElement, ParamItemElement.objects.filter(param_uuid=param.uuid)):
+            element = row.current
+            yield to_row(
+                DATASET,
+                {
+                    "id": element.uuid,
+                    "type": "param" if first else "",
+                    "ref": param.current.name if first else "",
+                    "source": element.source,
+                    "prepare": spinta_adapter.canonical_expression(element.prepare),
+                    "access": element.access,
+                    "title": _element_text(element, "title"),
+                    "description": _element_text(element, "description"),
+                    "status": element.status,
+                    "visibility": element.visibility,
+                    "eli": element.eli,
+                    "count": element.count,
+                },
+            )
+            first = False
 
 
 def _scopes_to_tabular(model: Model, version: Version | None = None) -> Generator:
@@ -4164,7 +4133,8 @@ def _resource_to_tabular(
                 "description": resource.description,
             },
         )
-        yield from _params_to_tabular(resource)
+        if resource.element_uuid and (params_version := version or resource.metadata_version):
+            yield from _params_to_tabular(resource.element_uuid, params_version)
     yield from _comments_to_tabular(resource)
 
 

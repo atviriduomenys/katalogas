@@ -42,6 +42,8 @@ from vitrina.structure.models import (
     EnumItem,
     Metadata,
     Model,
+    Param,
+    ParamItem,
     Property,
     PropertyList,
     Version,
@@ -56,7 +58,6 @@ from vitrina.structure.services import (
     _get_access,
     _get_title,
     _get_visibility,
-    _params_to_tabular,
     _prefixes_to_tabular,
     _resource_to_tabular,
     _scopes_to_tabular,
@@ -506,7 +507,7 @@ def _metadata_dataset_to_tabular(
         )
     yield from _prefixes_to_tabular(dataset, separator=separator, version=version)
     yield from _metadata_enums_to_tabular(dataset, separator=separator, version=version)
-    yield from _params_to_tabular(dataset, separator=separator, version=version)
+    yield from _metadata_params_to_tabular(dataset, separator=separator, version=version)
     yield from _metadata_dataset_resources_to_tabular(dataset, version=version, language=language)
     yield from _metadata_models_to_tabular(dataset, separator=separator, version=version, language=language)
 
@@ -613,7 +614,7 @@ def _metadata_models_to_tabular(
             )
 
             yield from _comments_to_tabular(model)
-            yield from _params_to_tabular(model, version=version)
+            yield from _metadata_params_to_tabular(model, version=version)
             yield from _scopes_to_tabular(model, version=version)
             yield from _metadata_properties_to_tabular(model, version=version)
             if separator:
@@ -705,6 +706,51 @@ def _metadata_enums_to_tabular(obj, separator: bool = False, version: Version | 
         yield to_row(DATASET, {})
 
 
+def _metadata_params_to_tabular(obj, separator: bool = False, version: Version | None = None) -> Generator:
+    """The param rows of `obj` as the oracle read them from the item `Metadata` rows (before 35-1-17 unit 02)."""
+    ct = ContentType.objects.get_for_model(obj)
+    param_filter = {"content_type": ct, "object_id": obj.pk}
+    metadata_queryset = Metadata.objects.all()
+    param_item_filter = {}
+
+    if version is not None:
+        param_filter["metadata_version"] = version
+        metadata_queryset = metadata_queryset.filter(metadata_version=version)
+        param_item_filter["metadata_version"] = version
+
+    param_item_queryset = ParamItem.objects.filter(**param_item_filter).prefetch_related(
+        Prefetch("metadata", queryset=metadata_queryset.order_by("order"))
+    )
+    params = Param.objects.filter(**param_filter).prefetch_related(
+        Prefetch("paramitem_set", queryset=param_item_queryset)
+    )
+    for param in params:
+        first = True
+        for item in list(param.paramitem_set.all()):
+            if meta := item.metadata.first():
+                yield to_row(
+                    DATASET,
+                    {
+                        "id": meta.uuid,
+                        "type": "param" if first else "",
+                        "ref": param.name if first else "",
+                        "source": meta.source,
+                        "prepare": spinta_adapter.canonical_expression(meta.prepare),
+                        "access": _get_access(meta.access),
+                        "title": meta.title,
+                        "description": meta.description,
+                        "status": _get_title(meta.status),
+                        "visibility": _get_visibility(meta.visibility),
+                        "eli": meta.eli,
+                        "count": meta.count,
+                    },
+                )
+                first = False
+
+    if separator and params:
+        yield to_row(DATASET, {})
+
+
 def _metadata_prop_ref_to_tabular(prop: Property, meta: Metadata) -> str:
     ref = meta.ref
     if meta.type == "ref":
@@ -772,6 +818,7 @@ def _drop_model_and_property_metadata() -> None:
         ContentType.objects.get_for_model(Model),
         ContentType.objects.get_for_model(Property),
         ContentType.objects.get_for_model(EnumItem),
+        ContentType.objects.get_for_model(ParamItem),
     ]
     Metadata.objects.filter(content_type__in=kinds).delete()
 

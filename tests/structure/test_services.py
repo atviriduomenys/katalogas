@@ -34,6 +34,7 @@ from vitrina.structure.models import (
     ModelElement,
     Param,
     ParamItem,
+    ParamItemElement,
     Prefix,
     Property,
     PropertyElement,
@@ -119,6 +120,23 @@ def _enum_item_elements(items) -> list[EnumItemElement]:
 def _item_values(items, field: str) -> list:
     """The `field` of the element rows of the legacy enum `items`, in pk order (D-072)."""
     return [getattr(element, field) for element in _enum_item_elements(items)]
+
+
+def _param_item_values(items, field: str) -> list:
+    """The `field` of the element rows of the legacy param `items`, in pk order, by each item's element key (D-073)."""
+    element_type = ContentType.objects.get_for_model(ParamItemElement)
+    return [
+        getattr(
+            VersionElement.objects.get(
+                version=item.metadata_version,
+                element_type=element_type,
+                uuid=item.element_uuid,
+                current_id__isnull=False,
+            ).current,
+            field,
+        )
+        for item in items.order_by("pk")
+    ]
 
 
 def _model_or_property_rows(version, element_model) -> list:
@@ -1117,14 +1135,14 @@ def test_structure_with_deleted_params(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 8
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
     assert list(Param.objects.values_list("name", flat=True)) == ["Size", "Deprecated"]
-    assert list(ParamItem.objects.filter(param__name="Size").values_list("metadata__prepare", flat=True)) == [
+    assert _param_item_values(ParamItem.objects.filter(param__name="Size"), "prepare") == [
         "SMALL",
         "MEDIUM",
         "BIG",
     ]
-    assert list(ParamItem.objects.filter(param__name="Deprecated").values_list("metadata__prepare", flat=True)) == [
+    assert _param_item_values(ParamItem.objects.filter(param__name="Deprecated"), "prepare") == [
         "SMALL",
         "MEDIUM",
         "BIG",
@@ -1141,9 +1159,9 @@ def test_structure_with_deleted_params(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure, metadata_version)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 4
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
     assert list(Param.objects.values_list("name", flat=True)) == ["Size"]
-    assert list(ParamItem.objects.filter(param__name="Size").values_list("metadata__prepare", flat=True)) == [
+    assert _param_item_values(ParamItem.objects.filter(param__name="Size"), "prepare") == [
         "SMALL",
         "BIG",
     ]
@@ -1366,9 +1384,7 @@ def test_structure_with_existing_params(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    assert list(ParamItem.objects.filter(param__name="ParamSize").values_list("metadata__prepare", flat=True)) == [
-        "SMALL"
-    ]
+    assert _param_item_values(ParamItem.objects.filter(param__name="ParamSize"), "prepare") == ["SMALL"]
 
 
 @pytest.mark.django_db

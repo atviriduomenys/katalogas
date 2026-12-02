@@ -868,8 +868,8 @@ class ModelScopeElement(Element, TranslatableModel):
 
     `model_uuid` is the parent link: the uuid of the model the scope is in, resolved in a version through
     `VersionElement.uuid`. Not an FK to a model variation, so editing a scope forks no model (spec 6.2). `name` is the
-    scope's `ref`, as the reader gives it. `source`, `status`, `visibility`, `eli` and `count` are not stored: the reader
-    gives none of them to a scope row (spec 6.9).
+    scope's `ref`, as the reader gives it. `source`, `status`, `visibility` and `count` are not stored: the reader gives
+    none of them to a scope row (spec 6.2, D-077).
     """
 
     translations = TranslatedFields(
@@ -881,6 +881,7 @@ class ModelScopeElement(Element, TranslatableModel):
     ref = models.CharField(_("Ryšys"), max_length=255, blank=True, default="")
     prepare = models.CharField(_("Formulė"), max_length=255, blank=True, default="")
     access = models.CharField(_("Prieiga"), max_length=255, blank=True, default="")
+    eli = models.CharField(_("Europos teisės akto identifikatorius (ELI)"), max_length=500, blank=True, default="")
 
     class Meta:
         db_table = "model_scope_element"
@@ -1121,6 +1122,8 @@ class ModelScope(models.Model):
     model = models.ForeignKey(Model, models.CASCADE, related_name="model_scopes", null=True, blank=True)
     metadata = GenericRelation("Metadata")
     metadata_version = models.ForeignKey("Version", models.CASCADE, verbose_name=_("Versija"))
+    # The uuid of the scope's `ModelScopeElement` row in `metadata_version` (decided D-076, as `Prefix.element_uuid`, D-075).
+    element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
 
 class ManifestState(models.TextChoices):

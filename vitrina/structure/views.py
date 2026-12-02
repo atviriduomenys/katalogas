@@ -1640,10 +1640,10 @@ def _legacy_metadata(version: _Version, model_cls: type, element_uuid: str) -> M
 def _legacy_object(version: _Version, model_cls: type, element_uuid: str):
     """The legacy object of an element in `version`, None when the draft has no legacy row (a copy, D-044).
 
-    A model, a property and an enum item are found by their element key (D-065, D-072), the other kinds by their
-    `Metadata` row (D-008).
+    A model, a property, an enum item and a scope are found by their element key (D-065, D-072, D-076), the other kinds
+    by their `Metadata` row (D-008).
     """
-    if model_cls in (Model, Property, EnumItem):
+    if model_cls in (Model, Property, EnumItem, ModelScope):
         return model_cls.objects.filter(metadata_version=version, element_uuid=element_uuid).first()
     row = _legacy_metadata(version, model_cls, element_uuid)
     return row.object if row is not None else None
@@ -3638,7 +3638,6 @@ class DatasetStructureUMLView(
 
 
 class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
-    model = Metadata
     template_name = "base_form.html"
     form_class = ModelScopeForm
 
@@ -3663,38 +3662,31 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
     def form_valid(self, form) -> HttpResponse:
         ensure_dataset_header(self.metadata_version)
         legacy_model = _legacy_object(self.metadata_version, Model, self.model_obj.uuid)
-        self.object: Metadata = form.save(commit=False)
-        self.object.metadata_version = self.metadata_version
-        self.object.uuid = str(uuid.uuid4())
-        self.object.dataset = self.dataset
-        self.object.version = 1
-        self.object.level_given = self.object.level
-        if self.object.prepare:
-            self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
-        else:
-            self.object.prepare_ast = ""
+        values = form.cleaned_data
+        scope_uuid = str(uuid.uuid4())
 
-        # A copy has no legacy model, so the scope gets no legacy row (D-044).
+        # A copy has no legacy model, so the scope gets no legacy row (D-044). No `Metadata` row (D-076).
         if legacy_model is not None:
-            self.object.object = ModelScope.objects.create(model=legacy_model, metadata_version=self.metadata_version)
-            self.object.save()
-        # The legacy row and the scope row share the uuid, so the scope routes find the legacy row (D-008, D-012).
+            ModelScope.objects.create(
+                model=legacy_model, metadata_version=self.metadata_version, element_uuid=scope_uuid
+            )
+        # The legacy row and the scope row share the key, so the scope routes find the legacy row (D-008, D-012, D-076).
         language = get_language() or settings.LANGUAGE_CODE
         add_element(
             self.metadata_version,
             ModelScopeElement,
             {
-                "name": self.object.ref,
-                "ref": self.object.ref,
+                "name": values["ref"],
+                "ref": values["ref"],
                 "model_uuid": self.model_obj.uuid,
-                "level_given": self.object.level_given,
-                "prepare": self.object.prepare,
+                "prepare": values["prepare"],
+                "eli": values.get("eli") or "",
                 "uri": "",
                 "access": "",
-                "title": {language: self.object.title or ""},
-                "description": {language: self.object.description or ""},
+                "title": {language: values.get("title") or ""},
+                "description": {language: values.get("description") or ""},
             },
-            element_uuid=self.object.uuid,
+            element_uuid=scope_uuid,
         )
 
         self.dataset.update_level()
@@ -3761,7 +3753,6 @@ class _ModelScopeMixin(PermissionRequiredMixin):
 
 
 class ModelScopeUpdateView(_ModelScopeMixin, UpdateView):
-    model = Metadata
     form_class = ModelScopeForm
     template_name = "base_form.html"
 
@@ -3772,8 +3763,8 @@ class ModelScopeUpdateView(_ModelScopeMixin, UpdateView):
             return redirect(self._model_url())
         return super().dispatch(request, *args, **kwargs)
 
-    def get_object(self, queryset=None) -> Metadata | None:
-        return _legacy_metadata(self.metadata_version, ModelScope, self.scope.uuid)  # None on a copy (D-044)
+    def get_object(self, queryset=None) -> None:
+        return None  # the form has no `Metadata` instance: the scope row is the content (D-066, D-076)
 
     def get_form_kwargs(self) -> dict[str, Any]:
         kwargs = super().get_form_kwargs()
@@ -3782,37 +3773,30 @@ class ModelScopeUpdateView(_ModelScopeMixin, UpdateView):
         kwargs["version"] = self.metadata_version
         kwargs["model_uuid"] = self.model_obj.uuid
         kwargs["current"] = self.scope.name
-        if self.object is None:  # no legacy row: the form shows the scope row (D-008)
-            kwargs["initial"] = {
-                "ref": self.scope.ref,
-                "prepare": self.scope.prepare,
-                "title": self.scope.title,
-                "description": self.scope.description,
-            }
+        kwargs["editing"] = True
+        kwargs["initial"] = {
+            "ref": self.scope.ref,
+            "prepare": self.scope.prepare,
+            "eli": self.scope.eli,
+            "title": self.scope.safe_translation_getter("title", any_language=True) or "",
+            "description": self.scope.safe_translation_getter("description", any_language=True) or "",
+        }
         return kwargs
 
     @transaction.atomic
     def form_valid(self, form) -> HttpResponse:
-        legacy = self.object
-        self.object: Metadata = form.save(commit=False)
-        if not self.object.title:
-            self.object.title = self.object.ref
-        if self.object.prepare:
-            self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
-        else:
-            self.object.prepare_ast = ""
-        if legacy is not None:
-            self.object.save()
+        values = form.cleaned_data
         language = get_language() or settings.LANGUAGE_CODE
         edit_element(
             self.metadata_version,
             self.scope.uuid,
             {
-                "name": self.object.ref,
-                "ref": self.object.ref,
-                "prepare": self.object.prepare,
-                "title": {language: self.object.title},
-                "description": {language: self.object.description or ""},
+                "name": values["ref"],
+                "ref": values["ref"],
+                "prepare": values["prepare"],
+                "eli": values.get("eli") or "",
+                "title": {language: values.get("title") or values["ref"]},
+                "description": {language: values.get("description") or ""},
             },
         )
         return redirect(self._model_url())
@@ -3830,8 +3814,7 @@ class ModelScopeDeleteView(_ModelScopeMixin, DeleteView):
         return super().dispatch(request, *args, **kwargs)
 
     def get_object(self, queryset=None) -> ModelScope | None:
-        metadata = _legacy_metadata(self.metadata_version, ModelScope, self.scope.uuid)
-        return metadata.object if metadata else None  # None on a copy: no legacy row (D-044)
+        return _legacy_object(self.metadata_version, ModelScope, self.scope.uuid)  # None on a copy (D-044)
 
     def get_context_data(self, **kwargs) -> dict[str, Any]:
         context = super().get_context_data(**kwargs)

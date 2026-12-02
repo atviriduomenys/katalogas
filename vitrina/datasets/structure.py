@@ -935,6 +935,7 @@ def _read_scope(
         access=row["access"],
         title=row["title"],
         description=row["description"],
+        eli=row.get("eli") or "",
     )
     scope.meta = state.model
     if state.model is not None:

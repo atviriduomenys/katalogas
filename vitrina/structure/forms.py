@@ -1663,10 +1663,10 @@ class ModelScopeForm(forms.ModelForm):
         version=None,
         model_uuid: str = "",
         current: str = "",
+        editing: bool = False,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
-        instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
         # The scope names of the model in `version` are unique (spec 6.2): `current` is the name the scope has now.
         self.version = version
@@ -1684,7 +1684,7 @@ class ModelScopeForm(forms.ModelForm):
             Field("description"),
             Submit(
                 "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
+                _("Redaguoti") if editing else _("Sukurti"),
                 css_class="button is-primary",
             ),
         )

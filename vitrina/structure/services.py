@@ -1857,15 +1857,7 @@ def _load_models(
                 parent_model=ModelElement,
                 index=index,
             )
-            _load_scopes(
-                dataset,
-                meta.scopes,
-                model,
-                metadata_version,
-                metadata_cache=local_cache,
-                model_uuid=model_uuid,
-                index=index,
-            )
+            _load_scopes(meta.scopes, model, metadata_version, model_uuid=model_uuid, index=index)
             loaded_props = _load_properties(
                 dataset,
                 meta,
@@ -1943,27 +1935,19 @@ def _load_model_element(version: Version, meta: struct.Model, uuid_: str, index:
 
 
 def _load_scopes(
-    dataset: Dataset,
     scopes: List[struct.Scope],
     model: Model,
     metadata_version: Version,
-    metadata_cache: MetadataCache = None,
     *,
     model_uuid: str,
     index: _ProvisionalIndex,
 ) -> None:
-    """Writes the scopes of `model`: the legacy rows and the `ModelScopeElement` rows (spec 6.2, task 33).
+    """Writes the scopes of `model`: the legacy rows, found by their element key, and the `ModelScopeElement` rows (spec 6.2,
+    task 33, D-076). A scope has no `Metadata` row.
 
     `model_uuid` is the uuid of the model in the version. The scope rows the import no longer has are removed, also when
     it has no scope at all.
     """
-    if not scopes:
-        _remove_scope_rows(metadata_version, model_uuid, set())
-        return
-
-    local_cache: MetadataCache = (
-        metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
-    )
     uuid_by_ref = _current_uuids(
         metadata_version,
         ModelScopeElement,
@@ -1971,7 +1955,7 @@ def _load_scopes(
         lambda scope: scope.ref,
     )
 
-    loaded_scopes = []
+    loaded_keys: list[str] = []
     loaded_element_uuids: set[str] = set()
 
     for order, meta in enumerate(scopes, 1):
@@ -1979,24 +1963,21 @@ def _load_scopes(
             meta.id = uuid_
 
         scope_obj = ModelScope(model=model, metadata_version=metadata_version)
-        scope_obj, metadata = _create_or_update_metadata(
-            dataset, meta, scope_obj, order, metadata_version=metadata_version, metadata_cache=local_cache
-        )
-        loaded_scopes.append(scope_obj)
+        key = _write_legacy_element(meta, scope_obj, metadata_version)
+        scope_obj.save()
+        loaded_keys.append(key)
         # A scope with no ref has no element: the document cannot name it (spec 6.5).
         if (meta.ref or "").strip():
-            loaded_element_uuids.add(
-                _load_scope_element(metadata_version, meta, metadata.uuid, model_uuid, index.take())
-            )
+            loaded_element_uuids.add(_load_scope_element(metadata_version, meta, key, model_uuid, index.take()))
 
     ModelScope.objects.filter(model=model, metadata_version=metadata_version).exclude(
-        pk__in=[scope.pk for scope in loaded_scopes if scope.pk]
+        element_uuid__in=loaded_keys
     ).delete()
     _remove_scope_rows(metadata_version, model_uuid, loaded_element_uuids)
 
 
 def _load_scope_element(version: Version, meta: struct.Scope, uuid_: str, model_uuid: str, index: int) -> str:
-    """Writes the scope row of `version` from the manifest row `meta`, with the content `Metadata` holds (spec 6.2, 6.9).
+    """Writes the scope row of `version` from the manifest row `meta` (spec 6.2, 6.9).
 
     The text goes in the language the import runs in, as `_load_model_element`. Returns the uuid of the row.
     """
@@ -2009,6 +1990,7 @@ def _load_scope_element(version: Version, meta: struct.Scope, uuid_: str, model_
         "ref": meta.ref or "",
         "prepare": meta.prepare or "",
         "access": _get_access(_parse_access(meta.access)),
+        "eli": meta.eli or "",
         "title": {language: meta.title or ""},
         "description": {language: meta.description or ""},
     }
@@ -3839,7 +3821,7 @@ def _models_to_tabular(
         yield _model_to_row(dataset, element, _model_ref(version, row.uuid, element))
         if model is not None:
             yield from _comments_to_tabular(model)
-            yield from _scopes_to_tabular(model, version=version)
+        yield from _scopes_to_tabular(row.uuid, version)
         yield from _properties_to_tabular(dataset, row.uuid, version)
         if separator:
             yield to_row(DATASET, {})
@@ -3865,8 +3847,7 @@ def _resource_models_to_tabular(
             base = None
 
         yield _model_to_row(resource.dataset, element, _model_ref(version, row.uuid, element))
-        if model is not None:
-            yield from _scopes_to_tabular(model, version=version)
+        yield from _scopes_to_tabular(row.uuid, version)
         yield from _properties_to_tabular(resource.dataset, row.uuid, version)
         if separator:
             yield to_row(DATASET, {})
@@ -4074,34 +4055,20 @@ def _params_to_tabular(owner_uuid: str, version: Version) -> Generator:
             first = False
 
 
-def _scopes_to_tabular(model: Model, version: Version | None = None) -> Generator:
-    scope_filter = {"model": model}
-    metadata_queryset = Metadata.objects.all()
-    has_metadata_filter = {"metadata__isnull": False}
-
-    if version is not None:
-        scope_filter["metadata_version"] = version
-        metadata_queryset = metadata_queryset.filter(metadata_version=version)
-        has_metadata_filter = {"metadata__metadata_version": version}
-
-    scopes = (
-        ModelScope.objects.filter(**scope_filter, **has_metadata_filter)
-        .distinct()
-        .prefetch_related(Prefetch("metadata", queryset=metadata_queryset.order_by("order")))
-    )
-
-    for scope in scopes:
-        meta = scope.metadata.first()
+def _scopes_to_tabular(model_uuid: str, version: Version) -> Generator:
+    """The scope rows of the model `model_uuid` in `version`, in index order (spec 6.9, D-076). No legacy row is read."""
+    for row in _current_rows(version, ModelScopeElement, ModelScopeElement.objects.filter(model_uuid=model_uuid)):
+        scope = row.current
         yield to_row(
             DATASET,
             {
-                "id": meta.uuid,
+                "id": row.uuid,
                 "type": "scope",
-                "ref": meta.ref,
-                "prepare": spinta_adapter.canonical_expression(meta.prepare),
-                "title": meta.title,
-                "description": meta.description,
-                "eli": meta.eli,
+                "ref": scope.ref,
+                "prepare": spinta_adapter.canonical_expression(scope.prepare),
+                "title": _element_text(scope, "title"),
+                "description": _element_text(scope, "description"),
+                "eli": scope.eli,
             },
         )
 

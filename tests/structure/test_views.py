@@ -5232,8 +5232,9 @@ class TestModelScopeCreate:
         assert resp.status_code == HTTPStatus.FOUND
         assert model.model_scopes.count() == 1
         scope = model.model_scopes.first()
-        assert scope.metadata.first().ref == "test_scope"
-        assert scope.metadata.first().prepare == "open"
+        element = _scope_element_of(version, scope)
+        assert (element.ref, element.prepare) == ("test_scope", "open")
+        assert not scope.metadata.exists()
 
     def test_permission_denied(self, app: DjangoTestApp):
         user = UserFactory(is_staff=False)
@@ -5313,6 +5314,17 @@ def _mirror_scope(version, scope_meta: Metadata, ref: str = "test_scope") -> Non
     add_element(version, element, str(scope_meta.uuid), parent_uuid=str(model_meta.uuid))
 
 
+def _scope_element_of(version, scope: ModelScope) -> ModelScopeElement:
+    """The scope row of the legacy `scope` in `version`: the element the scope views write (D-076)."""
+    row = VersionElement.objects.get(
+        version=version,
+        element_type=ContentType.objects.get_for_model(ModelScopeElement),
+        uuid=scope.element_uuid,
+        current_id__isnull=False,
+    )
+    return row.current
+
+
 def _scope_setup(version, model, ref: str = "test_scope", prepare: str = "open") -> ModelScope:
     """A legacy scope of `model` with its `Metadata` row, and the element rows the scope views read."""
     dataset = version.dataset
@@ -5357,9 +5369,8 @@ class TestModelScopeUpdate:
         resp = form.submit()
 
         assert resp.status_code == HTTPStatus.FOUND
-        updated_metadata = scope.metadata.first()
-        assert updated_metadata.ref == "updated_scope"
-        assert updated_metadata.prepare == "closed"
+        element = _scope_element_of(version, scope)
+        assert (element.ref, element.prepare) == ("updated_scope", "closed")
 
     def test_permission_denied(self, app: DjangoTestApp):
         user = UserFactory(is_staff=False)

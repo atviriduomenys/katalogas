@@ -87,3 +87,52 @@ def test_user_without_rights_cannot_open_an_aprof_edit_page(app: DjangoTestApp, 
     response = app.get(reverse(url_name, args=[dataset.pk]), expect_errors=True)
 
     assert response.status_code == 403
+
+
+def _structure_page(app: DjangoTestApp, dataset: Dataset, version) -> str:
+    return app.get(reverse("dataset-structure", args=[dataset.pk, version.pk])).text
+
+
+def test_structure_page_of_an_aprof_draft_offers_import_and_export_to_a_superuser(app: DjangoTestApp):
+    dataset = _aprof()
+    version = VersionFactory(dataset=dataset)
+    app.set_user(UserFactory(is_superuser=True))
+
+    html = _structure_page(app, dataset, version)
+
+    assert reverse("dataset-structure-import", args=[dataset.pk, version.pk]) in html
+    assert reverse("dataset-structure-export", args=[dataset.pk, version.pk]) in html
+    assert "Eksportuoti OpenAPI" in html
+
+
+def test_structure_page_of_a_dataset_draft_offers_import_and_export_to_a_superuser(app: DjangoTestApp):
+    dataset = DatasetFactory(organization=OrganizationFactory(), is_public=False)
+    version = VersionFactory(dataset=dataset)
+    app.set_user(UserFactory(is_superuser=True))
+
+    html = _structure_page(app, dataset, version)
+
+    assert reverse("dataset-structure-import", args=[dataset.pk, version.pk]) in html
+    assert reverse("dataset-structure-export", args=[dataset.pk, version.pk]) in html
+
+
+def test_structure_page_of_an_aprof_draft_hides_new_model(app: DjangoTestApp):
+    dataset = _aprof()
+    version = VersionFactory(dataset=dataset)
+    app.set_user(UserFactory(is_superuser=True))
+
+    html = _structure_page(app, dataset, version)
+
+    assert reverse("model-create", args=[dataset.pk, version.pk]) not in html
+    assert "Naujas modelis" not in html
+
+
+def test_structure_page_of_an_aprof_draft_hides_import_and_export_from_a_user_without_rights(app: DjangoTestApp):
+    dataset = _aprof(is_public=True)
+    version = VersionFactory(dataset=dataset)
+    app.set_user(UserFactory())
+
+    html = _structure_page(app, dataset, version)
+
+    assert reverse("dataset-structure-import", args=[dataset.pk, version.pk]) not in html
+    assert reverse("dataset-structure-export", args=[dataset.pk, version.pk]) not in html

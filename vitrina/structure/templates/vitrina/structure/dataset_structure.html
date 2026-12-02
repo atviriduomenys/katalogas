@@ -28,7 +28,7 @@
     </div>
     {% endif %}
 
-    {% if can_manage_structure %}
+    {% if can_transfer_structure %}
         {% if version_id %}
             {% url "dataset-structure-export" view.kwargs.pk version_id as export_url %}
             {% url "dataset-structure-export-openapi" view.kwargs.pk version_id as export_openapi_url %}
@@ -57,6 +57,7 @@
             <a class="button mb-5 ml-2 is-primary" href="{% url 'dataset-structure-import' view.kwargs.pk selected_version.pk %}">
                 {% translate "Importuoti" %}
             </a>
+            {% if can_manage_structure %}
             <a class="button mb-5 ml-2 is-primary {% if is_disabled %}is-disabled{% endif %}"
                 {% if is_disabled %}
                     aria-disabled="true"
@@ -75,10 +76,12 @@
                     {% translate "Publikuoti versiją" %}
                 </a>
             {% endif %}
+            {% endif %}
         {% else %}
             <a class="button is-primary mb-5 ml-2" href="{% url 'dataset-structure-import-no-version' view.kwargs.pk %}">
                 {% translate "Importuoti" %}
             </a>
+            {% if can_manage_structure %}
             <a class="button is-primary mb-5 ml-2" href="{% url 'model-create-no-version' dataset.pk %}">
                 {% translate "Naujas modelis" %}
             </a>
@@ -86,6 +89,7 @@
                 <a class="button is-primary mb-5 ml-2 is-disabled">
                     {% translate "Publikuoti versiją" %}
                 </a>
+            {% endif %}
             {% endif %}
         {% endif %}
     {% endif %}

@@ -295,12 +295,10 @@ class DatasetStructureView(
     def dispatch(self, request, *args, **kwargs):
         self.object = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         subclass = self.object.subclass
-        self.can_manage_structure = not self.object.is_read_only and has_perm(
-            self.request.user,
-            Action.INFORMATION_SYSTEM_UPDATE if subclass.is_information_system else Action.STRUCTURE,
-            Dataset,
-            self.object,
-        )
+        structure_action = Action.INFORMATION_SYSTEM_UPDATE if subclass.is_information_system else Action.STRUCTURE
+        # Import and export are not edits, so an APROF keeps them (semantic-layer-aprof 4.1, 4.7).
+        self.can_transfer_structure = has_perm(self.request.user, structure_action, Dataset, self.object)
+        self.can_manage_structure = not self.object.is_read_only and self.can_transfer_structure
         version_id = kwargs.get("version_id")
         if version_id is not None:
             self.metadata_version = get_object_or_404(
@@ -347,6 +345,7 @@ class DatasetStructureView(
             self.object,
         )
         context["can_manage_structure"] = self.can_manage_structure
+        context["can_transfer_structure"] = self.can_transfer_structure
         context["export_languages"] = settings.LANGUAGES
         context["export_language"] = get_language() or settings.LANGUAGE_CODE
         context["models"] = self.models

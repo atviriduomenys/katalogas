@@ -333,7 +333,7 @@ class Model(ElementKeyed, models.Model):
         if self.distribution:
             if self.distribution.metadata_version and self.distribution.metadata_version != self.metadata_version:
                 return
-            self.distribution.create_or_reuse_metadata_instance_and_assign_version(self.metadata_version.pk)
+            self.distribution.assign_element_to_version(self.metadata_version.pk)
             self.distribution.metadata_version = self.metadata_version
             self.distribution.save(update_fields=["metadata_version"])
 

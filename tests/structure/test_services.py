@@ -43,11 +43,11 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.datasets import structure as struct
-from vitrina.structure.element_reads import model_average_level, visibility_level
+from vitrina.structure.element_reads import model_average_level, resource_element, visibility_level
 from vitrina.structure.manifest_build import build_manifest
 from vitrina.structure.services import (
     FrozenVersionError,
-    _create_or_update_metadata,
+    _write_legacy_element,
     build_rql_query,
     create_structure_objects,
     generate_mermaid_diagram,
@@ -562,7 +562,7 @@ def test_structure_with_existing_structure(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 1
 
     new_manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -578,7 +578,7 @@ def test_structure_with_existing_structure(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure, metadata_version)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 1
     assert VersionElement.objects.get(version=metadata_version, uuid="2").current.name == "datasets/gov/ivpk/adp2"
     assert Model.objects.get(element_uuid="3").full_name == "datasets/gov/ivpk/adp2/CountryUpdated"
     assert VersionElement.objects.get(version=metadata_version, uuid="4").current.type == "string"
@@ -615,8 +615,9 @@ def test_structure_with_comments(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure, metadata_version)
-    assert Metadata.objects.filter(content_type=ContentType.objects.get_for_model(Comment)).count() == 3
+    assert Metadata.objects.filter(content_type=ContentType.objects.get_for_model(Comment)).count() == 0
     assert Comment.objects.filter(type=Comment.STRUCTURE).count() == 3
+    assert Comment.objects.filter(type=Comment.STRUCTURE, element_id__isnull=False).count() == 3
     assert (
         Comment.objects.filter(content_type=ContentType.objects.get_for_model(Dataset)).first().content_object
         == structure.dataset
@@ -656,7 +657,8 @@ def test_structure_with_resource_and_existing_distribution(app: DjangoTestApp):
     structure.dataset.save()
     create_structure_objects(structure, metadata_version)
 
-    assert Metadata.objects.get(uuid="1").object == distribution
+    assert DatasetDistribution.objects.get(element_uuid="1", metadata_version=metadata_version) == distribution
+    assert not Metadata.objects.filter(uuid="1").exists()
     assert Model.objects.get(element_uuid="2").distribution == distribution
     assert Model.objects.get(element_uuid="5").distribution == distribution
     assert structure.dataset.status == Dataset.HAS_DATA
@@ -692,7 +694,8 @@ def test_structure_with_resource_and_existing_distribution_without_title(app: Dj
 
     distribution.refresh_from_db()
     distribution.set_current_language("lt")
-    assert Metadata.objects.get(uuid="1").object == distribution
+    assert DatasetDistribution.objects.get(element_uuid="1", metadata_version=metadata_version) == distribution
+    assert not Metadata.objects.filter(uuid="1").exists()
     assert Model.objects.get(element_uuid="2").distribution == distribution
     assert Model.objects.get(element_uuid="5").distribution == distribution
     assert structure.dataset.status == Dataset.HAS_DATA
@@ -720,8 +723,8 @@ def test_structure_with_resource_and_without_distribution(app: DjangoTestApp):
 
     assert DatasetDistribution.objects.count() == 1
     distribution = DatasetDistribution.objects.first()
-    assert distribution.metadata.count() == 1
-    assert distribution.metadata.first().source == "http://www.example.com"
+    assert distribution.metadata.count() == 0
+    assert resource_element(distribution.metadata_version, distribution.element_uuid).source == "http://www.example.com"
     assert Model.objects.get(element_uuid="2").distribution == distribution
     assert Model.objects.get(element_uuid="5").distribution == distribution
     assert structure.dataset.status == Dataset.HAS_DATA
@@ -1077,7 +1080,7 @@ def test_structure_with_deleted_enums(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 1
     assert list(Enum.objects.values_list("name", flat=True)) == ["Size", "Deprecated", ""]
     assert _item_values(EnumItem.objects.filter(enum__name="Size"), "prepare") == [
         '"SMALL"',
@@ -1109,7 +1112,7 @@ def test_structure_with_deleted_enums(app: DjangoTestApp):
     )
     structure.file = FilerFileFactory(file=FileField(filename="file.csv", data=new_manifest))
     metadata_version = create_structure_objects(structure, metadata_version)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 1
     assert list(Enum.objects.values_list("name", flat=True)) == ["Size", ""]
     assert _item_values(EnumItem.objects.filter(enum__name="Size"), "prepare") == [
         '"SMALL"',
@@ -1135,7 +1138,7 @@ def test_structure_with_deleted_params(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 1
     assert list(Param.objects.values_list("name", flat=True)) == ["Size", "Deprecated"]
     assert _param_item_values(ParamItem.objects.filter(param__name="Size"), "prepare") == [
         "SMALL",
@@ -1159,7 +1162,7 @@ def test_structure_with_deleted_params(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure, metadata_version)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 1
     assert list(Param.objects.values_list("name", flat=True)) == ["Size"]
     assert _param_item_values(ParamItem.objects.filter(param__name="Size"), "prepare") == [
         "SMALL",
@@ -1445,7 +1448,7 @@ def test_structure_with_existing_dataset(app: DjangoTestApp):
     structure.dataset.save()
     version = create_structure_objects(structure)
     assert Comment.objects.filter(type=Comment.STRUCTURE_ERROR).count() == 0
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=version).count() == 2
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=version).count() == 1
 
     manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -2797,9 +2800,10 @@ def test_structure_export_after_changing_distribution_title_and_description(app:
     assert resp.url == reverse(
         "resource-detail", args=[structure.dataset.pk, distribution.metadata_version.pk, distribution.pk]
     )
-    assert distribution.metadata.count() == 1
-    assert distribution.metadata.first().title == "Edited title"
-    assert distribution.metadata.first().description == "Edited description"
+    assert distribution.metadata.count() == 0
+    element = resource_element(distribution.metadata_version, distribution.element_uuid)
+    assert element.safe_translation_getter("title", any_language=True) == "Edited title"
+    assert element.safe_translation_getter("description", any_language=True) == "Edited description"
 
     build_manifest(version)  # the post-processing job runs after the change (spec 6.5)
     resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, version.pk]))
@@ -2847,8 +2851,8 @@ def test_structure_export_after_changing_distribution_level(app: DjangoTestApp):
     assert resp.url == reverse(
         "resource-detail", args=[structure.dataset.pk, distribution.metadata_version.pk, distribution.pk]
     )
-    assert distribution.metadata.count() == 1
-    assert distribution.metadata.first().level_given == 2
+    assert distribution.metadata.count() == 0
+    assert resource_element(distribution.metadata_version, distribution.element_uuid).level_given == 2
 
     build_manifest(version)  # the post-processing job runs after the change (spec 6.5)
     resp = app.get(reverse("dataset-structure-export", args=[structure.dataset.pk, version.pk]))
@@ -3835,17 +3839,16 @@ def test_create_structure_objects_accepts_draft_version():
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("status", [VersionStatus.PRE_RELEASE, VersionStatus.STABLE])
-def test_create_or_update_metadata_rejects_frozen_version(status):
+def test_write_legacy_element_rejects_frozen_version(status):
     dataset = DatasetFactory()
     version = VersionFactory(dataset=dataset, status=status)
     before = _structure_row_counts()
 
     with pytest.raises(FrozenVersionError):
-        _create_or_update_metadata(
-            dataset,
+        _write_legacy_element(
             struct.Metadata(),
             Model(dataset=dataset, metadata_version=version),
-            metadata_version=version,
+            version,
         )
 
     assert _structure_row_counts() == before

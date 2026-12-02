@@ -13,6 +13,6 @@ b4862b21-fb97-4435-8856-1712e8e5216a,,,,,,enum,,,,'Active',,,4,develop,,open,,,A
 620db9f8-e8fc-58ed-bfa0-50b1e3a03f8a,,,,,,comment,type,,,"create(property: ""country"", type: ""ref"", ref: ""Country"")",,,4,develop,,,,,,
 320cd515-06be-5ad7-ab43-23c417a4b144,,,,,,,property,,,"update(property: ""title"", type: """")",,,4,develop,,,,,,
 ,,,,,,,,,,,,,,,,,,,,
-a3f2c9bf-9c63-46b9-90f2-44556f25e2a2,,,,Country,,,code,,,,,,,develop,,,,,Country,
-8d723104-f773-43c1-b458-a748e9bb17bc,,,,,code,string,,,,,,,4,develop,,open,dct:identifier,,Code,
+5487ce1e-af19-422a-99b8-a714e61a441c,,,,Country,,,code,,,,,,,develop,,,,,Country,
+5a921187-19c7-4df4-8f4f-f31e78de5857,,,,,code,string,,,,,,,4,develop,,open,dct:identifier,,Code,
 ,,,,,,,,,,,,,,,,,,,,

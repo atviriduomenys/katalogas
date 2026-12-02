@@ -22,7 +22,7 @@ from vitrina.structure.models import Manifest, ManifestState, Metadata, Model, P
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.services import (
     FrozenVersionError,
-    _create_or_update_metadata,
+    _write_legacy_element,
     create_draft,
     release_draft,
 )
@@ -119,12 +119,7 @@ def test_released_version_rejects_writes():
     before = _element_counts(version.dataset)
 
     with pytest.raises(FrozenVersionError):
-        _create_or_update_metadata(
-            version.dataset,
-            struct.Metadata(),
-            model,
-            metadata_version=version,
-        )
+        _write_legacy_element(struct.Metadata(), model, version)
 
     assert _element_counts(version.dataset) == before
 

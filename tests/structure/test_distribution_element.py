@@ -11,7 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import connection
 
-from tests.structure.helpers import add_distribution_element
+from tests.structure.helpers import add_distribution_element, restore_distribution_and_comment_metadata
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import GROUP, _dataset, _import
 from tests.structure.helpers import as_lt
@@ -108,7 +108,7 @@ def _uapi_service():
 
 
 @pytest.mark.django_db
-def test_import_writes_one_metadata_row_and_one_distribution_row_with_the_same_content():
+def test_import_writes_one_distribution_row_with_the_content_and_no_metadata_row():
     dataset = _dataset(_name("res-dual"))
     version = _import(
         dataset,
@@ -128,18 +128,15 @@ def test_import_writes_one_metadata_row_and_one_distribution_row_with_the_same_c
         ),
     )
 
-    [meta] = _metas(version)
     [row] = _rows(version)
     element = row.current
-    assert element.uuid == meta.uuid == row.uuid
-    assert (element.name, meta.name) == ("r1", "r1")
-    assert (element.type, meta.type) == ("csv", "csv")
-    assert (element.ref, meta.ref) == ("", "")
-    assert (element.source, meta.source) == ("http://example.com/r1.csv", "http://example.com/r1.csv")
-    assert element.prepare == meta.prepare == "http(body: xml)"
-    assert (element.access, meta.access) == ("public", 2)
-    assert element.level_given == meta.level_given == 3
-    assert element.uri == meta.uri == "dct:x"
+    [distribution] = DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version)
+    assert distribution.element_uuid == row.uuid
+    assert _metas(version) == []
+    assert (element.name, element.type, element.ref) == ("r1", "csv", "")
+    assert element.source == "http://example.com/r1.csv"
+    assert element.prepare == "http(body: xml)"
+    assert (element.access, element.level_given, element.uri) == ("public", 3, "dct:x")
     assert _translations(element) == {"title": {"lt": "Res"}, "description": {"lt": "Aprašymas"}}
     assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
     assert row.index is not None
@@ -183,7 +180,7 @@ def test_a_distribution_written_by_a_model_gets_its_element_uuid_and_no_metadata
         dataset=dataset, name="created", title="Pavadinimas", access=Metadata.PUBLIC
     )
 
-    distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    distribution.assign_element_to_version(version.pk)
 
     [row] = _rows(version)
     distribution.refresh_from_db()
@@ -208,7 +205,7 @@ def test_a_resource_row_the_import_changes_is_edited_in_place():
 
 @pytest.mark.django_db
 def test_a_resource_the_import_no_longer_has_keeps_its_row_like_its_legacy_row():
-    """The legacy import never deletes a distribution, so its `Metadata` row and the element row stay."""
+    """The legacy import never deletes a distribution, so its legacy row and the element row stay."""
     dataset = _dataset(_name("res-keep"))
     version = _import(dataset, _csv(_name("res-keep"), rows=[_resource("r1"), _resource("r2")]))
     assert _rows(version).count() == 2
@@ -216,7 +213,7 @@ def test_a_resource_the_import_no_longer_has_keeps_its_row_like_its_legacy_row()
     _import(dataset, _csv(_name("res-keep"), rows=[_resource("r1")]), version)
 
     assert _rows(version).count() == 2
-    assert len(_metas(version)) == 2
+    assert DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version).count() == 2
 
 
 @pytest.mark.django_db
@@ -292,10 +289,8 @@ SHARED_SOURCE = "http://example.com/shared.csv"
 
 
 def _distribution_of(version: Version, uuid_: str) -> int:
-    """The legacy distribution pk of a resource, read from its `Metadata` row (a test read only)."""
-    return Metadata.objects.get(
-        uuid=uuid_, content_type=ContentType.objects.get_for_model(DatasetDistribution), metadata_version=version
-    ).object_id
+    """The legacy distribution pk of a resource, found by its element uuid (D-028)."""
+    return DatasetDistribution.objects.get(element_uuid=uuid_, metadata_version=version).pk
 
 
 @pytest.mark.django_db
@@ -350,16 +345,17 @@ def test_a_distribution_assigned_to_a_version_by_a_model_gets_its_element_uuid()
         dataset=dataset, name="extra", type="URL", download_url="http://example.com/x"
     )
 
-    metadata = distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    uuid_ = distribution.assign_element_to_version(version.pk)
 
     distribution.refresh_from_db()
-    assert distribution.element_uuid == metadata.uuid
+    assert distribution.element_uuid == uuid_
 
 
 @pytest.mark.django_db
 def test_backfill_gives_the_distribution_the_uuid_of_its_metadata_row_in_its_version():
     dataset = _dataset(_name("res-key-backfill"))
     version = _import(dataset, _csv(_name("res-key-backfill"), rows=[_resource("r1")]))
+    restore_distribution_and_comment_metadata(version)
     [meta] = _metas(version)
     DatasetDistribution.objects.filter(dataset=dataset).update(element_uuid="")
 
@@ -392,7 +388,7 @@ def test_render_reads_the_resource_from_the_element_row():
 
 @pytest.mark.django_db
 def test_a_distribution_without_a_row_renders_from_its_metadata():
-    """A distribution created outside the import has a `Metadata` row and no element row: the legacy read renders it."""
+    """A distribution with a `Metadata` row and no element row (written before 35-1-18): the legacy read renders it."""
     dataset = _dataset(_name("res-fallback"))
     version = _import(dataset, _csv(_name("res-fallback"), rows=[*_model("Country")]))
     distribution = DatasetDistributionFactory(
@@ -402,18 +398,17 @@ def test_a_distribution_without_a_row_renders_from_its_metadata():
         download_url="http://example.com/extra.csv",
         format=FileFormat(title="Extra", extension="CSV"),
     )
-    metadata = distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
-    Metadata.objects.filter(pk=metadata.pk).update(source="http://example.com/extra.csv")
-    distribution.metadata_version = version
-    distribution.save(update_fields=["metadata_version"])
-    VersionElement.objects.filter(version=version, uuid=metadata.uuid).delete()  # the write adds the row (35-1-11)
+    uuid_ = distribution.assign_element_to_version(version.pk)
+    restore_distribution_and_comment_metadata(version)
+    Metadata.objects.filter(uuid=uuid_, metadata_version=version).update(source="http://example.com/extra.csv")
+    VersionElement.objects.filter(version=version, uuid=uuid_).delete()  # the write adds the row (35-1-11)
     assert not _rows(version).exists()
 
     doc = as_lt(render_manifest(version))
 
     [path] = list(doc["resource"])
     assert path == f"{_name('res-fallback')}/extra"
-    assert doc["resource"][path]["given"]["id"] == metadata.uuid
+    assert doc["resource"][path]["given"]["id"] == uuid_
     assert doc["resource"][path]["given"]["source"] == "http://example.com/extra.csv"
 
 
@@ -489,6 +484,7 @@ def test_backfill_gives_the_row_its_content_and_a_unique_index(no_name_indexes):
 
     imported = {row.uuid: content(row) for row in _rows(version)}
     assert len(imported) == 2
+    restore_distribution_and_comment_metadata(version)
     _forget()
 
     backfill.backfill_distributions(django_apps, None)
@@ -509,6 +505,8 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
     _released(version)
     second = create_draft(dataset, version)
     _import(dataset, csv, second)
+    for draft in (version, second):
+        restore_distribution_and_comment_metadata(draft)
     _forget()
 
     backfill.backfill_distributions(django_apps, None)
@@ -522,6 +520,7 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
 def test_backfill_gives_no_row_to_a_metadata_row_whose_distribution_is_gone():
     dataset = _dataset(_name("res-orphan-backfill"))
     version = _import(dataset, _csv(_name("res-orphan-backfill"), rows=[_resource("r1")]))
+    restore_distribution_and_comment_metadata(version)
     _forget()
     DatasetDistribution.objects.filter(pk=_metas(version)[0].object_id, metadata_version=version).delete()
 
@@ -632,10 +631,10 @@ def test_a_distribution_written_by_a_model_gets_its_row_and_root_element_with_it
         dataset=dataset, name="created", title="Pavadinimas", description="Aprašymas", access=Metadata.PUBLIC, level=2
     )
 
-    metadata = distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    uuid_ = distribution.assign_element_to_version(version.pk)
 
     [row] = _rows(version)
-    assert row.uuid == metadata.uuid
+    assert row.uuid == uuid_
     assert row.name == "created"
     element = row.current
     assert (element.name, element.access, element.level_given) == ("created", "public", 2)
@@ -647,12 +646,12 @@ def test_a_distribution_written_again_edits_its_row_and_keeps_one():
     dataset = _dataset(_name("res-created-again"))
     version = create_draft(dataset)
     distribution = DatasetDistributionFactory(dataset=dataset, name="again", title="Senas", access=Metadata.PUBLIC)
-    distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    distribution.assign_element_to_version(version.pk)
     distribution.set_current_language("lt")
     distribution.title = "Naujas"
     distribution.save()
 
-    distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    distribution.assign_element_to_version(version.pk)
 
     [row] = _rows(version)
     assert _translations(row.current)["title"] == {"lt": "Naujas"}
@@ -694,7 +693,7 @@ def test_a_name_the_draft_holds_is_refused_and_nothing_is_written():
     second = DatasetDistributionFactory(dataset=dataset, name="taken")
 
     with pytest.raises(ValidationError):
-        second.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+        second.assign_element_to_version(version.pk)
 
     assert _rows(version).count() == 1
     assert not Metadata.objects.filter(
@@ -707,11 +706,11 @@ def test_a_second_blank_name_in_the_draft_is_refused_with_the_blank_message():
     dataset = _dataset(_name("res-blank"))
     version = create_draft(dataset)
     first = DatasetDistributionFactory(dataset=dataset, name="")
-    first.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    first.assign_element_to_version(version.pk)
     second = DatasetDistributionFactory(dataset=dataset, name="")
 
     with pytest.raises(ValidationError) as error:
-        second.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+        second.assign_element_to_version(version.pk)
 
     assert error.value.messages == [
         "Šiame projekte jau yra pateiktis be pavadinimo. Pirmiausia suteikite pateiktims pavadinimus."
@@ -731,8 +730,8 @@ def test_the_same_name_in_another_dataset_or_in_a_released_version_is_allowed():
     distribution = DatasetDistributionFactory(dataset=dataset, name="shared")
     later = DatasetDistributionFactory(dataset=dataset, name="gone-later")
 
-    distribution.create_or_reuse_metadata_instance_and_assign_version(draft.pk)
-    later.create_or_reuse_metadata_instance_and_assign_version(released.pk)
+    distribution.assign_element_to_version(draft.pk)
+    later.assign_element_to_version(released.pk)
 
     assert _rows_named(draft, "shared").count() == 1
 
@@ -742,9 +741,9 @@ def test_a_distribution_written_again_is_not_refused_by_its_own_row():
     dataset = _dataset(_name("res-again"))
     version = create_draft(dataset)
     distribution = DatasetDistributionFactory(dataset=dataset, name="mine")
-    distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    distribution.assign_element_to_version(version.pk)
 
-    distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    distribution.assign_element_to_version(version.pk)
 
     assert _rows_named(version, "mine").count() == 1
 
@@ -757,16 +756,16 @@ def test_a_model_takes_back_a_distribution_the_draft_deleted_and_keeps_its_uuid(
     distribution = DatasetDistributionFactory(
         dataset=dataset, name="back", title="Grįžta", description="Aprašymas", access=Metadata.PUBLIC, level=1
     )
-    metadata = distribution.create_or_reuse_metadata_instance_and_assign_version(version.pk)
+    uuid_ = distribution.assign_element_to_version(version.pk)
     _released(version)
     draft = create_draft(dataset)
-    delete_element(draft, metadata.uuid)
+    delete_element(draft, uuid_)
     other = add_distribution_element(draft, "other")
     VersionElement.objects.filter(version=draft, uuid=other.uuid).update(index=5)
 
-    distribution.create_or_reuse_metadata_instance_and_assign_version(draft.pk)
+    distribution.assign_element_to_version(draft.pk)
 
-    row = VersionElement.objects.get(version=draft, uuid=metadata.uuid)
+    row = VersionElement.objects.get(version=draft, uuid=uuid_)
     assert row.current_id is not None
     assert row.index == 6
     assert row.kind is None
@@ -775,4 +774,4 @@ def test_a_model_takes_back_a_distribution_the_draft_deleted_and_keeps_its_uuid(
     assert _translations(row.current) == {"title": {"lt": "Grįžta"}, "description": {"lt": "Aprašymas"}}
     indexes = list(_rows(draft).values_list("index", flat=True))
     assert len(indexes) == len(set(indexes))
-    assert Metadata.objects.filter(uuid=metadata.uuid, metadata_version=draft).count() == 1
+    assert VersionElement.objects.filter(version=draft, uuid=uuid_).count() == 1

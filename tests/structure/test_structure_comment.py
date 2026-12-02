@@ -12,7 +12,7 @@ from django.contrib.contenttypes.models import ContentType
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.helpers import as_lt
-from tests.structure.helpers import restore_legacy_metadata
+from tests.structure.helpers import restore_distribution_and_comment_metadata, restore_legacy_metadata
 from vitrina.comments.models import Comment
 from vitrina.structure import ChangeKind
 from vitrina.structure.changes import kind_of
@@ -105,7 +105,7 @@ def _type_of(element_model) -> int:
 
 
 @pytest.mark.django_db
-def test_import_writes_one_metadata_row_and_one_comment_row_with_the_same_content():
+def test_import_writes_one_comment_row_with_the_content_and_no_metadata_row():
     dataset = _dataset(_name("comment-dual"))
     version = _import(
         dataset,
@@ -127,62 +127,19 @@ def test_import_writes_one_metadata_row_and_one_comment_row_with_the_same_conten
         ),
     )
 
-    [meta] = _legacy(version)
     [row] = _rows(version)
     element = row.current
-    assert element.uuid == meta.uuid == row.uuid
-    assert (element.ref, meta.ref) == ("type", "type")
-    assert element.status == (meta.status.codename if meta.status else "")
-    assert (element.prepare, meta.prepare) == ('update(property: "id", type: "")', 'update(property: "id", type: "")')
-    assert (element.level_given, meta.level_given) == (3, 3)
-    assert (element.access, meta.access) == ("public", 2)
-    assert (element.uri, meta.uri) == ("http://example.com/c", "http://example.com/c")
-    assert (element.source, meta.source) == ("src", "src")
-    assert _translations(element) == {"title": {"lt": "Pastaba"}, "description": {"lt": "Aprašymas"}}
-    assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
-    assert row.index is not None
-
-
-@pytest.mark.django_db
-def test_import_writes_no_metadata_row_for_a_comment():
-    """The import writes the comment row and links the `Comment` to it, and writes no `Metadata` row."""
-    dataset = _dataset(_name("comment-no-meta"))
-    version = _import(
-        dataset,
-        _csv(
-            _name("comment-no-meta"),
-            rows=_with_comments(PERSON, _comment(ref="type", title="Pastaba", description="Aprašymas")),
-        ),
-    )
-
-    [row] = _rows(version)
     [comment] = Comment.objects.filter(
         type=Comment.STRUCTURE, element_type=ContentType.objects.get_for_model(VersionElement), element_id=row.pk
     )
-    assert _translations(row.current) == {"title": {"lt": "Pastaba"}, "description": {"lt": "Aprašymas"}}
     assert _legacy(version) == []
-    assert not Metadata.objects.filter(
-        content_type=ContentType.objects.get_for_model(Comment), object_id=comment.pk
-    ).exists()
-
-
-@pytest.mark.django_db
-def test_import_writes_no_metadata_row_for_a_distribution_comment():
-    dataset = _dataset(_name("comment-dist-no-meta"))
-    version = _import(
-        dataset,
-        _csv(
-            _name("comment-dist-no-meta"),
-            rows=[
-                {"resource": "r1", "type": "csv", "source": "http://example.com/r1.csv"},
-                _comment(ref="resource-note", title="R"),
-            ],
-        ),
-    )
-
-    [row] = _rows(version)
-    assert row.current.parent_element_type_id == _type_of(DistributionElement)
-    assert _legacy(version) == []
+    assert (element.ref, element.prepare) == ("type", 'update(property: "id", type: "")')
+    assert (element.level_given, element.access) == (3, "public")
+    assert (element.uri, element.source) == ("http://example.com/c", "src")
+    assert _translations(element) == {"title": {"lt": "Pastaba"}, "description": {"lt": "Aprašymas"}}
+    assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
+    assert row.index is not None
+    assert comment.body == "Aprašymas"
 
 
 @pytest.mark.django_db
@@ -266,7 +223,6 @@ def test_a_comment_under_an_enum_is_dropped():
     version = _import(dataset, _csv(_name("comment-enum"), rows=rows))
 
     assert [row.current.ref for row in _rows(version)] == ["kept"]
-    assert [meta.ref for meta in _legacy(version)] == ["kept"]
 
 
 @pytest.mark.django_db
@@ -282,14 +238,12 @@ def test_a_re_import_of_an_unchanged_manifest_keeps_the_uuid_of_every_comment():
     )
     version = _import(dataset, csv)
     before = {row.current.ref: row.uuid for row in _rows(version)}
-    before_meta = {meta.ref: meta.uuid for meta in _legacy(version)}
 
     _import(dataset, csv, version)
 
     after = {row.current.ref: row.uuid for row in _rows(version)}
     assert after == before
     assert len(after) == 3
-    assert {meta.ref: meta.uuid for meta in _legacy(version)} == before_meta
     model_row = VersionElement.objects.get(
         version=version, element_type=_type_of(ModelElement), current_id__isnull=False
     )
@@ -309,7 +263,6 @@ def test_a_comment_that_is_no_longer_in_the_import_is_removed_from_the_draft():
     _import(dataset, _csv(_name("comment-removed"), rows=_with_comments(PERSON, _comment(ref="a"))), version)
 
     assert [row.current.ref for row in _rows(version)] == ["a"]
-    assert [meta.ref for meta in _legacy(version)] == ["a"]
 
 
 @pytest.mark.django_db
@@ -479,6 +432,7 @@ def test_backfill_gives_each_comment_its_row_with_its_content():
     imported = {row.uuid: _content(row) for row in _rows(version)}
     assert len(imported) == 2
     restore_legacy_metadata(version)
+    restore_distribution_and_comment_metadata(version)
     _forget_comments()
 
     backfill.backfill_comments(django_apps, None)
@@ -496,6 +450,7 @@ def test_backfill_gives_a_dataset_comment_no_index():
     dataset = _dataset(_name("comment-backfill-dataset"))
     version = _import(dataset, _csv(_name("comment-backfill-dataset"), rows=[_comment(ref="about", title="D")]))
     restore_legacy_metadata(version)
+    restore_distribution_and_comment_metadata(version)
     _forget_comments()
 
     backfill.backfill_comments(django_apps, None)
@@ -516,7 +471,9 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
     second = create_draft(dataset, version)
     _import(dataset, csv, second)
     restore_legacy_metadata(version)
+    restore_distribution_and_comment_metadata(version)
     restore_legacy_metadata(second)
+    restore_distribution_and_comment_metadata(second)
     _forget_comments()
 
     backfill.backfill_comments(django_apps, None)
@@ -542,6 +499,7 @@ def test_backfill_gives_the_comments_of_a_base_to_each_base_row_sharing_it():
     version = _import(dataset, csv)
     imported = {row.current.parent_uuid: _content(row) for row in _rows(version)}
     restore_legacy_metadata(version)
+    restore_distribution_and_comment_metadata(version)
     _forget_comments()
 
     backfill.backfill_comments(django_apps, None)
@@ -570,10 +528,9 @@ def test_the_comment_of_each_version_is_linked_to_its_own_element_row():
     _import(dataset, csv, second)
 
     for draft in (version, second):
-        [meta] = _legacy(draft)
-        [comment] = Comment.objects.filter(pk=meta.object_id)
         [row] = _rows(draft)
-        assert comment.element_type == ContentType.objects.get_for_model(VersionElement)
+        [comment] = Comment.objects.filter(
+            type=Comment.STRUCTURE, element_type=ContentType.objects.get_for_model(VersionElement), element_id=row.pk
+        )
         assert comment.element_id == row.pk
-        assert row.uuid == meta.uuid
     assert Comment.objects.filter(type=Comment.STRUCTURE).count() == 2

@@ -39,6 +39,7 @@ from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.models import (
     Base,
     DatasetHeader,
+    DistributionElement,
     Enum,
     EnumItem,
     Metadata,
@@ -48,6 +49,7 @@ from vitrina.structure.models import (
     Property,
     PropertyList,
     Version,
+    VersionElement,
     VersionStatus,
 )
 from vitrina.structure.services import (
@@ -518,19 +520,23 @@ def _metadata_dataset_resources_to_tabular(
 ) -> Generator:
     distribution_filter = {"dataset": dataset, "model__isnull": True}
     model_filter = {"dataset": dataset, "distribution__isnull": False}
-    metadata_queryset = Metadata.objects.all()
     if version is not None:
         distribution_filter["metadata_version"] = version
         model_filter["metadata__metadata_version"] = version
-        metadata_queryset = metadata_queryset.filter(metadata_version=version)
-    distributions = (
-        DatasetDistribution.objects.filter(**distribution_filter)
-        .prefetch_related(Prefetch("metadata", queryset=metadata_queryset.order_by("order")))
-        .order_by("metadata__order")
+    # The resources in the element index order, as the oracle reads them (the import writes no `Metadata` order, D-078).
+    index = {
+        row.uuid: row.index
+        for row in VersionElement.objects.filter(
+            version=version, element_type=ContentType.objects.get_for_model(DistributionElement)
+        )
+    }
+    distributions = sorted(
+        DatasetDistribution.objects.filter(**distribution_filter),
+        key=lambda distribution: index.get(distribution.element_uuid, float("inf")),
     )
     distributions_with_models = set(Model.objects.filter(**model_filter).values_list("distribution_id", flat=True))
     for distribution in distributions:
-        if distribution.pk not in distributions_with_models:
+        if distribution.element_uuid in index and distribution.pk not in distributions_with_models:
             yield from _resource_to_tabular(distribution, version=version, language=language)
 
 

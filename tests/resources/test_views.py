@@ -73,7 +73,7 @@ def test_change_form_correct_login(app: DjangoTestApp, is_versioned: bool):
             "resource-change", kwargs={"pk": resource.id, "version_id": resource.metadata_version.pk}
         )
         expected_url = reverse("resource-detail", args=[resource.dataset.pk, resource.metadata_version.pk, resource.pk])
-        expected_metadata_rows = 1
+        expected_metadata_rows = 0  # the model write and the form write no Metadata row (35-1-18)
     else:
         resource_change_url = reverse("resource-change-no-version", kwargs={"pk": resource.id})
         expected_url = reverse("resource-detail-no-version", args=[resource.dataset.pk, resource.pk])

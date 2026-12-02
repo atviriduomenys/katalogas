@@ -299,3 +299,74 @@ def restore_scope_metadata(version) -> None:
             version=1,
             order=row.index,
         )
+
+
+def restore_distribution_and_comment_metadata(version) -> None:
+    """Writes the `Metadata` rows of the distributions and the structure comments of `version`, as the import wrote them
+    before the stop (35-1-18). The backfills read these rows (0049, 0051, 0055). The row's uuid is the element key.
+    """
+    from vitrina.classifiers.models import Status
+    from vitrina.comments.models import Comment
+    from vitrina.resources.models import DatasetDistribution
+    from vitrina.structure.element_reads import access_level
+    from vitrina.structure.models import DistributionElement, Metadata, StructureComment
+
+    distribution_ct = ContentType.objects.get_for_model(DatasetDistribution)
+    for distribution in DatasetDistribution.objects.filter(metadata_version=version).exclude(element_uuid=""):
+        row = VersionElement.objects.filter(
+            version=version,
+            element_type=ContentType.objects.get_for_model(DistributionElement),
+            uuid=distribution.element_uuid,
+            current_id__isnull=False,
+        ).first()
+        if row is None or Metadata.objects.filter(content_type=distribution_ct, object_id=distribution.pk).exists():
+            continue
+        element = row.current
+        Metadata.objects.create(
+            uuid=distribution.element_uuid,
+            dataset=version.dataset,
+            content_type=distribution_ct,
+            object_id=distribution.pk,
+            metadata_version=version,
+            name=element.name,
+            uri=element.uri,
+            type=element.type,
+            ref=element.ref,
+            source=element.source,
+            prepare=element.prepare,
+            level_given=element.level_given,
+            access=access_level(element.access),
+            title=element.safe_translation_getter("title", any_language=True) or "",
+            description=element.safe_translation_getter("description", any_language=True) or "",
+            version=1,
+            order=row.index,
+        )
+    comment_ct = ContentType.objects.get_for_model(Comment)
+    for row in VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(StructureComment), current_id__isnull=False
+    ):
+        comment = Comment.objects.filter(
+            element_type=ContentType.objects.get_for_model(VersionElement), element_id=row.pk
+        ).first()
+        if comment is None:
+            continue
+        element = row.current
+        Metadata.objects.create(
+            uuid=row.uuid,
+            dataset=version.dataset,
+            content_type=comment_ct,
+            object_id=comment.pk,
+            metadata_version=version,
+            name="",
+            uri=element.uri,
+            ref=element.ref,
+            source=element.source,
+            prepare=element.prepare,
+            level_given=element.level_given,
+            status=Status.objects.filter(codename=element.status).first(),
+            access=access_level(element.access),
+            title=element.safe_translation_getter("title", any_language=True) or "",
+            description=element.safe_translation_getter("description", any_language=True) or "",
+            version=1,
+            order=row.index,
+        )

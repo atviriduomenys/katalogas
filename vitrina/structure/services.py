@@ -7,14 +7,14 @@ from dataclasses import dataclass
 from io import StringIO
 from json import JSONDecodeError
 from collections.abc import Mapping, Sequence
-from typing import Any, Callable, Union, Tuple, List, Dict, Generator
+from typing import Any, Callable, Union, List, Dict, Generator
 from functools import lru_cache, cache
 from urllib.parse import quote
 
 
 import requests
 from django.core.exceptions import FieldDoesNotExist, ValidationError
-from django.db.models import Exists, F, Max, OuterRef, Q, Prefetch, QuerySet
+from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet
 from parler.models import TranslatableModel
 from pyproj import Transformer
 
@@ -48,7 +48,7 @@ from vitrina.structure.header import header_index, implied_header
 from vitrina.structure.helpers import get_type_repr, translation_map
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.element_reads import element_of  # noqa: F401 (re-exported)
-from vitrina.structure.element_reads import model_elements, param_line_rows
+from vitrina.structure.element_reads import model_elements, param_line_rows, resource_element
 from vitrina.structure.models import (
     Metadata,
     Model,
@@ -89,9 +89,6 @@ from spinta.manifests.components import ManifestPath
 from spinta.cli.manifest import _read_and_return_manifest
 
 logger = logging.getLogger(__name__)
-
-# The element rows of a version by uuid (spec 6.2, D-017).
-MetadataCache = Dict[str, VersionElement]
 
 # The namespace of enum list uuids (spec 6.2). A list's uuid is its owner's uuid and its name, so it is the same in every
 # version. Migration 0039 copies it.
@@ -148,32 +145,6 @@ def _enum_start_index(meta: struct.Dataset, version: Version, dataset: Dataset) 
 def _metadata_uuid_key(value) -> str:
     """Normalize manifest vs DB metadata ids for dict lookups and uuid__in (CharField vs uuid.UUID)."""
     return str(value) if value is not None else ""
-
-
-def _build_metadata_cache(
-    dataset: Dataset,
-    metadata_version: Version,
-    metadata_objects: Sequence[Any] | None = None,
-) -> MetadataCache:
-    """The element rows of `metadata_version` by uuid, current or deleted (spec 6.2).
-
-    `metadata_objects` limits the rows to the uuids of those objects (only their `uuid` is read). Returns ``{}`` for a
-    brand-new version (no existing rows, so every item goes to the create path).
-    """
-    if not metadata_version or not metadata_version.pk:
-        return {}
-
-    rows = VersionElement.objects.filter(version=metadata_version)
-
-    if metadata_objects is not None:
-        metadata_uuids = list(
-            dict.fromkeys(_metadata_uuid_key(meta.uuid) for meta in metadata_objects if getattr(meta, "uuid", None))
-        )
-        if not metadata_uuids:
-            return {}
-        rows = rows.filter(uuid__in=metadata_uuids)
-
-    return {row.uuid: row for row in rows}
 
 
 @cache
@@ -1128,7 +1099,6 @@ def _create_structure_objects(structure: DatasetStructure, metadata_version: Ver
                         )
                     )
                     _load_comments(
-                        structure.dataset,
                         state.manifest.comments,
                         structure,
                         metadata_version,
@@ -1240,9 +1210,6 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
         ):
             conflict_by_name.setdefault(row.name, row)
 
-    # One query for the element rows of this version, by uuid.
-    metadata_cache = _build_metadata_cache(dataset, metadata_version)
-
     for order, meta in to_process:
         if meta.name:
             metadata = conflict_by_name.get(meta.name)
@@ -1275,12 +1242,10 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
             )
             _load_enums(meta.enums, dataset, metadata_version, owner_uuid=owner_uuid, index=index)
             _load_comments(
-                dataset,
                 meta.comments,
                 dataset,
                 metadata_version,
                 existing_comments=existing_dataset_comments,
-                metadata_cache=metadata_cache,
                 parent_uuid=owner_uuid,
                 parent_model=DatasetHeader,
             )
@@ -1288,18 +1253,14 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 meta,
                 dataset,
                 metadata_version,
-                metadata_cache=metadata_cache,
                 owner_uuid=owner_uuid,
                 index=index,
             )
-            _link_distributions(
-                meta, dataset, metadata_version, metadata_cache=metadata_cache, index=index, legacy_models=legacy_models
-            )
+            _link_distributions(meta, dataset, metadata_version, index=index, legacy_models=legacy_models)
             _link_models(
                 dataset,
                 meta,
                 metadata_version,
-                metadata_cache=metadata_cache,
                 legacy_models=legacy_models,
                 legacy_props=legacy_props,
                 index=index,
@@ -1806,7 +1767,6 @@ def _load_models(
     meta_dataset: struct.Dataset,
     dataset: Dataset,
     metadata_version: Version,
-    metadata_cache: MetadataCache | None = None,
     *,
     owner_uuid: str,
     index: _ProvisionalIndex,
@@ -1815,9 +1775,6 @@ def _load_models(
 
     Returns the legacy pks of the models and of the properties written, by element uuid (D-022).
     """
-    local_cache: MetadataCache = (
-        metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
-    )
     # The uuid of a model without an id cell is the uuid of the model row of the same name (spec 6.2).
     uuid_by_name = _current_uuids(metadata_version, ModelElement, ModelElement.objects.all(), lambda model: model.name)
 
@@ -1848,22 +1805,18 @@ def _load_models(
             _check_uri(meta, meta.uri, metadata_version, owner_uuid)
             _clean_errors(model)
             _load_comments(
-                dataset,
                 meta.comments,
                 model,
                 metadata_version,
-                metadata_cache=local_cache,
                 parent_uuid=model_uuid,
                 parent_model=ModelElement,
                 index=index,
             )
             _load_scopes(meta.scopes, model, metadata_version, model_uuid=model_uuid, index=index)
             loaded_props = _load_properties(
-                dataset,
                 meta,
                 model,
                 metadata_version,
-                metadata_cache=local_cache,
                 model_uuid=model_uuid,
                 owner_uuid=owner_uuid,
                 first_index=properties_index,
@@ -2014,11 +1967,9 @@ def _remove_scope_rows(version: Version, model_uuid: str, loaded: set[str]) -> N
 
 
 def _load_properties(
-    dataset: Dataset,
     model_meta: struct.Model,
     model: Model,
     metadata_version: Version,
-    metadata_cache: MetadataCache = None,
     *,
     model_uuid: str,
     owner_uuid: str,
@@ -2029,9 +1980,6 @@ def _load_properties(
 
     Returns the legacy pk of each property row written, by element uuid (D-022).
     """
-    local_cache: MetadataCache = (
-        metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
-    )
     # A property without an id cell takes the uuid of the row of the same name in the model (spec 6.2).
     uuid_by_name = _current_uuids(
         metadata_version,
@@ -2055,11 +2003,9 @@ def _load_properties(
             _check_uri(meta, meta.uri, metadata_version, owner_uuid)
             _clean_errors(prop)
             _load_comments(
-                dataset,
                 meta.comments,
                 prop,
                 metadata_version,
-                metadata_cache=local_cache,
                 parent_uuid=property_uuid,
                 parent_model=PropertyElement,
                 index=index,
@@ -2321,18 +2267,17 @@ def _current_uuids(
 
 
 def _load_comments(
-    dataset: Dataset,
     comments: List[struct.Comment],
     obj: models.Model,
     metadata_version: Version,
     existing_comments: list[Comment] | None = None,
-    metadata_cache: MetadataCache = None,
     *,
     parent_uuid: str = "",
     parent_model: type[models.Model] | None = None,
     index: _ProvisionalIndex | None = None,
 ) -> None:
-    """Writes the comments of `obj`: the `Comment` rows (legacy writes) and the `StructureComment` rows (spec 6.2).
+    """Writes the comments of `obj`: the `Comment` rows (legacy writes) and the `StructureComment` rows (spec 6.2, 6.8).
+    A comment has no `Metadata` row.
 
     `parent_uuid` and `parent_model` are the element the comments are under. A dataset or manifest comment is not a row
     of the document (spec 6.9), so it has no `index`.
@@ -2345,13 +2290,11 @@ def _load_comments(
 
     existing_comment_ids = {comment.pk for comment in existing_comments if comment.pk}
 
-    # The element rows come from `_load_datasets`. A comment is written with no id, so its lookup is never reached.
-    local_cache: MetadataCache = metadata_cache if metadata_cache is not None else {}
-
     loaded_comments = []
     loaded_uuids: set[str] = set()
 
     for order, meta in enumerate(comments, 1):
+        # The `id` cell is not the identity of a comment: its position under the parent is (spec 6.9).
         comment = Comment(
             user=sys_user,
             content_type=ct,
@@ -2359,14 +2302,9 @@ def _load_comments(
             type=Comment.STRUCTURE,
             body=meta.description if meta.description else "",
         )
-        # The `id` cell is not the identity of a comment: its position under the parent is (spec 6.9).
-        meta.id = None
-        comment, metadata = _create_or_update_metadata(
-            dataset, meta, comment, order, metadata_version=metadata_version, metadata_cache=local_cache
-        )
+        _ensure_draft(metadata_version)
+        comment.save()
         uuid_ = comment_uuid(parent_uuid, order)
-        metadata.uuid = uuid_
-        metadata.save(update_fields=["uuid"])
         element = _load_comment_element(metadata_version, meta, uuid_, parent_uuid, parent_model, index)
         loaded_uuids.add(element.uuid)
         comment.element_type = ContentType.objects.get_for_model(VersionElement)
@@ -2476,51 +2414,14 @@ def _parse_prepare(prepare: str, meta: struct.Metadata) -> dict:
     return {}
 
 
-def _default_language() -> bool:
-    """True when the import runs in the default language. `Metadata` texts follow it only, until task 35-1 (spec 6.9)."""
-    return (get_language() or settings.LANGUAGE_CODE) == settings.LANGUAGE_CODE
-
-
-# The element table of each legacy object the import writes (spec 6.2). A row of another kind is not the object's row.
-_ELEMENT_OF_LEGACY: dict[type[models.Model], type[models.Model]] = {
-    Dataset: DatasetHeader,
-    Model: ModelElement,
-    Property: PropertyElement,
-    Prefix: PrefixElement,
-    ModelScope: ModelScopeElement,
-    Base: BaseElement,
-    DatasetDistribution: DistributionElement,
-    Comment: StructureComment,
-}
-
-
-def _existing_row(
-    version: Version, uuid_: str, obj: models.Model, metadata_cache: MetadataCache | None
-) -> VersionElement | None:
-    """The element row of `uuid_` in `version`, from the cache when it has the uuid. None for another element kind."""
-    key = _metadata_uuid_key(uuid_)
-    row = metadata_cache.get(key) if metadata_cache else None
-    if row is None:
-        row = VersionElement.objects.filter(version=version, uuid=key).first()
-    element = _ELEMENT_OF_LEGACY.get(type(obj))
-    if row is None or (element is not None and row.element_type_id != ContentType.objects.get_for_model(element).pk):
-        return None
-    return row
-
-
 def _mirror_metadata(dataset: Dataset, version: Version, uuid_: str, obj: models.Model) -> Metadata | None:
     """The `Metadata` row that mirrors the legacy object `obj` of the element `uuid_` (spec 6.9, D-017).
 
-    Its `object_id` is the link to the legacy row, which no element row holds. Only the update branch reads it.
+    Its `object_id` is the link to the legacy row, which no element row holds. Read by `_legacy_pk` only.
     """
     return Metadata.objects.filter(
         uuid=uuid_, content_type=ContentType.objects.get_for_model(obj), dataset=dataset, metadata_version=version
     ).first()
-
-
-def _changed_from(row: VersionElement) -> bool:
-    """True when the element row is deleted: the change the `draft` flag of the mirror marks (spec 6.3)."""
-    return row.current_id is None
 
 
 def _write_legacy_element(obj_meta: struct.Metadata, obj: models.Model, metadata_version: Version) -> str:
@@ -2542,97 +2443,10 @@ def _write_legacy_element(obj_meta: struct.Metadata, obj: models.Model, metadata
     return key
 
 
-def _create_or_update_metadata(
-    dataset: Dataset,
-    obj_meta: struct.Metadata,
-    obj: models.Model,
-    order: int = None,
-    metadata_version: Version = None,
-    metadata_cache: MetadataCache | None = None,
-) -> Tuple[models.Model, struct.Metadata]:
-    if metadata_version is not None:
-        _ensure_draft(metadata_version)
-    row = _existing_row(metadata_version, obj_meta.id, obj, metadata_cache) if obj_meta.id else None
-    metadata = _mirror_metadata(dataset, metadata_version, row.uuid, obj) if row is not None else None
-    if metadata:
-        type_args = ", ".join(obj_meta.type_args) if hasattr(obj_meta, "type_args") and obj_meta.type_args else None
-        access = _parse_access(obj_meta.access)
-        visibility = _parse_visibility(obj_meta.visibility)
-        status = _get_status(obj_meta.status)
-        metadata.draft = _changed_from(row)
-
-        metadata.uuid = _metadata_uuid_key(obj_meta.id) if obj_meta.id else metadata.uuid
-        metadata.name = obj_meta.name if hasattr(obj_meta, "name") else ""
-        metadata.type = obj_meta.type if hasattr(obj_meta, "type") else ""
-        metadata.ref = obj_meta.ref
-        metadata.source = obj_meta.source
-        metadata.prepare = obj_meta.prepare
-        metadata.prepare_ast = _parse_prepare(obj_meta.prepare, obj_meta)
-        metadata.level = obj_meta.level
-        metadata.level_given = obj_meta.level_given
-        metadata.access = access
-        metadata.visibility = visibility
-        metadata.eli = obj_meta.eli
-        metadata.status = status
-        metadata.uri = obj_meta.uri
-        metadata.version = metadata.version + 1 if metadata.version else 1
-        if _default_language():
-            metadata.title = obj_meta.title
-            metadata.description = obj_meta.description
-        metadata.count = obj_meta.count
-        metadata.order = order
-        metadata.required = obj_meta.required if hasattr(obj_meta, "required") else None
-        metadata.unique = obj_meta.unique if hasattr(obj_meta, "unique") else None
-        metadata.type_args = type_args
-        metadata.metadata_version = metadata_version
-        metadata.save()
-
-        # Don't resolve GenericForeignKey target (would cause extra reads).
-        obj.pk = metadata.object_id
-    else:
-        ct = ContentType.objects.get_for_model(obj)
-        if not obj_meta.id:
-            obj_meta.id = uuid.uuid4()
-        if not obj.pk:
-            obj.save()
-
-        metadata = Metadata.objects.create(
-            dataset=dataset,
-            uuid=_metadata_uuid_key(obj_meta.id),
-            name=obj_meta.name if hasattr(obj_meta, "name") else "",
-            type=obj_meta.type if hasattr(obj_meta, "type") else "",
-            ref=obj_meta.ref,
-            source=obj_meta.source,
-            prepare=obj_meta.prepare,
-            prepare_ast=_parse_prepare(obj_meta.prepare, obj_meta),
-            level=obj_meta.level,
-            level_given=obj_meta.level_given,
-            access=_parse_access(obj_meta.access),
-            visibility=_parse_visibility(obj_meta.visibility),
-            eli=obj_meta.eli,
-            count=obj_meta.count,
-            status=_get_status(obj_meta.status),
-            uri=obj_meta.uri,
-            version=1,
-            title=obj_meta.title if _default_language() else "",
-            description=obj_meta.description if _default_language() else "",
-            order=order,
-            content_type=ct,
-            object_id=obj.pk,
-            required=obj_meta.required if hasattr(obj_meta, "required") else None,
-            unique=obj_meta.unique if hasattr(obj_meta, "unique") else None,
-            type_args=", ".join(obj_meta.type_args) if hasattr(obj_meta, "type_args") and obj_meta.type_args else None,
-            metadata_version=metadata_version,
-        )
-
-    return obj, metadata
-
-
 def _link_distributions(
     dataset_meta: struct.Dataset,
     dataset: Dataset,
     metadata_version: Version,
-    metadata_cache: MetadataCache = None,
     *,
     index: _ProvisionalIndex,
     legacy_models: dict[str, int],
@@ -2643,7 +2457,6 @@ def _link_distributions(
             dataset_meta,
             dataset,
             metadata_version,
-            metadata_cache=metadata_cache,
             index=index,
             legacy_models=legacy_models,
         )
@@ -2653,19 +2466,20 @@ def _link_resource_distributions(
     dataset_meta: struct.Dataset,
     dataset: Dataset,
     metadata_version: Version,
-    metadata_cache: MetadataCache = None,
     *,
     index: _ProvisionalIndex,
     legacy_models: dict[str, int],
 ):
     """Link each resource as a separate distribution (spec 6.2, D-028).
 
-    A resource's uuid is its manifest id, else the uuid of the resource row of the version with its name. Its legacy
-    distribution is the one of the dataset in the version whose `element_uuid` is that uuid, so no `Metadata` is read.
+    A resource's uuid is its manifest id, else the uuid of the resource row of the version with its name, else a new
+    uuid. Its legacy distribution is the one of the dataset in the version whose `element_uuid` is that uuid. No
+    `Metadata` row is written or read.
     """
     resources = list(dataset_meta.resources.values())
     if not resources:
         return
+    _ensure_draft(metadata_version)
 
     uuid_by_name = _current_uuids(
         metadata_version, DistributionElement, DistributionElement.objects.all(), lambda element: element.name
@@ -2703,7 +2517,7 @@ def _link_resource_distributions(
         for comment in existing_distribution_comments:
             distribution_comments_by_object_id.setdefault(comment.object_id, []).append(comment)
 
-    for i, resource_meta in enumerate(resources):
+    for resource_meta in resources:
         title = resource_meta.title or dataset_meta.title or resource_meta.name
 
         distribution = distribution_by_uuid.get(_metadata_uuid_key(resource_meta.id)) if resource_meta.id else None
@@ -2721,20 +2535,15 @@ def _link_resource_distributions(
         distribution.set_current_language("lt")
         distribution.title = title
 
-        distribution, metadata = _create_or_update_metadata(
-            dataset,
-            resource_meta,
-            distribution,
-            i,
-            metadata_version=metadata_version,
-            metadata_cache=metadata_cache,
-        )
-        distribution.element_uuid = metadata.uuid
+        if not resource_meta.id:
+            resource_meta.id = uuid.uuid4()
+        uuid_ = _metadata_uuid_key(resource_meta.id)
+        distribution.element_uuid = uuid_
         loaded_element_uuids.add(
             _load_distribution_element(
                 metadata_version,
                 resource_meta,
-                metadata.uuid,
+                uuid_,
                 distribution,
                 dataset_meta,
                 index.take(),
@@ -2745,18 +2554,16 @@ def _link_resource_distributions(
             resource_meta.params,
             distribution,
             metadata_version,
-            owner_uuid=metadata.uuid,
+            owner_uuid=uuid_,
             index=index,
         )
         _clean_errors(distribution)
         _load_comments(
-            dataset,
             resource_meta.comments,
             distribution,
             metadata_version,
             existing_comments=distribution_comments_by_object_id.get(distribution.pk, []),
-            metadata_cache=metadata_cache,
-            parent_uuid=metadata.uuid,
+            parent_uuid=uuid_,
             parent_model=DistributionElement,
             index=index,
         )
@@ -2764,7 +2571,7 @@ def _link_resource_distributions(
             dataset,
             resource_meta,
             distribution,
-            metadata.uuid,
+            uuid_,
             metadata_version,
             legacy_models=legacy_models,
         )
@@ -2939,7 +2746,6 @@ def _link_models(
     dataset: Dataset,
     dataset_meta: struct.Dataset,
     metadata_version: Version,
-    metadata_cache: MetadataCache | None = None,
     *,
     legacy_models: dict[str, int],
     legacy_props: dict[str, int],
@@ -2958,11 +2764,9 @@ def _link_models(
         model_uuid = _metadata_uuid_key(model_meta.id)
         if model_pk := legacy_models.get(model_uuid):
             _link_base(
-                dataset,
                 model_meta.base,
                 model_pk,
                 metadata_version,
-                metadata_cache=metadata_cache,
                 model_uuid=model_uuid,
                 legacy_models=legacy_models,
                 index=index,
@@ -3045,11 +2849,9 @@ def _legacy_pk(
 
 
 def _link_base(
-    dataset: Dataset,
     meta: struct.Base,
     model_pk: int,
     metadata_version: Version,
-    metadata_cache: MetadataCache = None,
     *,
     model_uuid: str,
     legacy_models: dict[str, int],
@@ -3074,11 +2876,9 @@ def _link_base(
                 key = _write_legacy_element(meta, base, metadata_version)
                 element_uuid = _load_base_element(metadata_version, meta, key, model_uuid, index)
                 _load_comments(
-                    dataset,
                     meta.comments,
                     base,
                     metadata_version,
-                    metadata_cache=metadata_cache,
                     parent_uuid=element_uuid,
                     parent_model=BaseElement,
                     index=index,
@@ -3876,30 +3676,26 @@ def _prop_ref_to_tabular(element: PropertyElement, dataset: Dataset) -> str:
 def _dataset_resources_to_tabular(
     dataset: Dataset, version: Version | None = None, language: str | None = None
 ) -> Generator:
+    """The resource rows of `version` in index order, from `DistributionElement` (spec 6.9, D-078)."""
     version = version or dataset.latest_version()
-    distribution_filter = {"dataset": dataset}
-    metadata_queryset = Metadata.objects.all()
-    if version is not None:
-        distribution_filter["metadata_version"] = version
-        metadata_queryset = metadata_queryset.filter(metadata_version=version)
-    distributions = (
-        DatasetDistribution.objects.filter(**distribution_filter)
-        .prefetch_related(Prefetch("metadata", queryset=metadata_queryset.order_by("order")))
-        .order_by("metadata__order")
-    )
+    if version is None:
+        return
+    # The legacy rows give the translated texts; a resource with no element row gives no row (D-078).
+    distributions: dict[str, DatasetDistribution] = {}
+    for distribution in DatasetDistribution.objects.filter(dataset=dataset, metadata_version=version).order_by("pk"):
+        distributions.setdefault(distribution.element_uuid, distribution)
     # A resource that a model of the version is in is written with the model (its `distribution_uuid`, spec 6.2).
-    with_models: set[str] = set()
-    if version is not None:
-        model_rows = VersionElement.objects.filter(
-            version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
-        ).values("current_id")
-        with_models = set(
-            ModelElement.objects.filter(pk__in=model_rows)
-            .exclude(distribution_uuid="")
-            .values_list("distribution_uuid", flat=True)
-        )
-    for distribution in distributions:
-        if distribution.element_uuid not in with_models:
+    model_rows = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
+    ).values("current_id")
+    with_models = set(
+        ModelElement.objects.filter(pk__in=model_rows)
+        .exclude(distribution_uuid="")
+        .values_list("distribution_uuid", flat=True)
+    )
+    for row in _current_rows(version, DistributionElement, DistributionElement.objects.all()):
+        distribution = distributions.get(row.uuid)
+        if distribution is not None and row.uuid not in with_models:
             yield from _resource_to_tabular(distribution, version=version, language=language)
 
 
@@ -4076,27 +3872,29 @@ def _scopes_to_tabular(model_uuid: str, version: Version) -> Generator:
 def _resource_to_tabular(
     resource: DatasetDistribution, version: Version | None = None, language: str | None = None
 ) -> Generator:
+    """The resource row, with its params, from `DistributionElement` (spec 6.9). Its title and description are the
+    distribution's translations (D-078)."""
     if lang := language or get_language():
         resource.set_current_language(lang)
-    meta = resource.metadata.first() if version is None else resource.metadata.filter(metadata_version=version).first()
-    if meta:
+    version = version or resource.metadata_version
+    element = resource_element(version, resource.element_uuid)
+    if element is not None:
         yield to_row(
             DATASET,
             {
-                "id": meta.uuid,
-                "resource": meta.name,
-                "source": meta.source,
-                "prepare": spinta_adapter.canonical_expression(meta.prepare),
-                "type": meta.type,
-                "ref": meta.ref,
-                "level": meta.level_given,
-                "access": _get_access(meta.access),
+                "id": element.uuid,
+                "resource": element.name,
+                "source": element.source,
+                "prepare": spinta_adapter.canonical_expression(element.prepare),
+                "type": element.type,
+                "ref": element.ref,
+                "level": element.level_given,
+                "access": element.access,
                 "title": resource.title,
                 "description": resource.description,
             },
         )
-        if resource.element_uuid and (params_version := version or resource.metadata_version):
-            yield from _params_to_tabular(resource.element_uuid, params_version)
+        yield from _params_to_tabular(element.uuid, version)
     yield from _comments_to_tabular(resource)
 
 

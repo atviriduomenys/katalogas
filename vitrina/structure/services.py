@@ -2428,7 +2428,7 @@ def _create_errors(errors: List[str], obj: models.Model):
         )
 
 
-def _parse_prepare(prepare: str, meta: struct.Metadata) -> dict:
+def _parse_prepare(prepare: str, meta) -> dict:
     if prepare:
         try:
             return spinta_adapter.parse_expression(prepare)
@@ -2438,7 +2438,7 @@ def _parse_prepare(prepare: str, meta: struct.Metadata) -> dict:
     return {}
 
 
-def _write_legacy_element(obj_meta: struct.Metadata, obj: models.Model, metadata_version: Version) -> str:
+def _write_legacy_element(obj_meta, obj: models.Model, metadata_version: Version) -> str:
     """Writes the legacy `Model`, `Property`, `EnumItem`, `ParamItem`, `Base` or `Prefix` row `obj` of the import
     (spec 6.9, D-065, D-066, D-072, D-073, D-074, D-075).
 
@@ -3212,7 +3212,7 @@ def _link_denorm_props(
     Property.objects.filter(pk=prop_pk).update(property_id=implicit[parent_prop])
 
 
-def _check_uri(meta: struct.Metadata, uri: str, version: Version, owner_uuid: str):
+def _check_uri(meta, uri: str, version: Version, owner_uuid: str):
     if uri and "://" not in uri and ":" not in uri:
         if hasattr(meta, "errors"):
             meta.errors.append(_(f'Neteisingas uri "{uri}" formatas.'))

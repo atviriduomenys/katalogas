@@ -18,9 +18,11 @@ from django.test.utils import CaptureQueriesContext
 from rdflib import Graph
 from rdflib.namespace import SH
 
-from vitrina.datasets.factories import DatasetFactory, RelationFactory
-from vitrina.orgs.factories import OrganizationFactory
-from vitrina.datasets.models import DatasetRelation, Relation
+from vitrina.comments.models import Comment
+from vitrina.datasets.factories import DCATResourceSubclassFactory, DatasetFactory, RelationFactory
+from vitrina.orgs.factories import OrganizationFactory, WhitelistedCodeNameFactory
+from vitrina.orgs.models import WhitelistedCodeName
+from vitrina.datasets.models import DatasetRelation, DCATResourceSubclass, Relation
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest import render_manifest
@@ -458,8 +460,6 @@ def test_import__a_second_import_reuses_the_dependency_pin():
 @pytest.mark.django_db
 def test_import__a_row_spinta_cannot_read_is_kept_and_its_message_stored():
     """A read error of Spinta is an error of the import, stored as a structure error. The check runs in the job (spec 6.6)."""
-    from vitrina.comments.models import Comment
-
     version = _draft("datasets/gov/golden/invalid_unknown_type")
 
     import_structure_file(version, (GOLDEN / "invalid_unknown_type.csv").read_bytes(), language="lt", format="csv")
@@ -615,3 +615,85 @@ def test_import__an_array_property_gives_its_own_row_only():
     names = {row.current.name for row in _current_rows(version, PropertyElement)}
     assert "languages" not in names
     assert "languages[]" in names
+
+
+def _aprof_draft(name: str, vocab: list[str]) -> Version:
+    """An APROF draft whose organization has `vocab` as its vocabulary prefixes (spec 4.7, sl-09)."""
+    organization = OrganizationFactory()
+    for code_name in vocab:
+        WhitelistedCodeNameFactory(
+            organization=organization, code_name=code_name, allowed_where=[WhitelistedCodeName.VOCAB]
+        )
+    dataset = DatasetFactory(
+        metadata=name,
+        organization=organization,
+        subclass=DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF),
+        title={"en": "Title", "lt": "Title"},
+        description={"en": "Description", "lt": "Description"},
+    )
+    return get_or_create_root_draft(dataset)
+
+
+def _block_error(name: str) -> str:
+    return f'The block "{name}" is not a vocabulary prefix (vocab row) of the organization.'
+
+
+@pytest.mark.django_db
+def test_import__an_aprof_whose_block_is_a_vocab_row_imports_the_shapes_elements():
+    """The own block `dcat` is a vocab row. The referenced blocks (`dct`, `skos`, ...) are not vocab rows and are not checked."""
+    version = _aprof_draft("dcat", vocab=["dcat"])
+
+    import_structure_file(version, SHAPES.read_bytes(), language="lt", format="rdf")
+
+    assert {"dcat/Catalog", "dcat/Dataset"} <= set(_current(version, ModelElement))
+    assert not Comment.objects.filter(type=Comment.STRUCTURE_ERROR, object_id=version.pk).exists()
+
+
+@pytest.mark.django_db
+def test_import__an_aprof_whose_block_is_not_a_vocab_row_is_rejected_with_an_error_comment():
+    version = _aprof_draft("dcat", vocab=[])
+
+    with pytest.raises(FileImportError, match="is not a vocabulary prefix"):
+        import_structure_file(version, SHAPES.read_bytes(), language="lt", format="rdf")
+
+    assert _current_rows(version, ModelElement) == []
+    bodies = list(
+        Comment.objects.filter(type=Comment.STRUCTURE_ERROR, object_id=version.pk).values_list("body", flat=True)
+    )
+    assert bodies == [_block_error("dcat")]
+
+
+@pytest.mark.django_db
+def test_job__an_aprof_whose_vocab_row_was_removed_fails_with_the_message(broker, django_capture_on_commit_callbacks):
+    version = _aprof_draft(NAME, vocab=[NAME])
+    WhitelistedCodeName.objects.filter(organization=version.dataset.organization, code_name=NAME).delete()
+    with django_capture_on_commit_callbacks(execute=True):
+        record = upload_structure_import(version, (GOLDEN / "models_properties_enums.csv").read_bytes(), "basic.csv")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        run_structure_import(record.pk, record.task_id)
+
+    record = StructureImport.objects.get(pk=record.pk)
+    assert record.state == StructureImportState.FAILED
+    assert record.error == _block_error(NAME)
+    assert _current_rows(version, ModelElement) == []
+    assert not broker.build.called
+
+
+@pytest.mark.django_db
+def test_import__a_dataset_that_is_not_an_aprof_is_not_checked_against_vocab_rows():
+    version = _draft("dcat")
+
+    import_structure_file(version, SHAPES.read_bytes(), language="lt", format="rdf")
+
+    assert "dcat/Catalog" in set(_current(version, ModelElement))
+
+
+@pytest.mark.django_db
+def test_import__referenced_blocks_of_an_aprof_get_no_dependency_pin():
+    """The `dct` and `skos` blocks are referenced, not imported: no dataset of those names exists, so none is pinned."""
+    version = _aprof_draft("dcat", vocab=["dcat"])
+
+    import_structure_file(version, SHAPES.read_bytes(), language="lt", format="rdf")
+
+    assert not DatasetRelation.objects.filter(version=version).exists()

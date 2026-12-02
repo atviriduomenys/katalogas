@@ -24,6 +24,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 
 from vitrina.datasets.models import Dataset, Relation
+from vitrina.orgs.models import WhitelistedCodeName
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.models import (
     DatasetHeader,
@@ -56,6 +57,7 @@ from vitrina.structure.services import (
     lock_manifest,
     store_import_errors,
     write_model_base,
+    write_structure_errors,
 )
 
 # The order in which the kinds are written: a parent before its children (a model's resource and a property's model
@@ -101,10 +103,25 @@ def import_structure_file(version: Version, content: bytes, language: str, forma
     """
     _ensure_draft(version)
     elements, messages = read_elements(content, version.dataset.name, format)
+    _check_vocab_block(version)
     with transaction.atomic():
         lock_manifest(version)
         store_import_errors(version, messages)
         _Writer(version, language).write(elements)
+
+
+def _check_vocab_block(version: Version) -> None:
+    """An APROF's own block must be a `vocab` row of its organization (spec 4.7, D-096). Else nothing is written."""
+    dataset = version.dataset
+    if not dataset.subclass.is_aprof:
+        return
+    vocab = dataset.organization.whitelisted_names_allowing(WhitelistedCodeName.VOCAB) if dataset.organization else []
+    if dataset.name in vocab:
+        return
+    message = f'The block "{dataset.name}" is not a vocabulary prefix (vocab row) of the organization.'
+    with transaction.atomic():
+        write_structure_errors(version, [message])
+    raise FileImportError(message)
 
 
 def read_elements(content: bytes, dataset_name: str, format: str) -> tuple[list[FileElement], list[str]]:

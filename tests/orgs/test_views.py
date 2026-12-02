@@ -16,6 +16,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.urls import reverse
 from django_webtest import DjangoTestApp
+from filer.models import File
 from itsdangerous import URLSafeSerializer
 from pdfminer.high_level import extract_text
 from webtest import Upload
@@ -2502,3 +2503,97 @@ class TestOrganizationBasedAgreementNegotiateSign:
         agreement.refresh_from_db()
         # Status should not change because the wrong user tried to sign
         assert agreement.status == AgreementStatuses.INITIATED
+
+
+def test_organization_image_replacement_with_other_error_keeps_old_image(app: DjangoTestApp):
+    representative = ViispRepresentativeFactory()
+    org = representative.content_object
+    jurisdiction = AreaOfManagementFactory(id=30, name_lt="Jurisdiction30", name_en="Jurisdiction30")
+    app.set_user(representative.user)
+    url = reverse("organization-change", kwargs={"pk": org.id})
+
+    form = app.get(url).forms["organization-form"]
+    form["jurisdiction"] = jurisdiction.id
+    form["image"] = Upload("img.png", generate_photo_file(300, 300), "image")
+    assert form.submit().status_code == 302
+    org.refresh_from_db()
+    first_image = org.image
+    files_before = File.objects.count()
+
+    form = app.get(url).forms["organization-form"]
+    form["jurisdiction"] = jurisdiction.id
+    form["image"] = Upload("other.png", generate_photo_file(200, 200), "image")
+    form["title"] = ""
+    response = form.submit()
+
+    assert response.status_code == 200
+    org.refresh_from_db()
+    assert org.image == first_image
+    assert File.objects.filter(pk=first_image.pk).exists()
+    assert File.objects.count() == files_before
+
+
+def test_organization_first_image_with_other_error_creates_nothing(app: DjangoTestApp):
+    representative = ViispRepresentativeFactory()
+    org = representative.content_object
+    jurisdiction = AreaOfManagementFactory(id=30, name_lt="Jurisdiction30", name_en="Jurisdiction30")
+    app.set_user(representative.user)
+    files_before = File.objects.count()
+
+    form = app.get(reverse("organization-change", kwargs={"pk": org.id})).forms["organization-form"]
+    form["jurisdiction"] = jurisdiction.id
+    form["image"] = Upload("img.png", generate_photo_file(300, 300), "image")
+    form["title"] = ""
+    response = form.submit()
+
+    assert response.status_code == 200
+    org.refresh_from_db()
+    assert org.image is None
+    assert File.objects.count() == files_before
+
+
+def test_create_organization_with_image_keeps_image(app: DjangoTestApp):
+    user = UserFactory(is_superuser=True)
+    app.set_user(user)
+    jurisdiction = AreaOfManagement.objects.first()
+
+    form = app.get(reverse("organization-create")).forms["organization-form"]
+    form["company_code"] = "123456789"
+    form["title"] = "Imone"
+    form["name"] = "kodinis_pavadinimas"
+    form["jurisdiction"] = jurisdiction.pk
+    form["email"] = "example@example.com"
+    form["phone"] = "061234567"
+    form["address"] = "Gatve 1"
+    form["description"] = "aprasymas"
+    form["kind"] = Organization.GOV
+    form["image"] = Upload("img.png", generate_photo_file(300, 300), "image")
+
+    assert form.submit().status_code == 302
+
+    organization = Organization.objects.get(company_code="123456789")
+    assert organization.image.original_filename == "img.png"
+
+
+def test_organization_image_below_256_is_rejected_on_replacement(app: DjangoTestApp):
+    representative = ViispRepresentativeFactory()
+    org = representative.content_object
+    jurisdiction = AreaOfManagementFactory(id=30, name_lt="Jurisdiction30", name_en="Jurisdiction30")
+    app.set_user(representative.user)
+    url = reverse("organization-change", kwargs={"pk": org.id})
+
+    form = app.get(url).forms["organization-form"]
+    form["jurisdiction"] = jurisdiction.id
+    form["image"] = Upload("img.png", generate_photo_file(300, 300), "image")
+    assert form.submit().status_code == 302
+    org.refresh_from_db()
+    first_image = org.image
+
+    form = app.get(url).forms["organization-form"]
+    form["jurisdiction"] = jurisdiction.id
+    form["image"] = Upload("small.png", generate_photo_file(100, 100), "image")
+    response = form.submit()
+
+    assert response.status_code == 200
+    org.refresh_from_db()
+    assert org.image == first_image

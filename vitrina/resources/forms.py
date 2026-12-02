@@ -10,7 +10,14 @@ from parler.forms import TranslatedField, TranslatableModelForm
 from vitrina.classifiers.models import Licence, Concept
 from vitrina.datasets.form_helpers import validate_urls
 from vitrina.datasets.models import Dataset
-from vitrina.fields import FilerFileField, FilerSchemaFileField, SchemaFileFormMixin, StringListField, URIFormField
+from vitrina.fields import (
+    FilerFileField,
+    FilerFormMixin,
+    FilerSchemaFileField,
+    SchemaFileFormMixin,
+    StringListField,
+    URIFormField,
+)
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.structure import AccessType
 from vitrina.structure.element_reads import access_level, resource_element
@@ -72,7 +79,7 @@ LEVEL_CHOICES = (
 )
 
 
-class DatasetResourceForm(SchemaFileFormMixin, TranslatableModelForm):
+class DatasetResourceForm(SchemaFileFormMixin, FilerFormMixin, TranslatableModelForm):
     schema_file = FilerSchemaFileField()
 
     title = TranslatedField(label=_("Pavadinimas"), required=False)

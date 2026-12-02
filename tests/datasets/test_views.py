@@ -5360,3 +5360,45 @@ def test_autocomplete_tags_without_limit(app: DjangoTestApp, monkeypatch):
     app.set_user(UserFactory())
     resp = app.get(reverse("autocomplete_tags"), {"q": "wat"})
     assert resp.json == {"options": [{"value": "water", "label": "water"}], "more": False}
+
+
+def test_dataset_files_first_upload_with_other_error_creates_nothing(app: DjangoTestApp):
+    user = UserFactory(is_staff=True)
+    app.set_user(user)
+    subclass = DCATResourceSubclassFactory()
+    FrequencyFactory(is_default=True)
+    organization = OrganizationFactory()
+    files_before = File.objects.count()
+
+    form = app.get(reverse("dataset-add", args=[organization.pk, subclass.pk])).forms["dataset-form"]
+    form["title"] = ""
+    form["description"] = "Added new dataset description"
+    form["access_rights"] = Dataset.PUBLIC
+    form["files"] = [Upload("foo.txt", content=b"foo")]
+    response = form.submit()
+
+    assert response.status_code == 200
+    assert not Dataset.objects.filter(organization=organization).exists()
+    assert File.objects.count() == files_before
+
+
+def test_dataset_files_upload_with_other_error_keeps_existing_files(app: DjangoTestApp):
+    user = UserFactory(is_staff=True)
+    app.set_user(user)
+    dataset = DatasetFactory()
+    url = reverse("dataset-change", kwargs={"pk": dataset.id})
+
+    form = app.get(url).forms["dataset-form"]
+    form["files"] = [Upload("foo.txt", content=b"foo")]
+    assert form.submit().status_code == 302
+    first_file = dataset.dataset_files.get().file
+    files_before = File.objects.count()
+
+    form = app.get(url).forms["dataset-form"]
+    form["files"] = [Upload("bar.txt", content=b"bar")]
+    form["title"] = ""
+    response = form.submit()
+
+    assert response.status_code == 200
+    assert list(dataset.dataset_files.values_list("file", flat=True)) == [first_file.pk]
+    assert File.objects.count() == files_before

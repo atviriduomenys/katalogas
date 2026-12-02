@@ -1,5 +1,6 @@
 import pytest
 from django.contrib.contenttypes.models import ContentType
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse, resolve
 from django.utils.html import escape
 from django_webtest import DjangoTestApp
@@ -16,6 +17,7 @@ from vitrina.datasets.forms import (
     DatasetResourceForm,
     ResourceSubclassTypeField,
     PlanChoiceField,
+    DatasetStructureImportForm,
 )
 from vitrina.datasets.models import Dataset, DCATResourceSubclass
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
@@ -24,6 +26,8 @@ from vitrina.plans.factories import PlanFactory
 from vitrina.users.factories import UserFactory
 from vitrina.uapi.factories import AgentFactory
 from vitrina.users.models import User
+from filer.models import File
+
 from vitrina.resources.models import Format
 
 
@@ -467,3 +471,12 @@ class TestPlanChoiceFieldDatasetsXSS:
 
         assert XSS_PAYLOAD not in str(result)
         assert escape(XSS_PAYLOAD) in str(result)
+
+
+@pytest.mark.django_db
+def test_structure_import_with_other_error_creates_no_file():
+    upload = SimpleUploadedFile("manifest.csv", b"Column\nValue")
+    form = DatasetStructureImportForm(data={"language": "xx"}, files={"file": upload})
+
+    assert not form.is_valid()
+    assert File.objects.count() == 0

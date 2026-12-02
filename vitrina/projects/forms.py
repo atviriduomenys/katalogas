@@ -2,7 +2,7 @@ from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Field, Submit
 from django.forms import Form, ModelForm, CharField, ChoiceField, Textarea, ModelChoiceField, BooleanField, RadioSelect
 
-from vitrina.fields import FilerImageField
+from vitrina.fields import FilerFormMixin, FilerImageField
 from vitrina.projects.models import Project, UseCaseClientScope, UseCaseClient
 from vitrina.orgs.models import Organization
 from vitrina.users.models import User
@@ -12,7 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from vitrina.smart_contracts.models import AgreementScope
 
 
-class ProjectForm(ModelForm):
+class ProjectForm(FilerFormMixin, ModelForm):
     title = CharField(label=_("Pavadinimas"), help_text=_("Siūlomo panaudojimo atvejo pavadinimas."))
     description = CharField(
         label=_("Aprašymas"),

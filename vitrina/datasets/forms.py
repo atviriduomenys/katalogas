@@ -45,6 +45,7 @@ from vitrina.classifiers.models import Frequency, Category, Concept
 
 from vitrina.fields import (
     FilerFileField,
+    FilerFormMixin,
     FilerSchemaFileField,
     MultipleFilerField,
     SchemaFileFormMixin,
@@ -121,7 +122,7 @@ class ResourceSubclassForm(TranslatableModelForm, TranslatableModelFormMixin):
         return subclass
 
 
-class BaseResourceForm(TranslatableModelForm):
+class BaseResourceForm(FilerFormMixin, TranslatableModelForm):
     title = TranslatedField(
         form_class=CharField,
         required=True,
@@ -742,7 +743,7 @@ class VersionNumberChoiceField(forms.ModelChoiceField):
         return obj.label
 
 
-class DatasetStructureImportForm(forms.ModelForm):
+class DatasetStructureImportForm(FilerFormMixin, forms.ModelForm):
     file = FilerFileField(label=_("Failas"), required=True, upload_to=DatasetStructure.UPLOAD_TO)
     language = forms.ChoiceField(
         label=_("Kalba"),

@@ -680,3 +680,47 @@ def mock_oauth_endpoints(m, settings):
         json={},
         status_code=200,
     )
+
+
+def test_project_first_image_with_other_error_creates_nothing(app: DjangoTestApp):
+    user = UserFactory()
+    app.set_user(user)
+    files_before = FilerImage.objects.count()
+
+    form = app.get(reverse("project-create")).forms["project-form"]
+    form["title"] = ""
+    form["description"] = "Description"
+    form["url"] = "example.com"
+    form["image"] = Upload("example.png", generate_photo_file(), "image")
+    response = form.submit()
+
+    assert response.status_code == 200
+    assert not Project.objects.filter(user=user).exists()
+    assert FilerImage.objects.count() == files_before
+
+
+def test_project_image_replacement_with_other_error_keeps_old_image(app: DjangoTestApp):
+    user = UserFactory()
+    project = ProjectFactory(user=user)
+    app.set_user(user)
+    url = reverse("project-update", args=[project.pk])
+
+    form = app.get(url).forms["project-form"]
+    form["description"] = "Description"
+    form["image"] = Upload("example.png", generate_photo_file(), "image")
+    assert form.submit().status_code == 302
+    project.refresh_from_db()
+    first_image = project.image
+    files_before = FilerImage.objects.count()
+
+    form = app.get(url).forms["project-form"]
+    form["description"] = "Description"
+    form["image"] = Upload("other.png", generate_photo_file(), "image")
+    form["title"] = ""
+    response = form.submit()
+
+    assert response.status_code == 200
+    project.refresh_from_db()
+    assert project.image == first_image
+    assert FilerImage.objects.filter(pk=first_image.pk).exists()
+    assert FilerImage.objects.count() == files_before

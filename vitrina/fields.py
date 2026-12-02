@@ -67,21 +67,35 @@ class FilerClearableFileInput(ClearableFileInput):
         return context
 
 
+def create_filer_file(filer_model, upload: UploadedFile, upload_to: str | None):
+    current_folder = None
+    if upload_to:
+        folders = upload_to.split("/")
+        for folder_name in folders:
+            current_folder, created = Folder.objects.get_or_create(name=folder_name, parent=current_folder)
+    return filer_model.objects.create(file=upload, original_filename=upload.name, folder=current_folder)
+
+
 class FilerFieldMixin:
     filer_model = None
     upload_validator = staticmethod(validate_file)
+    # Set by clean(), read by FilerFormMixin: the new upload, the File the row keeps until save(), Files save() deletes.
+    upload = None
+    replaced = None
+    obsolete = ()
 
     def __init__(self, *, upload_to=None, **kwargs):
         self.upload_to = upload_to
         super().__init__(**kwargs)
 
     def clean(self, data, initial=None):
+        self.upload = self.replaced = None
+        self.obsolete = ()
         file = super().clean(data, initial)
 
         # False means that field should be cleared
         if file is False:
-            if initial and isinstance(initial, int):
-                self.filer_model.objects.get(pk=initial).delete()
+            self.obsolete = self._initial_files(initial)
             return None
 
         # if file is int, that means it's already uploaded file,
@@ -92,21 +106,18 @@ class FilerFieldMixin:
 
         elif isinstance(file, UploadedFile):
             self.upload_validator(file)
-
-            # if file was changed, clear the previous one
-            if initial and isinstance(initial, int):
-                self.filer_model.objects.get(pk=initial).delete()
-
-            file = self.create_file(file)
+            # the upload is created in FilerFormMixin.save_files(), after the form is valid (D-079)
+            old = self._initial_files(initial)
+            self.upload, self.replaced, self.obsolete = file, (old[0] if old else None), old
         return file
 
+    def _initial_files(self, initial) -> tuple:
+        if initial and isinstance(initial, int):
+            return (self.filer_model.objects.get(pk=initial),)
+        return ()
+
     def create_file(self, upload: UploadedFile):
-        current_folder = None
-        if self.upload_to:
-            folders = self.upload_to.split("/")
-            for folder_name in folders:
-                current_folder, created = Folder.objects.get_or_create(name=folder_name, parent=current_folder)
-        return self.filer_model.objects.create(file=upload, original_filename=upload.name, folder=current_folder)
+        return create_filer_file(self.filer_model, upload, self.upload_to)
 
 
 class FilerFileField(FilerFieldMixin, FileField):
@@ -172,6 +183,52 @@ class FilerImageField(FilerFieldMixin, ImageField):
     filer_model = Image
 
 
+class FilerFormMixin:
+    """Forms with file, image or multi-file fields: the Files are created and replaced after validation (D-079).
+
+    clean() creates and deletes nothing, so a form rejected by another field leaves the Files as they were.
+    The upload stays in cleaned_data while the form validates; the model gets the File the row keeps.
+    """
+
+    def _post_clean(self):
+        uploads = {}
+        for name, field in self.fields.items():
+            if isinstance(field, FilerFieldMixin) and field.upload is not None and name in self.cleaned_data:
+                uploads[name] = self.cleaned_data[name]
+                self.cleaned_data[name] = field.replaced
+        try:
+            super()._post_clean()
+        finally:
+            self.cleaned_data.update(uploads)
+
+    def save_files(self) -> None:
+        """Creates the uploaded Files and puts them in cleaned_data; a second call creates nothing."""
+        for name, field in self.fields.items():
+            if isinstance(field, MultipleFilerField) and name in self.cleaned_data:
+                self.cleaned_data[name] = [
+                    field.create_file(item) if isinstance(item, UploadedFile) else item
+                    for item in self.cleaned_data[name]
+                ]
+            elif isinstance(field, FilerFieldMixin) and field.upload is not None:
+                new = field.create_file(field.upload)
+                field.upload = None
+                self.cleaned_data[name] = new
+                setattr(self.instance, name, new)
+
+    def save(self, commit=True):
+        self.save_files()
+        obsolete = [
+            file
+            for field in self.fields.values()
+            if isinstance(field, (FilerFieldMixin, MultipleFilerField))
+            for file in field.obsolete
+        ]
+        instance = super().save(commit=commit)
+        for file in obsolete:
+            file.delete()
+        return instance
+
+
 class MultipleFileInput(ClearableFileInput):
     allow_multiple_selected = True
     template_name = "component/clearable_multiple_file_input.html"
@@ -221,12 +278,18 @@ class MultipleFileInput(ClearableFileInput):
 
 class MultipleFilerField(FileField):
     widget = MultipleFileInput
+    # Set by clean(): the Files that a clear deletes. Uploads stay as UploadedFile until FilerFormMixin.save().
+    obsolete = ()
 
     def __init__(self, *, upload_to=None, **kwargs):
         self.upload_to = upload_to
         super().__init__(**kwargs)
 
+    def create_file(self, upload: UploadedFile) -> File:
+        return create_filer_file(File, upload, self.upload_to)
+
     def clean(self, data, initial=None):
+        self.obsolete = ()
         if isinstance(data, (list, tuple)):
             if initial is None:
                 initial = []
@@ -243,21 +306,12 @@ class MultipleFilerField(FileField):
         file = super().clean(data, initial)
         if file is False:
             if initial and isinstance(initial, list):
-                for obj in initial:
-                    if isinstance(obj, int):
-                        File.objects.get(pk=obj).delete()
+                self.obsolete = tuple(File.objects.filter(pk__in=[obj for obj in initial if isinstance(obj, int)]))
             return None
         elif isinstance(file, File):
             validate_file(file.file)
         elif isinstance(file, UploadedFile):
             validate_file(file)
-
-            current_folder = None
-            if self.upload_to:
-                folders = self.upload_to.split("/")
-                for folder_name in folders:
-                    current_folder, created = Folder.objects.get_or_create(name=folder_name, parent=current_folder)
-            file = File.objects.create(file=file, original_filename=file.name, folder=current_folder)
         return file
 
     def to_python(self, data):

@@ -11,6 +11,8 @@ from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Field, Submit
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError, ObjectDoesNotExist
+from django.core.files.images import get_image_dimensions
+from django.core.files.uploadedfile import UploadedFile
 from django.db.models import Q, QuerySet
 from django.forms import (
     ModelForm,
@@ -42,7 +44,7 @@ from vitrina.api.models import ApiKey, ApiScope
 from vitrina.validators import phone_validator
 from vitrina.classifiers.models import AreaOfManagement
 from vitrina.datasets.models import Dataset, Contact
-from vitrina.fields import FilerImageField, TranslatedFileField, TranslatedFileInput
+from vitrina.fields import FilerFormMixin, FilerImageField, TranslatedFileField, TranslatedFileInput
 from vitrina.helpers import validate_file
 from vitrina.messages.models import Subscription
 from vitrina.orgs.models import (
@@ -165,7 +167,7 @@ class OrganizationWidget(ModelSelect2Widget):
         return groups
 
 
-class OrganizationBaseForm(ModelForm):
+class OrganizationBaseForm(FilerFormMixin, ModelForm):
     company_code = CharField(label=_("Registracijos numeris"), required=True)
     title = CharField(label=_("Pavadinimas"), required=True)
     name = CharField(
@@ -254,8 +256,13 @@ class OrganizationBaseForm(ModelForm):
 
     def clean_image(self):
         image = self.cleaned_data.get("image")
-        if image and (image.width < 256 or image.height < 256):
-            raise ValidationError(_("Nuotraukos dydis turi būti ne mažesnis už 256x256."))
+        if image:
+            # an upload is not a File yet (FilerFormMixin creates it after validation)
+            width, height = (
+                get_image_dimensions(image) if isinstance(image, UploadedFile) else (image.width, image.height)
+            )
+            if width < 256 or height < 256:
+                raise ValidationError(_("Nuotraukos dydis turi būti ne mažesnis už 256x256."))
         return image
 
 

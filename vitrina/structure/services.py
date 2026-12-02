@@ -1276,15 +1276,7 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
                 owner_uuid=owner_uuid,
                 index=_ProvisionalIndex(header_index(metadata_version, dataset.current_structure_id)),
             )
-            _load_enums(
-                dataset,
-                meta.enums,
-                dataset,
-                metadata_version,
-                metadata_cache=metadata_cache,
-                owner_uuid=owner_uuid,
-                index=index,
-            )
+            _load_enums(meta.enums, dataset, metadata_version, owner_uuid=owner_uuid, index=index)
             _load_comments(
                 dataset,
                 meta.comments,
@@ -1669,17 +1661,16 @@ def _remove_prefix_rows(version: Version, owner_uuid: str, loaded: set[str]) -> 
 
 
 def _load_enums(
-    dataset: Dataset,
     enums: Dict[str, List[struct.Enum]],
     obj: Union[Dataset, Property],
     metadata_version: Version,
-    metadata_cache: MetadataCache = None,
     *,
     owner_uuid: str,
     index: _ProvisionalIndex,
 ) -> None:
     """Writes the enum lists and items of `obj` (a dataset or a property): the legacy rows and the `EnumElement` and
-    `EnumItemElement` rows (spec 6.2, task 29). `owner_uuid` is the uuid of `obj` in the version."""
+    `EnumItemElement` rows (spec 6.2, task 29). `owner_uuid` is the uuid of `obj` in the version. An item has no `Metadata`
+    row: its legacy row is found by its element key (decided D-072)."""
     ct = ContentType.objects.get_for_model(obj)
     # The legacy list rows are the FK holders of their items: a write handle, read once (spec 6.9, D-020). Not an identity.
     existing_enum_map = {
@@ -1715,7 +1706,6 @@ def _load_enums(
         list_uuid = enum_uuid(owner_uuid, enum_name)
         loaded_list_uuids.add(_load_enum_element(metadata_version, enum_name, owner_uuid, list_uuid, index.take()))
 
-        local_cache = metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
         uuid_by_item = _current_uuids(
             metadata_version,
             EnumItemElement,
@@ -1723,7 +1713,7 @@ def _load_enums(
             lambda item: (item.name, item.prepare, item.source),
         )
 
-        for order, meta in enumerate(enum_items, 1):
+        for meta in enum_items:
             if meta.errors:
                 if isinstance(obj, Dataset):
                     _create_errors(meta.errors, obj.current_structure)
@@ -1734,14 +1724,11 @@ def _load_enums(
                     meta.id = uuid_
 
                 enum_item = EnumItem(enum=enum, metadata_version=metadata_version)
-                enum_item, metadata = _create_or_update_metadata(
-                    dataset, meta, enum_item, order, metadata_version=metadata_version, metadata_cache=local_cache
-                )
-                if enum_item.pk:
-                    loaded_legacy_item_pks.append(enum_item.pk)
-                loaded_item_uuids.add(
-                    _load_enum_item_element(metadata_version, meta, metadata.uuid, list_uuid, index.take())
-                )
+                key = _write_legacy_element(meta, enum_item, metadata_version)
+                # The list FK follows the list by the item's pk (a write handle, D-026), as the element's parent link does.
+                EnumItem.objects.filter(pk=enum_item.pk).update(enum=enum)
+                loaded_legacy_item_pks.append(enum_item.pk)
+                loaded_item_uuids.add(_load_enum_item_element(metadata_version, meta, key, list_uuid, index.take()))
 
         loaded_enum_names.append(enum_name)
 
@@ -2113,15 +2100,7 @@ def _load_properties(
             )
             _load_property_element(metadata_version, meta, property_uuid, model_uuid, first_index + order)
             loaded_uuids[property_uuid] = prop.pk
-            _load_enums(
-                dataset,
-                meta.enums,
-                prop,
-                metadata_version,
-                metadata_cache=local_cache,
-                owner_uuid=property_uuid,
-                index=index,
-            )
+            _load_enums(meta.enums, prop, metadata_version, owner_uuid=property_uuid, index=index)
             loaded_props.append(prop)
             _create_errors(meta.errors, prop)
 
@@ -2541,7 +2520,6 @@ _ELEMENT_OF_LEGACY: dict[type[models.Model], type[models.Model]] = {
     Dataset: DatasetHeader,
     Model: ModelElement,
     Property: PropertyElement,
-    EnumItem: EnumItemElement,
     ParamItem: ParamItemElement,
     Prefix: PrefixElement,
     ModelScope: ModelScopeElement,
@@ -2575,21 +2553,13 @@ def _mirror_metadata(dataset: Dataset, version: Version, uuid_: str, obj: models
     ).first()
 
 
-def _changed_from(row: VersionElement, obj_meta: struct.Metadata, obj: models.Model) -> bool:
-    """True when the manifest row changes a value the element row holds (the `draft` flag of the mirror, spec 6.3).
-
-    A deleted row counts as a change. The values are those the forms show, as `_get_access` and the codename give them.
-    """
-    if row.current_id is None:
-        return True
-    if isinstance(obj, EnumItem):
-        child = row.current
-        return child.prepare != (obj_meta.prepare or "") or child.source != (obj_meta.source or "")
-    return False
+def _changed_from(row: VersionElement) -> bool:
+    """True when the element row is deleted: the change the `draft` flag of the mirror marks (spec 6.3)."""
+    return row.current_id is None
 
 
 def _write_legacy_element(obj_meta: struct.Metadata, obj: models.Model, metadata_version: Version) -> str:
-    """Writes the legacy `Model` or `Property` row `obj` of the import, with no `Metadata` row (spec 6.9, D-065, D-066).
+    """Writes the legacy `Model`, `Property` or `EnumItem` row `obj` of the import, with no `Metadata` row (spec 6.9, D-065, D-066, D-072).
 
     The row is the one of `metadata_version` with the element key of `obj_meta` (`element_uuid`); a new row takes the key.
     Returns the element uuid.
@@ -2623,7 +2593,7 @@ def _create_or_update_metadata(
         access = _parse_access(obj_meta.access)
         visibility = _parse_visibility(obj_meta.visibility)
         status = _get_status(obj_meta.status)
-        metadata.draft = _changed_from(row, obj_meta, obj)
+        metadata.draft = _changed_from(row)
 
         metadata.uuid = _metadata_uuid_key(obj_meta.id) if obj_meta.id else metadata.uuid
         metadata.name = obj_meta.name if hasattr(obj_meta, "name") else ""
@@ -3650,7 +3620,7 @@ def _element_model(version: Version | None, uuid_: str) -> VersionElement | None
 
 def _legacy_row(model: type[models.Model], version: Version | None, element_uuid: str) -> models.Model | None:
     """The legacy `Model` or `Property` row of an element, through its key (D-065). It keeps the pk the kinds that stay
-    on `Metadata` link to (params, scopes, comments, enums)."""
+    on `Metadata` link to (params, scopes, comments)."""
     if version is None or not element_uuid:
         return None
     return model.objects.filter(metadata_version=version, element_uuid=element_uuid).order_by("pk").first()
@@ -3932,7 +3902,7 @@ def _properties_to_tabular(dataset: Dataset, model_uuid: str, version: Version) 
         yield to_row(DATASET, _property_cells(element, dataset))
         if prop := _legacy_row(Property, version, element.uuid):
             yield from _comments_to_tabular(prop)
-            yield from _enums_to_tabular(prop, version=version)
+        yield from _enums_to_tabular(element.uuid, version, named=False)
 
 
 def _prop_ref_to_tabular(element: PropertyElement, dataset: Dataset) -> str:
@@ -4032,7 +4002,9 @@ def _dataset_to_tabular(
     if lang := language or get_language():
         dataset.set_current_language(lang)
     # The header row, not `Metadata`, holds the dataset row (spec 6.9): the import stops writing the `Metadata` row.
-    if header_row := _dataset_header_row(dataset, version or dataset.latest_version()):
+    header_version = version or dataset.latest_version()
+    header_row = _dataset_header_row(dataset, header_version)
+    if header_row:
         header = header_row.current
         dataset_name = header.name
         if version is not None and version.status != VersionStatus.DRAFT and version.major is not None:
@@ -4049,53 +4021,43 @@ def _dataset_to_tabular(
             },
         )
     yield from _prefixes_to_tabular(dataset, separator=separator, version=version)
-    yield from _enums_to_tabular(dataset, separator=separator, version=version)
+    if header_row is not None:
+        yield from _enums_to_tabular(header_row.uuid, header_version, named=True, separator=separator)
     yield from _params_to_tabular(dataset, separator=separator, version=version)
     yield from _dataset_resources_to_tabular(dataset, version=version, language=language)
     yield from _models_to_tabular(dataset, separator=separator, version=version, language=language)
 
 
-def _enums_to_tabular(obj: models.Model, separator: bool = False, version: Version | None = None) -> Generator:
-    ct = ContentType.objects.get_for_model(obj)
-    enum_filter = {"content_type": ct, "object_id": obj.pk}
-    metadata_queryset = Metadata.objects.all()
-    enum_item_filter = {}
+def _enums_to_tabular(owner_uuid: str, version: Version, *, named: bool, separator: bool = False) -> Generator:
+    """The enum lists of an owner in `version` and their items, from `EnumElement` and `EnumItemElement` (spec 6.2).
 
-    if version is not None:
-        enum_filter["metadata_version"] = version
-        metadata_queryset = metadata_queryset.filter(metadata_version=version)
-        enum_item_filter["metadata_version"] = version
-
-    enum_item_queryset = EnumItem.objects.filter(**enum_item_filter).prefetch_related(
-        Prefetch("metadata", queryset=metadata_queryset.order_by("order"))
-    )
-    enums = Enum.objects.filter(**enum_filter).prefetch_related(Prefetch("enumitem_set", queryset=enum_item_queryset))
-    for enum in enums:
+    `named` is True for a dataset, whose lists are named (`ref`). A property's list has no name cell.
+    """
+    lists = _current_rows(version, EnumElement, EnumElement.objects.filter(owner_uuid=owner_uuid))
+    for list_row in lists:
         first = True
-        enum_items = list(enum.enumitem_set.all())
-        for item in enum_items:
-            if meta := item.metadata.first():
-                yield to_row(
-                    DATASET,
-                    {
-                        "id": meta.uuid,
-                        "type": "enum" if first else "",
-                        "ref": enum.name if (first and not isinstance(obj, Property)) else "",
-                        "source": meta.source,
-                        "prepare": spinta_adapter.canonical_expression(meta.prepare),
-                        "level": meta.level_given,
-                        "access": _get_access(meta.access),
-                        "title": meta.title,
-                        "description": meta.description,
-                        "status": _get_title(meta.status),
-                        "visibility": _get_visibility(meta.visibility),
-                        "eli": meta.eli,
-                        "count": meta.count,
-                    },
-                )
-                first = False
+        for row in _current_rows(version, EnumItemElement, EnumItemElement.objects.filter(enum_uuid=list_row.uuid)):
+            element = row.current
+            yield to_row(
+                DATASET,
+                {
+                    "id": element.uuid,
+                    "type": "enum" if first else "",
+                    "ref": list_row.current.name if (first and named) else "",
+                    "source": element.source,
+                    "prepare": spinta_adapter.canonical_expression(element.prepare),
+                    "level": element.level_given,
+                    "access": element.access,
+                    "title": _element_text(element, "title"),
+                    "description": _element_text(element, "description"),
+                    "status": element.status,
+                    "visibility": element.visibility,
+                    "eli": element.eli,
+                },
+            )
+            first = False
 
-    if separator and enums:
+    if separator and lists:
         yield to_row(DATASET, {})
 
 

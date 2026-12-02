@@ -81,14 +81,23 @@ def add_header_element(version, name: str):
 
 
 def restore_legacy_metadata(version) -> None:
-    """Writes the `Metadata` rows of the legacy models and properties of `version`, as the import wrote them before 35-1-16.
+    """Writes the `Metadata` rows of the legacy models, properties and enum items of `version`, as the import wrote them
+    before the stop (35-1-16, 35-1-17 unit 01).
 
     The backfills of the element rows read these rows (D-065). The content is the element row's, so each backfill gets the
     content the import had. The row's uuid is the element key.
     """
     from vitrina.classifiers.models import Status
     from vitrina.structure.element_reads import access_level, visibility_level
-    from vitrina.structure.models import Metadata, Model, ModelElement, Property, PropertyElement
+    from vitrina.structure.models import (
+        EnumItem,
+        EnumItemElement,
+        Metadata,
+        Model,
+        ModelElement,
+        Property,
+        PropertyElement,
+    )
 
     for model, element_model in ((Model, ModelElement), (Property, PropertyElement)):
         for legacy in model.objects.filter(metadata_version=version).exclude(element_uuid=""):
@@ -128,3 +137,34 @@ def restore_legacy_metadata(version) -> None:
                     else {}
                 ),
             )
+    for legacy in EnumItem.objects.filter(metadata_version=version).exclude(element_uuid=""):
+        row = VersionElement.objects.filter(
+            version=version,
+            element_type=ContentType.objects.get_for_model(EnumItemElement),
+            uuid=legacy.element_uuid,
+            current_id__isnull=False,
+        ).first()
+        if row is None:
+            continue
+        element = row.current
+        Metadata.objects.create(
+            uuid=legacy.element_uuid,
+            dataset=version.dataset,
+            content_type=ContentType.objects.get_for_model(EnumItem),
+            object_id=legacy.pk,
+            metadata_version=version,
+            name=element.name,
+            uri=element.uri,
+            ref=element.ref,
+            source=element.source,
+            prepare=element.prepare,
+            level_given=element.level_given,
+            status=Status.objects.filter(codename=element.status).first(),
+            access=access_level(element.access),
+            visibility=visibility_level(element.visibility),
+            eli=element.eli,
+            title=element.safe_translation_getter("title", any_language=True) or "",
+            description=element.safe_translation_getter("description", any_language=True) or "",
+            version=1,
+            order=row.index,
+        )

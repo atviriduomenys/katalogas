@@ -1138,6 +1138,34 @@ def test_data_tab_from_getall_with_query(app: DjangoTestApp):
     )
 
 
+def _first_enum_item_uuid(version) -> str:
+    """The uuid of the first enum item of `version` in index order (the first `Metadata` row of an item, before 35-1-17)."""
+    return (
+        VersionElement.objects.filter(
+            version=version, element_type=ContentType.objects.get_for_model(EnumItemElement), current_id__isnull=False
+        )
+        .order_by("index")
+        .first()
+        .uuid
+    )
+
+
+def _enum_item_values(version, prop) -> tuple:
+    """The only item of the enum of `prop` in `version`: its version pk, and its element values (D-072)."""
+    [item] = EnumItem.objects.filter(
+        enum__content_type=ContentType.objects.get_for_model(prop), enum__object_id=prop.pk
+    )
+    element = VersionElement.objects.get(version=version, uuid=item.element_uuid, current_id__isnull=False).current
+    return (
+        item.metadata_version_id,
+        element.prepare,
+        element.source,
+        element.access,
+        element.safe_translation_getter("title", any_language=True),
+        element.safe_translation_getter("description", any_language=True),
+    )
+
+
 @pytest.mark.django_db
 def test_property_enum_item_create__string(app: DjangoTestApp):
     user = UserFactory(is_staff=True)
@@ -1183,27 +1211,7 @@ def test_property_enum_item_create__string(app: DjangoTestApp):
 
     assert resp.url == prop.get_absolute_url()
     assert Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk).count() == 1
-    assert list(
-        EnumItem.objects.filter(
-            enum__content_type=ContentType.objects.get_for_model(prop), enum__object_id=prop.pk
-        ).values(
-            "metadata_version_id",
-            "metadata__prepare",
-            "metadata__source",
-            "metadata__access",
-            "metadata__title",
-            "metadata__description",
-        )
-    ) == [
-        {
-            "metadata_version_id": version.pk,
-            "metadata__prepare": "test",
-            "metadata__source": "TEST",
-            "metadata__access": Metadata.OPEN,
-            "metadata__title": "Test value",
-            "metadata__description": "For testing",
-        }
-    ]
+    assert _enum_item_values(version, prop) == (version.pk, "test", "TEST", "open", "Test value", "For testing")
 
 
 @pytest.mark.django_db
@@ -1297,27 +1305,14 @@ def test_property_enum_item_create__integer(app: DjangoTestApp, integer_value: i
 
     assert resp.url == prop.get_absolute_url()
     assert Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk).count() == 1
-    assert list(
-        EnumItem.objects.filter(
-            enum__content_type=ContentType.objects.get_for_model(prop), enum__object_id=prop.pk
-        ).values(
-            "metadata_version_id",
-            "metadata__prepare",
-            "metadata__source",
-            "metadata__access",
-            "metadata__title",
-            "metadata__description",
-        )
-    ) == [
-        {
-            "metadata_version_id": version.pk,
-            "metadata__prepare": str(integer_value),
-            "metadata__source": "TEST",
-            "metadata__access": Metadata.OPEN,
-            "metadata__title": "Test value",
-            "metadata__description": "For testing",
-        }
-    ]
+    assert _enum_item_values(version, prop) == (
+        version.pk,
+        str(integer_value),
+        "TEST",
+        "open",
+        "Test value",
+        "For testing",
+    )
     assert Version.objects.get_for_object(prop).count() == 1
     assert Version.objects.get_for_object(prop).first().revision.user == user
 
@@ -1341,21 +1336,14 @@ def test_property_enum_item_update(app: DjangoTestApp):
 
     assert resp.url == prop.get_absolute_url()
     assert Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk).count() == 1
-    assert list(
-        EnumItem.objects.filter(
-            enum__content_type=ContentType.objects.get_for_model(prop), enum__object_id=prop.pk
-        ).values(
-            "metadata__prepare", "metadata__source", "metadata__access", "metadata__title", "metadata__description"
-        )
-    ) == [
-        {
-            "metadata__prepare": "1",
-            "metadata__source": "TEST",
-            "metadata__access": Metadata.PUBLIC,
-            "metadata__title": "Test value (updated)",
-            "metadata__description": "For testing",
-        }
-    ]
+    assert _enum_item_values(version, prop) == (
+        version.pk,
+        "1",
+        "TEST",
+        "public",
+        "Test value (updated)",
+        "For testing",
+    )
     assert Version.objects.get_for_object(prop).count() == 1
     assert Version.objects.get_for_object(prop).first().revision.user == user
 
@@ -1368,19 +1356,14 @@ def test_property_enum_item_delete(app: DjangoTestApp):
     version = _enum_import("enum-view-delete", prop_cells={"type": "integer"}, items=(UPDATE_ITEM,), keep_metadata=True)
     model, prop = _routed(version)
     dataset = version.dataset
-    enum_item = EnumItem.objects.get(enum__object_id=prop.pk, metadata__prepare="1")
     item_uuid = _uuid_of(version, EnumItemElement, prepare="1")
+    enum_item = EnumItem.objects.get(enum__object_id=prop.pk, element_uuid=item_uuid)
 
     resp = app.post(reverse("enum-delete", args=[dataset.pk, version.pk, model.name, prop.name, item_uuid]))
 
     assert resp.url == prop.get_absolute_url()
     assert EnumItem.objects.filter(pk=enum_item.pk).count() == 0
-    assert (
-        Metadata.objects.filter(
-            content_type=ContentType.objects.get_for_model(enum_item), object_id=enum_item.pk
-        ).count()
-        == 0
-    )
+    assert not VersionElement.objects.filter(version=version, uuid=item_uuid, current_id__isnull=False).exists()
     assert Version.objects.get_for_object(prop).count() == 1
     assert Version.objects.get_for_object(prop).first().revision.user == user
 
@@ -1398,8 +1381,8 @@ def test_property_enum_item_delete_in_pre_released_property(app: DjangoTestApp):
     version.save()
     model, prop = _routed(version)
     dataset = version.dataset
-    enum_item = EnumItem.objects.get(enum__object_id=prop.pk, metadata__prepare="1")
     item_uuid = _uuid_of(version, EnumItemElement, prepare="1")
+    enum_item = EnumItem.objects.get(enum__object_id=prop.pk, element_uuid=item_uuid)
 
     response = app.post(
         reverse("enum-delete", args=[dataset.pk, version.pk, model.name, prop.name, item_uuid]), expect_errors=True
@@ -1408,12 +1391,7 @@ def test_property_enum_item_delete_in_pre_released_property(app: DjangoTestApp):
     assert response.status_code == 302
     assert response.location == prop.get_absolute_url()
     assert EnumItem.objects.filter(pk=enum_item.pk).count() == 1
-    assert (
-        Metadata.objects.filter(
-            content_type=ContentType.objects.get_for_model(enum_item), object_id=enum_item.pk
-        ).count()
-        == 1
-    )
+    assert VersionElement.objects.filter(version=version, uuid=item_uuid, current_id__isnull=False).exists()
 
 
 @pytest.mark.django_db
@@ -3469,9 +3447,7 @@ def test_updating_metadata_in_not_draft_version_not_allowed(app: DjangoTestApp, 
     version.status = status
     version.draft = False
     version.save()
-    enum_meta = Metadata.objects.filter(dataset=structure.dataset, name="", metadata_version=version).first()
-
-    enum_id = enum_meta.uuid
+    enum_id = _first_enum_item_uuid(version)
 
     model_form = app.get(
         reverse("model-update", args=[structure.dataset.pk, version.pk, "Country"]), expect_errors=True
@@ -3528,9 +3504,7 @@ def test_draft_metadata_defaults_to_develop_after_hard_change(app: DjangoTestApp
     structure.dataset.save()
     version = create_structure_objects(structure)
 
-    enum_meta = Metadata.objects.filter(dataset=structure.dataset, metadata_version=version, name="").first()
-
-    enum_id = enum_meta.uuid
+    enum_id = _first_enum_item_uuid(version)
     new_enum_name = "Largety"
 
     model_form = app.get(reverse("model-update", args=[structure.dataset.pk, version.pk, "Country"])).forms[
@@ -3589,9 +3563,7 @@ def test_changing_multiple_fields_in_draft_structure_respects_status(app: Django
     structure.dataset.save()
     version = create_structure_objects(structure)
 
-    enum_meta = Metadata.objects.filter(dataset=structure.dataset, metadata_version=version, name="").first()
-
-    enum_id = enum_meta.uuid
+    enum_id = _first_enum_item_uuid(version)
     new_enum_name = "Largety"
 
     model_form = app.get(reverse("model-update", args=[structure.dataset.pk, version.pk, "Country"])).forms[
@@ -3654,9 +3626,7 @@ def test_draft_metadata_form_does_not_change_status_is_kept(app: DjangoTestApp):
     structure.dataset.save()
     version = create_structure_objects(structure)
 
-    enum_meta = Metadata.objects.filter(dataset=structure.dataset, metadata_version=version, prepare="'SMALL'").first()
-
-    enum_id = enum_meta.uuid
+    enum_id = _first_enum_item_uuid(version)
 
     model_form = app.get(reverse("model-update", args=[structure.dataset.pk, version.pk, "Country"])).forms[
         "model-form"

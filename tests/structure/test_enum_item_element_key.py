@@ -11,8 +11,16 @@ from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 
+from tests.structure.helpers import restore_legacy_metadata
 from tests.structure.test_dataset_header import _csv, _name
-from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum_property_rows, _item_rows, _released, _translations
+from tests.structure.test_enum_element import (
+    ACTIVE,
+    INACTIVE,
+    _enum_property_rows,
+    _item_rows,
+    _released,
+    _translations,
+)
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from vitrina.structure.models import EnumItem, Metadata, VersionElement
 from vitrina.structure.services import create_draft
@@ -20,9 +28,7 @@ from vitrina.users.factories import UserFactory
 
 
 def _item_metadata(version):
-    return Metadata.objects.filter(
-        content_type=ContentType.objects.get_for_model(EnumItem), metadata_version=version
-    )
+    return Metadata.objects.filter(content_type=ContentType.objects.get_for_model(EnumItem), metadata_version=version)
 
 
 def _legacy_item_pks(version) -> list[int]:
@@ -95,7 +101,9 @@ def test_the_next_import_and_the_next_edit_find_a_ui_created_enum_item_by_its_ke
     uuid = _element(version, '"NEW"').uuid
     pk = EnumItem.objects.get(metadata_version=version, element_uuid=uuid).pk
 
-    _import(dataset, _csv(slug, rows=_enum_property_rows("kind", ACTIVE, {"prepare": '"NEW"', "title": "Naujas"})), version)
+    _import(
+        dataset, _csv(slug, rows=_enum_property_rows("kind", ACTIVE, {"prepare": '"NEW"', "title": "Naujas"})), version
+    )
 
     assert EnumItem.objects.get(metadata_version=version, element_uuid=uuid).pk == pk
     assert _translations(_element(version, '"NEW"').current)["title"] == {"lt": "Naujas"}
@@ -122,6 +130,27 @@ def test_enum_item_update_in_the_ui_writes_no_metadata_row_and_keeps_the_legacy_
     assert list(_item_metadata(draft).order_by("pk").values()) == metadata_before
     assert _translations(_element(draft, '"ACTIVE"').current)["title"] == {"lt": "Pakeistas"}
     assert _legacy_item_pks(draft) == pks
+
+
+@pytest.mark.django_db
+def test_enum_item_update_of_a_pre_switch_item_writes_no_metadata_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("enum-item-pre-switch")
+    dataset = _dataset(slug)
+    rows = _csv(slug, rows=_enum_property_rows("kind", ACTIVE, INACTIVE))
+    released = _released(_import(dataset, rows))
+    draft = create_draft(dataset, released)
+    _import(dataset, rows, draft)
+    restore_legacy_metadata(draft)  # the item's `Metadata` row, as the import wrote it before the stop
+    metadata_before = list(_item_metadata(draft).order_by("pk").values())
+    active = _element(draft, '"ACTIVE"').uuid
+
+    form = app.get(reverse("enum-update", args=[dataset.pk, draft.pk, "Person", "kind", active])).forms["enum-form"]
+    form["title"] = "Pakeistas"
+    form.submit()
+
+    assert list(_item_metadata(draft).order_by("pk").values()) == metadata_before
+    assert _translations(_element(draft, '"ACTIVE"').current)["title"] == {"lt": "Pakeistas"}
 
 
 @pytest.mark.django_db

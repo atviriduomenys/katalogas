@@ -157,8 +157,9 @@ class TestEnumForm:
         resp = form.submit()
 
         assert resp.url == string_property.get_absolute_url()
-        enum_item_metadata = enum.enumitem_set.all().first().metadata.first()
-        assert enum_item_metadata.prepare == saved_value
+        enum_item = enum.enumitem_set.all().first()
+        assert enum_item.element_uuid
+        assert _uuid_of(version, EnumItemElement, prepare=saved_value) == enum_item.element_uuid
 
     def test_cannot_create_enum_item_if_value_already_exists(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)

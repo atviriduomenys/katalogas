@@ -1641,9 +1641,10 @@ def _legacy_metadata(version: _Version, model_cls: type, element_uuid: str) -> M
 def _legacy_object(version: _Version, model_cls: type, element_uuid: str):
     """The legacy object of an element in `version`, None when the draft has no legacy row (a copy, D-044).
 
-    A model and a property are found by their element key (D-065), the other kinds by their `Metadata` row (D-008).
+    A model, a property and an enum item are found by their element key (D-065, D-072), the other kinds by their
+    `Metadata` row (D-008).
     """
-    if model_cls in (Model, Property):
+    if model_cls in (Model, Property, EnumItem):
         return model_cls.objects.filter(metadata_version=version, element_uuid=element_uuid).first()
     row = _legacy_metadata(version, model_cls, element_uuid)
     return row.object if row is not None else None
@@ -1778,6 +1779,7 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
 
         self.object: EnumItem = form.save(commit=False)
         self.object.metadata_version_id = self.metadata_version.pk
+        self.object.element_uuid = item_uuid
         if enum := legacy_prop.enums.first():
             self.object.enum = enum
         else:
@@ -1788,25 +1790,6 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
                 metadata_version_id=self.metadata_version.pk,
             )
         self.object.save()
-        Metadata.objects.create(
-            uuid=item_uuid,
-            dataset=self.dataset,
-            content_type=ContentType.objects.get_for_model(EnumItem),
-            object_id=self.object.pk,
-            name=self.object.enum.name,
-            type="enum",
-            prepare=value,
-            visibility=visibility,
-            status=status,
-            eli=eli,
-            prepare_ast=spinta_adapter.parse_expression(value),
-            source=form.cleaned_data.get("source"),
-            access=form.cleaned_data.get("access") or None,
-            title=form.cleaned_data.get("title"),
-            description=form.cleaned_data.get("description"),
-            version=1,
-            metadata_version=self.metadata_version,
-        )
 
         # Save history
         legacy_prop.save()
@@ -1857,8 +1840,7 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
         return super().dispatch(request, *args, **kwargs)
 
     def get_object(self, queryset=None):
-        metadata = _legacy_metadata(self.metadata_version, EnumItem, self.item.uuid)
-        return metadata.object if metadata else None  # None on a copy: no legacy row (D-044)
+        return _legacy_object(self.metadata_version, EnumItem, self.item.uuid)  # None on a copy (D-044)
 
     def has_permission(self):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset) and _is_visible(
@@ -1901,50 +1883,16 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
     def form_valid(self, form):
         legacy_prop = _legacy_object(self.metadata_version, Property, self.property.uuid)
         value = form.cleaned_data.get("value")
-        status = form.cleaned_data.get("status")
-
-        if self.object is not None:
-            self.object: EnumItem = form.save()
-            old_metadata = self.object.metadata.first()
-            if metadata := self.object.metadata.first():
-                metadata.prepare = value
-                metadata.prepare_ast = spinta_adapter.parse_expression(value)
-                metadata.source = form.cleaned_data.get("source")
-                metadata.access = form.cleaned_data.get("access") or None
-                metadata.title = form.cleaned_data.get("title")
-                metadata.description = form.cleaned_data.get("description")
-                metadata.visibility = form.cleaned_data.get("visibility")
-                metadata.eli = form.cleaned_data.get("eli")
-                metadata.status = form.cleaned_data.get("status")
-                metadata.version += 1
-                metadata.status = form.cleaned_data.get("status") or form.initial.get("status")
-
-                if latest_version := metadata.metadataversion_set.order_by("-version__created").first():
-                    latest_version_fields_changed = none_to_string(latest_version.prepare) != none_to_string(
-                        metadata.prepare
-                    ) or none_to_string(latest_version.source) != none_to_string(metadata.source)
-
-                    latest_version_status_changed = latest_version.status != metadata.status
-
-                    if latest_version_fields_changed or latest_version_status_changed:
-                        metadata.draft = True
-                    else:
-                        metadata.draft = False
-
-                if self.should_reset_to_default_status(old_metadata, metadata):
-                    metadata.status = Status.objects.filter(is_default=True).first()
-                metadata.save()
-                status = metadata.status
-        else:  # a copy: the element row is the old row, and the reset rule reads it (D-044)
-            status = form.cleaned_data.get("status") or form.initial.get("status")
-            old = SimpleNamespace(
-                prepare=self.item.prepare,
-                source=self.item.source,
-                status=Status.objects.filter(codename=self.item.status).first(),
-            )
-            new = SimpleNamespace(prepare=value, source=form.cleaned_data.get("source"), status=status)
-            if self.should_reset_to_default_status(old, new):
-                status = Status.objects.filter(is_default=True).first()
+        # The reset rule compares with the element row, as the copy branch does (D-044, D-072).
+        status = form.cleaned_data.get("status") or form.initial.get("status")
+        old = SimpleNamespace(
+            prepare=self.item.prepare,
+            source=self.item.source,
+            status=Status.objects.filter(codename=self.item.status).first(),
+        )
+        new = SimpleNamespace(prepare=value, source=form.cleaned_data.get("source"), status=status)
+        if self.should_reset_to_default_status(old, new):
+            status = Status.objects.filter(is_default=True).first()
         # The element row is written with or without the legacy row, so the same values reach it (spec 6.3).
         edit_element(
             self.metadata_version,
@@ -2009,8 +1957,7 @@ class EnumDeleteView(PermissionRequiredMixin, DeleteView):
         return super().dispatch(request, *args, **kwargs)
 
     def get_object(self, queryset=None):
-        metadata = _legacy_metadata(self.metadata_version, EnumItem, self.item.uuid)
-        return metadata.object if metadata else None  # None on a copy: no legacy row (D-044)
+        return _legacy_object(self.metadata_version, EnumItem, self.item.uuid)  # None on a copy (D-044)
 
     def has_permission(self):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset) and _is_visible(

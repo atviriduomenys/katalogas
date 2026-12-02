@@ -168,15 +168,14 @@ class TestEnumRoutes:
         form.submit()
 
         item_uuid = _item_uuid(version, '"TESTER"')
-        legacy = Metadata.objects.get(
-            metadata_version=version, content_type=ContentType.objects.get_for_model(EnumItem), uuid=item_uuid
-        )
+        legacy = EnumItem.objects.get(metadata_version=version, element_uuid=item_uuid)
         html = app.get(reverse("property-structure", args=[version.dataset_id, version.pk, "Person", "size"])).text
         change = reverse("enum-update", args=[version.dataset_id, version.pk, "Person", "size", item_uuid])
         delete = reverse("enum-delete", args=[version.dataset_id, version.pk, "Person", "size", item_uuid])
         change_form = app.get(change).forms["enum-form"]
 
-        assert legacy.prepare == '"TESTER"'
+        assert str(legacy) == '"TESTER"'
+        assert not Metadata.objects.filter(metadata_version=version, uuid=item_uuid).exists()
         assert change in html and delete in html
         assert change_form["value"].value == '"TESTER"'
         assert app.get(delete).status_code == 200
@@ -645,12 +644,11 @@ class TestElementWrites:
         form.submit()
 
         row = VersionElement.objects.get(version=version, uuid=item_uuid, current_id__isnull=False).current
-        legacy = Metadata.objects.get(
-            metadata_version=version, content_type=ContentType.objects.get_for_model(EnumItem), uuid=item_uuid
-        )
+        legacy = EnumItem.objects.get(metadata_version=version, element_uuid=item_uuid)
         page = app.get(reverse("property-structure", args=[version.dataset_id, version.pk, "Person", "size"])).text
         assert (row.prepare, row.title, row.access) == ('"ACTIVE"', "Įjungta", "public")
-        assert (legacy.title, legacy.access) == ("Įjungta", Metadata.PUBLIC)
+        assert str(legacy) == '"ACTIVE"'
+        assert not Metadata.objects.filter(metadata_version=version, uuid=item_uuid).exists()
         assert "Įjungta" in page
 
     def test_enum_item_delete_removes_the_item_row_and_the_page_drops_it(self, app: DjangoTestApp):

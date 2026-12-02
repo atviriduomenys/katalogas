@@ -13,7 +13,7 @@ from django_webtest import DjangoTestApp
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
-from tests.structure.helpers import as_lt
+from tests.structure.helpers import as_lt, restore_legacy_metadata
 from vitrina.structure import ChangeKind, VersionStatus, views
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.manifest import render_manifest
@@ -77,10 +77,7 @@ def _list_rows(version: Version):
 
 def _item_row(version: Version, prepare: str) -> VersionElement:
     """The item row of the item whose `prepare` cell is `prepare`, as the table writes it."""
-    meta = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(EnumItem), metadata_version=version, prepare=prepare
-    )
-    return _item_rows(version).get(uuid=meta.uuid)
+    return next(row for row in _item_rows(version) if row.current.prepare == prepare)
 
 
 def _header_uuid(version: Version) -> str:
@@ -125,7 +122,10 @@ def _current_id(version: Version, element_type: ContentType, uuid: str) -> int:
 
 
 def _copy_legacy_enums(version: Version, second: Version) -> None:
-    """The legacy enum rows and their Metadata of `version`, again in `second`, with new pks as a second draft has them."""
+    """The legacy enum rows and their Metadata of `version`, again in `second`, with new pks as a second draft has them.
+
+    The items keep their element key (D-072); their Metadata rows are restored first (`restore_legacy_metadata`).
+    """
     item_ct = ContentType.objects.get_for_model(EnumItem)
     for meta in Metadata.objects.filter(metadata_version=version).exclude(content_type=item_ct):
         meta.pk = None
@@ -136,7 +136,7 @@ def _copy_legacy_enums(version: Version, second: Version) -> None:
             name=enum.name, content_type_id=enum.content_type_id, object_id=enum.object_id, metadata_version=second
         )
         for item in EnumItem.objects.filter(enum=enum, metadata_version=version):
-            copy_item = EnumItem.objects.create(enum=copy, metadata_version=second)
+            copy_item = EnumItem.objects.create(enum=copy, metadata_version=second, element_uuid=item.element_uuid)
             for meta in Metadata.objects.filter(content_type=item_ct, object_id=item.pk, metadata_version=version):
                 meta.pk = None
                 meta.object_id = copy_item.pk
@@ -145,29 +145,17 @@ def _copy_legacy_enums(version: Version, second: Version) -> None:
 
 
 @pytest.mark.django_db
-def test_import_writes_one_metadata_row_and_one_item_row_with_the_same_content():
+def test_import_writes_one_item_row_and_no_metadata_row_for_the_item():
     dataset = _dataset(_name("enum-dual"))
     version = _import(dataset, _csv(_name("enum-dual"), rows=[*_enum("Status", ACTIVE), *_model("Person", title="A")]))
 
-    meta = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(EnumItem), metadata_version=version, prepare='"ACTIVE"'
-    )
+    assert not Metadata.objects.filter(content_type=ContentType.objects.get_for_model(EnumItem)).exists()
     row = _item_row(version, '"ACTIVE"')
     element = row.current
-    assert element.uuid == meta.uuid == row.uuid
-    assert (element.name, element.uri, element.ref) == (meta.name, meta.uri, meta.ref) == ("Status", "dct:x", "Status")
-    assert (
-        (element.source, element.prepare, element.level_given)
-        == (meta.source, meta.prepare, meta.level_given)
-        == (
-            "src",
-            '"ACTIVE"',
-            3,
-        )
-    )
+    assert (element.uuid, element.name, element.uri, element.ref) == (row.uuid, "Status", "dct:x", "Status")
+    assert (element.source, element.prepare, element.level_given) == ("src", '"ACTIVE"', 3)
     assert (element.status, element.access, element.visibility) == ("completed", "public", "public")
-    assert (meta.access, meta.visibility, meta.status.codename) == (2, 3, "completed")
-    assert (element.eli, meta.eli) == ("https://a.example/law", "https://a.example/law")
+    assert element.eli == "https://a.example/law"
     assert _translations(element) == {"title": {"lt": "Aktyvus"}, "description": {"lt": "Galioja"}}
     assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
 
@@ -202,7 +190,7 @@ def test_a_property_enum_is_owned_by_its_property_and_names_no_list():
 
 @pytest.mark.django_db
 def test_render_reads_the_item_content_from_the_item_row():
-    """A change of the item row shows in the document, and the Metadata row is not read for it."""
+    """A change of the item row shows in the document."""
     dataset = _dataset(_name("enum-reader"))
     version = _import(dataset, _csv(_name("enum-reader"), rows=[*_enum("Status", ACTIVE)]))
     edit_element(version, _item_row(version, '"ACTIVE"').uuid, {"title": {"lt": "Pakeistas"}})
@@ -211,10 +199,6 @@ def test_render_reads_the_item_content_from_the_item_row():
 
     [path] = [key for key in doc["enum"] if key.endswith("/Status/'ACTIVE'")]
     assert doc["enum"][path]["given"]["title"] == "Pakeistas"
-    meta = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(EnumItem), metadata_version=version, prepare='"ACTIVE"'
-    )
-    assert meta.title == "Aktyvus"
 
 
 @pytest.mark.django_db
@@ -250,7 +234,7 @@ def test_an_item_that_is_no_longer_in_the_import_is_removed_from_the_draft():
     _import(dataset, _csv(_name("enum-removed"), rows=[*_enum("Status", ACTIVE)]), version)
 
     assert {row.current.prepare for row in _item_rows(version)} == {'"ACTIVE"'}
-    assert Metadata.objects.filter(metadata_version=version, prepare='"INACTIVE"').exists() is False
+    assert EnumItem.objects.filter(metadata_version=version).count() == 1
 
 
 @pytest.mark.django_db
@@ -364,6 +348,11 @@ def test_backfill_gives_the_list_and_item_rows_their_content_and_a_unique_index(
 
     rows = [*_list_rows(version), *_item_rows(version)]
     imported = {row.uuid: content(row) for row in rows}
+    # Before the stop the dataset's row had the header's uuid (D-043), the owner of the dataset's lists (0039).
+    Metadata.objects.filter(content_type=ContentType.objects.get_for_model(dataset), metadata_version=version).update(
+        uuid=_header_uuid(version)
+    )
+    restore_legacy_metadata(version)
     _forget_enums()
 
     backfill.backfill_enums(django_apps, None)
@@ -391,6 +380,7 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
         minor=version.minor,
         patch=version.patch,
     )
+    restore_legacy_metadata(version)
     _copy_legacy_enums(version, second)
     _forget_enums()
 
@@ -410,6 +400,7 @@ def test_backfill_gives_no_row_to_an_enum_whose_owner_has_no_row_in_the_version(
         _csv(_name("enum-orphan"), rows=[*_model("Person", title="A"), _property("size"), *_enum("", SMALL)]),
     )
     VersionElement.objects.filter(version=version, uuid=_property_uuid(version, "size")).delete()
+    restore_legacy_metadata(version)
     _forget_enums()
 
     backfill.backfill_enums(django_apps, None)
@@ -449,8 +440,8 @@ def _enum_property_rows(name: str, *items: dict) -> list[dict]:
 
 
 @pytest.mark.django_db
-def test_enum_item_create_writes_the_list_and_item_rows_beside_the_metadata_row(app: DjangoTestApp):
-    """Guard: the UI add writes the item row and its list row in the draft at the start (D-012)."""
+def test_enum_item_create_writes_the_list_and_item_rows_and_no_metadata_row(app: DjangoTestApp):
+    """Guard: the UI add writes the item row and its list row in the draft, and no `Metadata` row (D-012, D-072)."""
     app.set_user(UserFactory(is_staff=True))
     slug = _name("ui-enum-create")
     dataset = _dataset(slug)
@@ -464,16 +455,14 @@ def test_enum_item_create_writes_the_list_and_item_rows_beside_the_metadata_row(
     form["description"] = "Aprašymas"
     form.submit()
 
-    meta = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(EnumItem), metadata_version=version, prepare='"NEW"'
-    )
-    row = _item_rows(version).get(uuid=meta.uuid)
+    assert not Metadata.objects.filter(content_type=ContentType.objects.get_for_model(EnumItem)).exists()
+    row = _item_row(version, '"NEW"')
     element = row.current
     [list_row] = [r for r in _list_rows(version) if r.uuid == enum_uuid(_property_uuid(version, "kind"), "")]
     assert element.enum_uuid == list_row.uuid
-    assert (element.source, element.prepare) == (meta.source, meta.prepare) == ("NEW", '"NEW"')
-    assert (element.access, meta.access) == ("open", 3)
-    assert element.visibility == "" and element.status == meta.status.codename
+    assert (element.source, element.prepare) == ("NEW", '"NEW"')
+    assert element.access == "open"
+    assert element.visibility == ""
     assert _translations(element) == {"title": {"lt": "Naujas"}, "description": {"lt": "Aprašymas"}}
     assert (row.previous_id, row.kind, row.origin_id) == (None, ChangeKind.MINOR, version.pk)
 
@@ -497,9 +486,7 @@ def test_enum_item_create_is_one_transaction_with_its_element_rows(app: DjangoTe
     with pytest.raises(RuntimeError, match="after the element row"):
         form.submit()
 
-    assert not Metadata.objects.filter(
-        content_type=ContentType.objects.get_for_model(EnumItem), metadata_version=version, prepare='"NEW"'
-    ).exists()
+    assert EnumItem.objects.filter(metadata_version=version).count() == 1  # the item of the import only
     assert _item_rows(version).count() == 1  # the item of the import only
 
 
@@ -526,10 +513,9 @@ def test_enum_item_update_writes_the_item_row_and_forks_only_that_item(app: Djan
     form["title"] = "Pakeistas"
     form.submit()
 
-    meta = Metadata.objects.get(uuid=active, metadata_version=draft)
     row = _item_rows(draft).get(uuid=active)
-    assert _translations(row.current)["title"] == {"lt": "Pakeistas"} == {"lt": meta.title}
-    assert (row.current.prepare, row.current.access) == (meta.prepare, "public")
+    assert _translations(row.current)["title"] == {"lt": "Pakeistas"}
+    assert (row.current.prepare, row.current.access) == ('"ACTIVE"', "public")
     assert row.kind == ChangeKind.PATCH and "title" in row.change
     assert _current_id(draft, _item_type(), active) != before["active"]
     assert _current_id(released, _item_type(), active) == before["active"]

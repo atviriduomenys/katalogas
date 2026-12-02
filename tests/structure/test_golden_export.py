@@ -38,6 +38,8 @@ from tests.structure.helpers import restore_legacy_metadata
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.models import (
     DatasetHeader,
+    Enum,
+    EnumItem,
     Metadata,
     Model,
     Property,
@@ -51,7 +53,6 @@ from vitrina.structure.services import (
     _comments_to_tabular,
     _dataset_header_row,
     _end_marker,
-    _enums_to_tabular,
     _get_access,
     _get_title,
     _get_visibility,
@@ -504,7 +505,7 @@ def _metadata_dataset_to_tabular(
             },
         )
     yield from _prefixes_to_tabular(dataset, separator=separator, version=version)
-    yield from _enums_to_tabular(dataset, separator=separator, version=version)
+    yield from _metadata_enums_to_tabular(dataset, separator=separator, version=version)
     yield from _params_to_tabular(dataset, separator=separator, version=version)
     yield from _metadata_dataset_resources_to_tabular(dataset, version=version, language=language)
     yield from _metadata_models_to_tabular(dataset, separator=separator, version=version, language=language)
@@ -657,7 +658,51 @@ def _metadata_properties_to_tabular(model: Model, version: Version | None = None
             )
 
             yield from _comments_to_tabular(prop)
-            yield from _enums_to_tabular(prop, version=version)
+            yield from _metadata_enums_to_tabular(prop, version=version)
+
+
+def _metadata_enums_to_tabular(obj, separator: bool = False, version: Version | None = None) -> Generator:
+    """The enum rows of `obj` as the oracle read them from the item `Metadata` rows (before 35-1-17 unit 01)."""
+    ct = ContentType.objects.get_for_model(obj)
+    enum_filter = {"content_type": ct, "object_id": obj.pk}
+    metadata_queryset = Metadata.objects.all()
+    enum_item_filter = {}
+
+    if version is not None:
+        enum_filter["metadata_version"] = version
+        metadata_queryset = metadata_queryset.filter(metadata_version=version)
+        enum_item_filter["metadata_version"] = version
+
+    enum_item_queryset = EnumItem.objects.filter(**enum_item_filter).prefetch_related(
+        Prefetch("metadata", queryset=metadata_queryset.order_by("order"))
+    )
+    enums = Enum.objects.filter(**enum_filter).prefetch_related(Prefetch("enumitem_set", queryset=enum_item_queryset))
+    for enum in enums:
+        first = True
+        for item in list(enum.enumitem_set.all()):
+            if meta := item.metadata.first():
+                yield to_row(
+                    DATASET,
+                    {
+                        "id": meta.uuid,
+                        "type": "enum" if first else "",
+                        "ref": enum.name if (first and not isinstance(obj, Property)) else "",
+                        "source": meta.source,
+                        "prepare": spinta_adapter.canonical_expression(meta.prepare),
+                        "level": meta.level_given,
+                        "access": _get_access(meta.access),
+                        "title": meta.title,
+                        "description": meta.description,
+                        "status": _get_title(meta.status),
+                        "visibility": _get_visibility(meta.visibility),
+                        "eli": meta.eli,
+                        "count": meta.count,
+                    },
+                )
+                first = False
+
+    if separator and enums:
+        yield to_row(DATASET, {})
 
 
 def _metadata_prop_ref_to_tabular(prop: Property, meta: Metadata) -> str:
@@ -722,8 +767,12 @@ ORACLE_CASES = {
 
 
 def _drop_model_and_property_metadata() -> None:
-    """The imports with no model or property `Metadata` row, the state after the stop of 35-1-16."""
-    kinds = [ContentType.objects.get_for_model(Model), ContentType.objects.get_for_model(Property)]
+    """The imports with no model, property or enum item `Metadata` row, the state after the stops of 35-1-16 and 35-1-17."""
+    kinds = [
+        ContentType.objects.get_for_model(Model),
+        ContentType.objects.get_for_model(Property),
+        ContentType.objects.get_for_model(EnumItem),
+    ]
     Metadata.objects.filter(content_type__in=kinds).delete()
 
 

@@ -28,6 +28,7 @@ from vitrina.structure.models import (
     DatasetHeader,
     Enum,
     EnumItem,
+    EnumItemElement,
     Metadata,
     Model,
     ModelElement,
@@ -41,7 +42,7 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.datasets import structure as struct
-from vitrina.structure.element_reads import model_average_level
+from vitrina.structure.element_reads import model_average_level, visibility_level
 from vitrina.structure.manifest_build import build_manifest
 from vitrina.structure.services import (
     FrozenVersionError,
@@ -102,6 +103,22 @@ def _model_average(element_uuid: str) -> int | None:
         element_type=ContentType.objects.get_for_model(ModelElement), uuid=element_uuid, current_id__isnull=False
     )
     return model_average_level(row.version, element_uuid)
+
+
+def _enum_item_elements(items) -> list[EnumItemElement]:
+    """The element rows of the legacy enum `items`, in pk order, by each item's element key (D-072)."""
+    element_type = ContentType.objects.get_for_model(EnumItemElement)
+    return [
+        VersionElement.objects.get(
+            version=item.metadata_version, element_type=element_type, uuid=item.element_uuid, current_id__isnull=False
+        ).current
+        for item in items.order_by("pk")
+    ]
+
+
+def _item_values(items, field: str) -> list:
+    """The `field` of the element rows of the legacy enum `items`, in pk order (D-072)."""
+    return [getattr(element, field) for element in _enum_item_elements(items)]
 
 
 def _model_or_property_rows(version, element_model) -> list:
@@ -837,13 +854,13 @@ def test_structure_with_enums(app: DjangoTestApp):
     dataset_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk)
     assert dataset_enum.count() == 1
     assert dataset_enum[0].name == "Size"
-    assert list(dataset_enum[0].enumitem_set.values_list("metadata__prepare", flat=True)) == ["SMALL", "MEDIUM", "BIG"]
+    assert _item_values(dataset_enum[0].enumitem_set, "prepare") == ["SMALL", "MEDIUM", "BIG"]
 
     prop = Property.objects.get(element_uuid="8")
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     assert prop_enum.count() == 1
     assert prop_enum[0].name == ""
-    assert list(prop_enum[0].enumitem_set.values_list("metadata__prepare", flat=True)) == ['"CREATED"', '"MODIFIED"']
+    assert _item_values(prop_enum[0].enumitem_set, "prepare") == ['"CREATED"', '"MODIFIED"']
 
 
 @pytest.mark.django_db
@@ -866,7 +883,7 @@ def test_structure_with_enum_and_null_value(app: DjangoTestApp):
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     assert prop_enum.count() == 1
     assert prop_enum[0].name == ""
-    assert list(prop_enum[0].enumitem_set.values_list("metadata__prepare", flat=True)) == ['"CREATED"', '"null"']
+    assert _item_values(prop_enum[0].enumitem_set, "prepare") == ['"CREATED"', '"null"']
 
 
 @pytest.mark.django_db
@@ -891,7 +908,7 @@ def test_structure_with_two_enums_with_different_source_same_prepare_create_two_
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     assert prop_enum.count() == 1
     assert prop_enum[0].name == ""
-    assert list(prop_enum[0].enumitem_set.values_list("metadata__source", "metadata__prepare")) == [
+    assert list(zip(*[_item_values(prop_enum[0].enumitem_set.all(), f) for f in ("source", "prepare")])) == [
         ("1", "1"),
         ("2", "1"),
     ]
@@ -941,7 +958,7 @@ def test_structure_with_property_enum_ref_value_adds_comment_about_error(app: Dj
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     assert prop_enum.count() == 1
     assert prop_enum[0].name == ""
-    assert list(prop_enum[0].enumitem_set.values_list("metadata__prepare", flat=True)) == ["1", "2"]
+    assert _item_values(prop_enum[0].enumitem_set, "prepare") == ["1", "2"]
     assert list(Comment.objects.filter(type=Comment.STRUCTURE_ERROR).values_list("body", flat=True)) == [
         'Reikšmių sąrašas "SomeName" negali turėti pavadinimo (ref), kai yra deklaruojamas savybės dimensijoje.',
     ]
@@ -1042,19 +1059,19 @@ def test_structure_with_deleted_enums(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 11
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 3
     assert list(Enum.objects.values_list("name", flat=True)) == ["Size", "Deprecated", ""]
-    assert list(EnumItem.objects.filter(enum__name="Size").values_list("metadata__prepare", flat=True)) == [
+    assert _item_values(EnumItem.objects.filter(enum__name="Size"), "prepare") == [
         '"SMALL"',
         '"MEDIUM"',
         '"BIG"',
     ]
-    assert list(EnumItem.objects.filter(enum__name="Deprecated").values_list("metadata__prepare", flat=True)) == [
+    assert _item_values(EnumItem.objects.filter(enum__name="Deprecated"), "prepare") == [
         '"SMALL"',
         '"MEDIUM"',
         '"BIG"',
     ]
-    assert list(EnumItem.objects.filter(enum__name="").values_list("metadata__prepare", flat=True)) == [
+    assert _item_values(EnumItem.objects.filter(enum__name=""), "prepare") == [
         '"CREATED"',
         '"MODIFIED"',
     ]
@@ -1074,13 +1091,13 @@ def test_structure_with_deleted_enums(app: DjangoTestApp):
     )
     structure.file = FilerFileFactory(file=FileField(filename="file.csv", data=new_manifest))
     metadata_version = create_structure_objects(structure, metadata_version)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 6
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 3
     assert list(Enum.objects.values_list("name", flat=True)) == ["Size", ""]
-    assert list(EnumItem.objects.filter(enum__name="Size").values_list("metadata__prepare", flat=True)) == [
+    assert _item_values(EnumItem.objects.filter(enum__name="Size"), "prepare") == [
         '"SMALL"',
         '"BIG"',
     ]
-    assert list(EnumItem.objects.filter(enum__name="").values_list("metadata__prepare", flat=True)) == ['"CREATED"']
+    assert _item_values(EnumItem.objects.filter(enum__name=""), "prepare") == ['"CREATED"']
 
 
 @pytest.mark.django_db
@@ -2999,15 +3016,13 @@ def test_structure_models_props_and_enums_with_visibility_status_eli(app: Django
 
     prop = Property.objects.get(element_uuid="5")
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
-    deprecated_status_id = Status.objects.filter(codename="deprecated").values_list("id", flat=True).first()
 
     assert prop_enum.count() == 1
-    assert list(prop_enum[0].enumitem_set.values_list("metadata__eli", "metadata__visibility", "metadata__status")) == [
-        (
-            "https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.3.1",
-            Metadata.PROTECTED,
-            deprecated_status_id,
-        )
+    assert [
+        (element.eli, element.visibility, element.status)
+        for element in _enum_item_elements(prop_enum[0].enumitem_set.all())
+    ] == [
+        ("https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.3.1", "protected", "deprecated"),
     ]
 
 
@@ -3062,10 +3077,10 @@ def test_structure_with_enum_level_higher_then_property(app: DjangoTestApp):
     property = Property.objects.get(element_uuid="5")
     property_enum = Enum.objects.get(content_type=ContentType.objects.get_for_model(Property), object_id=property.pk)
 
-    enum_item_visibility = property_enum.enumitem_set.values_list("metadata__visibility", flat=True).first()
+    enum_item_visibility = _item_values(property_enum.enumitem_set.all(), "visibility")[0]
 
-    assert enum_item_visibility == property.visibility
-    assert enum_item_visibility == model.visibility
+    assert visibility_level(enum_item_visibility) == property.visibility
+    assert visibility_level(enum_item_visibility) == model.visibility
 
 
 @pytest.mark.django_db
@@ -3094,8 +3109,8 @@ def test_structure_with_enum_level_higher_then_model(app: DjangoTestApp):
     property = Property.objects.get(element_uuid="5")
     property_enum = Enum.objects.get(content_type=ContentType.objects.get_for_model(Property), object_id=property.pk)
 
-    enum_item_visibility = property_enum.enumitem_set.values_list("metadata__visibility", flat=True).first()
-    assert enum_item_visibility == model.visibility
+    enum_item_visibility = _item_values(property_enum.enumitem_set.all(), "visibility")[0]
+    assert visibility_level(enum_item_visibility) == model.visibility
 
 
 @pytest.mark.django_db
@@ -3358,7 +3373,7 @@ def test_structure_boolean_enums(app: DjangoTestApp):
     enum = Enum.objects.first()
     enum_items = enum.enumitem_set.all()
     assert enum_items.count() == 2
-    assert list(enum_items.values_list("metadata__prepare", flat=True)) == ["true", "false"]
+    assert _item_values(enum_items, "prepare") == ["true", "false"]
 
 
 def test_structure_boolean_enums_invalid_source(app: DjangoTestApp):
@@ -3411,7 +3426,7 @@ def test_structure_number_enums(app: DjangoTestApp):
     enum = Enum.objects.first()
     enum_items = enum.enumitem_set.all()
     assert enum_items.count() == 2
-    assert list(enum_items.values_list("metadata__prepare", flat=True)) == ["1.2", "1.4"]
+    assert _item_values(enum_items, "prepare") == ["1.2", "1.4"]
 
 
 @pytest.mark.django_db

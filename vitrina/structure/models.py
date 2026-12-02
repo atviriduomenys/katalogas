@@ -490,8 +490,10 @@ class Enum(models.Model):
         return self.name
 
 
-class EnumItem(models.Model):
+class EnumItem(ElementKeyed, models.Model):
     enum = models.ForeignKey(Enum, models.CASCADE, verbose_name=_("Pasirinkimų sąrašas"), null=True, blank=True)
+    # The uuid of the item's `EnumItemElement` row in `metadata_version` (decided D-072, as `Model.element_uuid`, D-065).
+    element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
     metadata = GenericRelation("Metadata")
     objects = models.Manager()
@@ -502,9 +504,8 @@ class EnumItem(models.Model):
         verbose_name = _("Pasirinkimas")
 
     def __str__(self):
-        if metadata := self.metadata.first():
-            return metadata.prepare
-        return ""
+        element = self._key_element(EnumItemElement)
+        return element.prepare if element else ""
 
 
 class Param(models.Model):

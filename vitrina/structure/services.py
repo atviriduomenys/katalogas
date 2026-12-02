@@ -2609,6 +2609,7 @@ def _create_or_update_metadata(
     order: int = None,
     metadata_version: Version = None,
     metadata_cache: MetadataCache | None = None,
+    element_key: bool = True,
 ) -> Tuple[models.Model, struct.Metadata]:
     if metadata_version is not None:
         _ensure_draft(metadata_version)
@@ -2649,12 +2650,16 @@ def _create_or_update_metadata(
 
         # Don't resolve GenericForeignKey target (would cause extra reads).
         obj.pk = metadata.object_id
+        if element_key and isinstance(obj, (Model, Property)):
+            type(obj).objects.filter(pk=obj.pk).exclude(element_uuid=metadata.uuid).update(element_uuid=metadata.uuid)
     else:
         ct = ContentType.objects.get_for_model(obj)
-        if not obj.pk:
-            obj.save()
         if not obj_meta.id:
             obj_meta.id = uuid.uuid4()
+        if element_key and isinstance(obj, (Model, Property)):
+            obj.element_uuid = _metadata_uuid_key(obj_meta.id)
+        if not obj.pk:
+            obj.save()
 
         metadata = Metadata.objects.create(
             dataset=dataset,
@@ -3462,7 +3467,7 @@ def _link_denorm_props(
         parent = Property.objects.create(model_id=model_pk, given=False, metadata_version=metadata_version)
         implicit[parent_prop] = parent.pk
         meta = struct.Property(id=str(uuid.uuid4()), name=parent_prop)
-        _create_or_update_metadata(dataset, meta, parent, metadata_version=metadata_version)
+        _create_or_update_metadata(dataset, meta, parent, metadata_version=metadata_version, element_key=False)
         if "." in meta.name:
             _link_denorm_props(
                 dataset,

@@ -2198,16 +2198,17 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
         ensure_dataset_header(self.metadata_version)
         distribution = form.cleaned_data.get("distribution")
 
+        self.object.uuid = str(uuid.uuid4())
         model = Model.objects.create(
             dataset=self.dataset,
             is_parameterized=form.cleaned_data.get("is_parameterized", False),
             metadata_version=self.metadata_version,
             distribution=distribution,
+            element_uuid=self.object.uuid,
         )
         self.object.metadata_version = self.metadata_version
         self.object.object = model
         self.object.dataset = self.dataset
-        self.object.uuid = str(uuid.uuid4())
         self.object.version = 1
         self.object.name = get_model_name(self.dataset, self.object.name)
         self.object.level_given = form.cleaned_data.get("level")
@@ -2630,7 +2631,9 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
         # A copy has no legacy model, so the property gets no legacy row (D-044).
         prop = None
         if legacy_model is not None:
-            prop = Property.objects.create(model=legacy_model, metadata_version=self.metadata_version)
+            prop = Property.objects.create(
+                model=legacy_model, metadata_version=self.metadata_version, element_uuid=self.object.uuid
+            )
             self.object.object = prop
         ref_props_text = ""
         if self.object.type == "ref":
@@ -2931,7 +2934,9 @@ class CreateBasePropertyView(PermissionRequiredMixin, View):
         prop = None
         with transaction.atomic():
             if legacy_model is not None:  # a copy has no legacy model, so no legacy row (D-044)
-                prop = Property.objects.create(model=legacy_model, metadata_version=self.metadata_version)
+                prop = Property.objects.create(
+                    model=legacy_model, metadata_version=self.metadata_version, element_uuid=element_uuid
+                )
                 # The legacy row and the element row share the uuid, as the other legacy writes (D-008, D-012).
                 Metadata.objects.create(
                     uuid=element_uuid,

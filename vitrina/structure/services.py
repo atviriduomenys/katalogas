@@ -49,7 +49,7 @@ from vitrina.structure.header import header_index, implied_header
 from vitrina.structure.helpers import get_type_repr, translation_map
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.element_reads import element_of  # noqa: F401 (re-exported)
-from vitrina.structure.element_reads import model_elements, param_line_rows, resource_element
+from vitrina.structure.element_reads import dataset_model_rows, model_elements, param_line_rows, resource_element
 from vitrina.structure.models import (
     Metadata,
     Model,
@@ -1339,18 +1339,16 @@ def _catalogue_patch(header: DatasetHeader | None, dataset: Dataset) -> dict[str
 def ensure_dataset_header(version: Version) -> None:
     """Gives the draft `version` the dataset header from the catalogue, when it has none (spec 6.9, D-043).
 
-    The given cells are empty, and the title and description are the catalogue's. The uuid is the dataset's `Metadata` row
-    in `version` when there is one (the import's id, so an import finds the header), else a new uuid. No-op when the header
-    exists, for example in a draft copied from a released version.
+    The given cells are empty, and the title and description are the catalogue's. The uuid is the header row's of `version`
+    when it has one (the import's id, so an import finds the header), else a new uuid. No-op when the header exists, for
+    example in a draft copied from a released version.
     """
     header_type = ContentType.objects.get_for_model(DatasetHeader)
     if VersionElement.objects.filter(version=version, element_type=header_type, current_id__isnull=False).exists():
         return
     dataset = version.dataset
-    meta = Metadata.objects.filter(
-        content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk, metadata_version=version
-    ).first()
-    uuid_ = meta.uuid if meta else str(uuid.uuid4())
+    header = VersionElement.objects.filter(version=version, element_type=header_type).order_by("pk").first()
+    uuid_ = header.uuid if header else str(uuid.uuid4())
     index = header_index(version, dataset.current_structure_id)
     values = {
         "name": dataset.name,
@@ -1390,6 +1388,15 @@ def sync_draft_headers(dataset: Dataset, dataset_name: str) -> None:
             values["name"] = dataset_name
         if values:
             edit_element(row.version, row.uuid, values)
+
+
+def sync_draft_model_names(dataset: Dataset) -> None:
+    """Writes the model names of `dataset` to the model rows of its drafts, from the dataset's name (D-082).
+
+    A released version keeps its names.
+    """
+    for row in dataset_model_rows(dataset).filter(version__status=VersionStatus.DRAFT):
+        edit_element(row.version, row.uuid, {"name": get_model_name(dataset, row.name.split("/")[-1])})
 
 
 def sync_distribution_element(version: Version, uuid_: str, values: dict) -> None:
@@ -2323,10 +2330,6 @@ def _load_comments(
     loaded_comment_ids = {c.pk for c in loaded_comments if c.pk}
     removed_comment_ids = existing_comment_ids - loaded_comment_ids
     if removed_comment_ids:
-        # The legacy `Metadata` row of a comment went with the comment through `Comment.metadata`, which is gone.
-        Metadata.objects.filter(
-            content_type=ContentType.objects.get_for_model(Comment), object_id__in=removed_comment_ids
-        ).delete()
         Comment.objects.filter(pk__in=removed_comment_ids).delete()
     _remove_comment_rows(metadata_version, parent_uuid, loaded_uuids)
 
@@ -2418,16 +2421,6 @@ def _parse_prepare(prepare: str, meta: struct.Metadata) -> dict:
             if hasattr(meta, "errors"):
                 meta.errors.append(_(f'Klaida skaitant formulę "{prepare}"": {e}'))
     return {}
-
-
-def _mirror_metadata(dataset: Dataset, version: Version, uuid_: str, obj: models.Model) -> Metadata | None:
-    """The `Metadata` row that mirrors the legacy object `obj` of the element `uuid_` (spec 6.9, D-017).
-
-    Its `object_id` is the link to the legacy row, which no element row holds. Read by `_legacy_pk` only.
-    """
-    return Metadata.objects.filter(
-        uuid=uuid_, content_type=ContentType.objects.get_for_model(obj), dataset=dataset, metadata_version=version
-    ).first()
 
 
 def _write_legacy_element(obj_meta: struct.Metadata, obj: models.Model, metadata_version: Version) -> str:
@@ -2614,7 +2607,6 @@ def _release_distributions(dataset: Dataset, version: Version, element_uuids: se
     ):
         distribution.metadata_version = None
         distribution.save(update_fields=["metadata_version"])
-        distribution.metadata.all().delete()
 
 
 def _load_distribution_element(
@@ -2843,15 +2835,12 @@ def _legacy_pk(
     """The legacy pk of the element row `row` (D-022). None when there is none.
 
     A row of `metadata_version` is the import's own handle (`handles`, by element uuid). A row of another version is found
-    by its element key for a model and a property (D-065), and by its `Metadata` mirror (D-017) for the other kinds.
+    by its element key (D-065).
     """
     if row.version_id == metadata_version.pk:
         return handles.get(row.uuid)
-    if obj in (Model, Property):
-        legacy = obj.objects.filter(metadata_version=row.version, element_uuid=row.uuid).first()
-        return legacy.pk if legacy else None
-    mirror = _mirror_metadata(row.version.dataset, row.version, row.uuid, obj)
-    return mirror.object_id if mirror else None
+    legacy = obj.objects.filter(metadata_version=row.version, element_uuid=row.uuid).first()
+    return legacy.pk if legacy else None
 
 
 def _link_base(

@@ -52,10 +52,7 @@ from vitrina.dcat.forms.dataset_forms import (
 from vitrina.identifiers.models import Agency, Identifier
 from vitrina.orgs.models import Organization
 from vitrina.orgs.services import Action, has_perm
-from vitrina.structure.element_reads import dataset_model_rows
-from vitrina.structure.models import Model
-from vitrina.structure.views import _legacy_metadata
-from vitrina.structure.services import create_draft, ensure_dataset_header, get_model_name, sync_draft_headers
+from vitrina.structure.services import create_draft, ensure_dataset_header, sync_draft_headers, sync_draft_model_names
 
 
 DCAT_SUBCLASS_FORM_MAP = {
@@ -531,11 +528,7 @@ class DcatDatasetUpdateView(
         name_changed = not self.object.name or self.object.name != dataset_name
         self.object.name = dataset_name
         if name_changed:
-            # Update model names
-            for row in dataset_model_rows(self.object):
-                if model_meta := _legacy_metadata(row.version, Model, row.uuid):
-                    model_meta.name = get_model_name(self.object, row.name.split("/")[-1])
-                    model_meta.save()
+            sync_draft_model_names(self.object)
 
         create_tasks_and_notify_subscribers_about_dataset_update(self.request, self.object)
         self.object.save()
@@ -604,7 +597,6 @@ class DcatDatasetDeleteView(LoginRequiredMixin, PermissionRequiredMixin, DeleteV
     def form_valid(self, form) -> HttpResponseBase:
         parent = self.object.get_parent()
         subclass_name = self.object.subclass.name
-        self.object.metadata.all().delete()
         self.object.datasetattribution_set.all().delete()
         self.object.dataset_relations.all().delete()
         self.object.qualified_relations.all().delete()

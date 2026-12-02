@@ -92,10 +92,9 @@ from vitrina.datasets.helpers import (
     should_count_download,
 )
 from vitrina.structure import VersionStatus
-from vitrina.structure.views import DatasetStructureMixin, _legacy_metadata
+from vitrina.structure.views import DatasetStructureMixin
 from vitrina.structure.element_reads import (
     current_model_names,
-    dataset_model_rows,
     element_request_uuids,
     model_element,
 )
@@ -166,13 +165,12 @@ from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.statistics.helpers import get_start_date_based_on_frequency
 from vitrina.statistics.models import DatasetStats, ModelDownloadStats
 from vitrina.statistics.views import StatsMixin
-from vitrina.structure.models import Model
 from vitrina.structure.services import (
     create_draft,
     create_structure_objects,
     ensure_dataset_header,
-    get_model_name,
     sync_draft_headers,
+    sync_draft_model_names,
 )
 from vitrina.projects.services import get_projects, get_projects_linkable_to_dataset, can_manage_datasets
 
@@ -1284,6 +1282,7 @@ class DatasetUpdateView(
         return obj
 
     def form_valid(self, form):
+        previous_name = form.initial.get("name")  # form.save() puts the new name on the instance
         self.object: Dataset = form.save(commit=False)
         tags = form.cleaned_data["tags"]
         self.object.tags.set(tags)
@@ -1344,14 +1343,10 @@ class DatasetUpdateView(
         dataset_name = form.cleaned_data.get("name", "") or generate_unique_dataset_name(
             self.object.organization, self.object
         )
-        name_changed = not self.object.name or self.object.name != dataset_name
+        name_changed = not previous_name or previous_name != dataset_name
         self.object.name = dataset_name
         if name_changed:
-            # Update model names
-            for row in dataset_model_rows(self.object):
-                if model_meta := _legacy_metadata(row.version, Model, row.uuid):
-                    model_meta.name = get_model_name(self.object, row.name.split("/")[-1])
-                    model_meta.save()
+            sync_draft_model_names(self.object)
 
         create_tasks_and_notify_subscribers_about_dataset_update(self.request, self.object)
         self.object.save()

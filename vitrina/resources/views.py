@@ -226,15 +226,6 @@ class ResourceUpdateView(LoginRequiredMixin, PermissionRequiredMixin, Translatab
         resource: DatasetDistribution = form.save()
         name = form.cleaned_data.get("name")
 
-        if metadata := resource.metadata.first():
-            metadata.name = name
-            metadata.access = form.cleaned_data.get("access") or None
-            metadata.title = form.cleaned_data.get("title")
-            metadata.description = form.cleaned_data.get("description")
-            metadata.level_given = form.cleaned_data.get("level")
-            metadata.version += 1
-            metadata.save()
-
         access = form.cleaned_data.get("access")
         sync_distribution_element(
             resource.metadata_version,
@@ -298,7 +289,6 @@ class ResourceDeleteView(LoginRequiredMixin, PermissionRequiredMixin, DeleteView
         add_to_revision(resource)
         delete_distribution_element(resource.metadata_version, resource.element_uuid)
         resource.delete()
-        resource.metadata.all().delete()
 
         if not DatasetDistribution.objects.filter(dataset=dataset).exists() and dataset.is_public:
             if dataset.plandataset_set.exists():

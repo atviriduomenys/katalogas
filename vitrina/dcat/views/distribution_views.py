@@ -28,7 +28,7 @@ from vitrina.dcat.view_helpers import (
 from vitrina.dcat.views.dataset_views import _render_dataset_fragment
 from vitrina.resources.view_helpers import get_default_distribution_name
 from vitrina.structure.models import Version
-from vitrina.structure.services import delete_distribution_element
+from vitrina.structure.services import _get_access, delete_distribution_element, sync_distribution_element
 
 
 class DcatDistributionCreateView(LoginRequiredMixin, PermissionRequiredMixin, TranslatableCreateView):
@@ -180,12 +180,17 @@ class DcatDistributionUpdateView(LoginRequiredMixin, PermissionRequiredMixin, Tr
         distribution = form.save(commit=False)  # Skip saving m2m. We will save it manually
         distribution.save()
 
-        if metadata := distribution.metadata.first():
-            metadata.name = form.cleaned_data.get("name")
-            metadata.title = form.cleaned_data.get("title")
-            metadata.description = form.cleaned_data.get("description")
-            metadata.version += 1
-            metadata.save()
+        sync_distribution_element(
+            distribution.metadata_version,
+            distribution.element_uuid,
+            {
+                "name": distribution.name,
+                "access": _get_access(distribution.access) if distribution.access is not None else "",
+                "level_given": distribution.level,
+                "title": distribution.title,
+                "description": distribution.description,
+            },
+        )
 
         if "documentation" in form.changed_data:
             distribution.update_documentation(form.cleaned_data["documentation"])
@@ -281,7 +286,6 @@ class DcatDistributionDeleteView(LoginRequiredMixin, PermissionRequiredMixin, De
     def form_valid(self, form) -> HttpResponseBase:
         dataset = self.object.dataset
         delete_distribution_element(self.object.metadata_version, self.object.element_uuid)
-        self.object.metadata.all().delete()
         self.object.delete()
         messages.success(self.request, _("Pateiktis ištrinta sėkmingai!"))
 

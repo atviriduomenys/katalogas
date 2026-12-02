@@ -635,7 +635,7 @@ class DatasetDistribution(TranslatableModel):
         self.documentation.set(documentations)
 
     def assign_element_to_version(self, metadata_version_id: int) -> str:
-        """Writes the resource row of the draft version and returns its uuid (spec 6.2, D-028). No `Metadata` row."""
+        """Writes the resource row of the draft version and returns its uuid (spec 6.2, D-028)."""
         from vitrina.structure.services import check_distribution_name, write_distribution_element
 
         metadata_version = Version.objects.filter(pk=metadata_version_id).first()
@@ -660,4 +660,3 @@ class DatasetDistribution(TranslatableModel):
             delete_distribution_element(self.metadata_version, self.element_uuid)
             self.metadata_version = None
             self.save()
-            self.metadata.all().delete()

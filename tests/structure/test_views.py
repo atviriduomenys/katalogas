@@ -1633,11 +1633,11 @@ def test_model_create(app: DjangoTestApp):
     assert new_model.base.model == model
     assert new_model.base.property_list.count() == 1
     assert new_model.base.property_list.first().property == prop
-    assert new_model.base.metadata.first().level == 5
-    assert new_model.base.metadata.first().level_given == 4
-    assert new_model.base.metadata.first().name == "test/dataset/TestModel"
-    assert new_model.base.metadata.first().ref == "prop"
-    assert new_model.base.metadata.first().metadata_version == version
+    assert new_model.base.metadata.count() == 0  # no `Metadata` row for a base (35-1-17 unit 03)
+    base_row = VersionElement.objects.get(version=version, uuid=new_model.base.element_uuid, current_id__isnull=False)
+    assert base_row.current.name == "test/dataset/TestModel"
+    assert base_row.current.level_given == 4
+    assert base_row.current.ref == "prop"
 
     assert Version.objects.get_for_object(new_model).count() == 1
     version = Version.objects.get_for_object(new_model).select_related("revision").first()
@@ -1683,8 +1683,10 @@ def test_model_update(app: DjangoTestApp):
     assert element.prepare == "sort(prop1)"
 
     assert model.base.model == base_model
-    assert model.base.metadata.first().name == "test/dataset/BaseModel"
-    assert model.base.metadata.first().ref == ""
+    assert model.base.metadata.count() == 0  # no `Metadata` row for a base (35-1-17 unit 03)
+    base_row = VersionElement.objects.get(version=version, uuid=model.base.element_uuid, current_id__isnull=False)
+    assert base_row.current.name == "test/dataset/BaseModel"
+    assert base_row.current.ref == ""
 
     assert Version.objects.get_for_object(model).count() == 1
     version = Version.objects.get_for_object(model).select_related("revision").first()

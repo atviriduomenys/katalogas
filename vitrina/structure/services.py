@@ -2553,7 +2553,8 @@ def _changed_from(row: VersionElement) -> bool:
 
 
 def _write_legacy_element(obj_meta: struct.Metadata, obj: models.Model, metadata_version: Version) -> str:
-    """Writes the legacy `Model`, `Property`, `EnumItem` or `ParamItem` row `obj` of the import, with no `Metadata` row (spec 6.9, D-065, D-066, D-072, D-073).
+    """Writes the legacy `Model`, `Property`, `EnumItem`, `ParamItem` or `Base` row `obj` of the import, with no `Metadata`
+    row (spec 6.9, D-065, D-066, D-072, D-073, D-074).
 
     The row is the one of `metadata_version` with the element key of `obj_meta` (`element_uuid`); a new row takes the key.
     Returns the element uuid.
@@ -3099,10 +3100,8 @@ def _link_base(
                     model_id=_legacy_pk(base_row, metadata_version, legacy_models, Model),
                     metadata_version=metadata_version,
                 )
-                base, metadata = _create_or_update_metadata(
-                    dataset, meta, base, metadata_version=metadata_version, metadata_cache=metadata_cache
-                )
-                element_uuid = _load_base_element(metadata_version, meta, metadata.uuid, model_uuid, index)
+                key = _write_legacy_element(meta, base, metadata_version)
+                element_uuid = _load_base_element(metadata_version, meta, key, model_uuid, index)
                 _load_comments(
                     dataset,
                     meta.comments,
@@ -3803,7 +3802,7 @@ def _dependent_models_to_tabular(dependent_models: list, language: str | None = 
                     yield from _end_marker("base")
                 if model.base:
                     base_version = model.metadata_version or model.base.metadata_version
-                    yield from _base_to_tabular(model.base, version=base_version)
+                    yield from _base_to_tabular(model.base, version=base_version, model_uuid=model_entry["row"].uuid)
                 current_base_key = next_base_key
             yield _model_to_row(dataset, element, element.ref or "")
             yield from _yield_pk_properties(model_entry["row"].uuid, element.ref, model.metadata_version)
@@ -3842,7 +3841,7 @@ def _models_to_tabular(
 
         model_base = model.base if model is not None else None
         if model_base and not base:
-            yield from _base_to_tabular(model_base, version=version)
+            yield from _base_to_tabular(model_base, version=version, model_uuid=row.uuid)
             base = model_base
         elif not model_base and base:
             yield from _end_marker("base")
@@ -3870,7 +3869,7 @@ def _resource_models_to_tabular(
         model = _legacy_row(Model, version, row.uuid)
         model_base = model.base if model is not None else None
         if model_base and not base:
-            yield from _base_to_tabular(model_base, version=version)
+            yield from _base_to_tabular(model_base, version=version, model_uuid=row.uuid)
             base = model_base
         elif not model_base and base:
             yield from _end_marker("base")
@@ -4169,20 +4168,23 @@ def _comments_to_tabular(obj: models.Model) -> Generator:
         first = False
 
 
-def _base_to_tabular(base: Base, version: Version | None = None) -> Generator:
-    meta_query = base.metadata.all()
-    if version is not None:
-        meta_query = meta_query.filter(metadata_version=version)
-    if meta := meta_query.first():
+def _base_to_tabular(base: Base, version: Version, model_uuid: str) -> Generator:
+    """The base row of the model `model_uuid` in `version`, then the comments of its legacy base (spec 6.9, D-074).
+
+    The row is the model's own, so a legacy base shared by two models gives each its line, with no read of the key.
+    """
+    for row in _current_rows(version, BaseElement, BaseElement.objects.filter(model_uuid=model_uuid)):
+        element = row.current
         yield to_row(
             DATASET,
             {
-                "id": meta.uuid,
-                "base": _to_relative_model_name(meta.name, meta.dataset),
-                "ref": meta.ref,
+                "id": row.uuid,
+                "base": _to_relative_model_name(element.name, version.dataset),
+                "ref": element.ref,
             },
         )
         yield from _comments_to_tabular(base)
+        return
 
 
 def _to_relative_model_name(name: str, dataset: Dataset) -> str:

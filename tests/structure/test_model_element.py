@@ -648,6 +648,6 @@ def test_renaming_a_base_renames_the_base_row_and_the_reference_of_a_draft_with_
 
     [base] = _current_of(version, BaseElement)
     [ref] = _current_of(version, PropertyElement, "rf1")
-    legacy_base = Metadata.objects.get(content_type=ContentType.objects.get_for_model(Base), metadata_version=version)
-    assert base.name == legacy_base.name == f"{slug}/TBaseR"
+    legacy_base = Base.objects.get(metadata_version=version)
+    assert base.name == str(legacy_base) == f"{slug}/TBaseR"
     assert ref.ref == f"{slug}/TBaseR"

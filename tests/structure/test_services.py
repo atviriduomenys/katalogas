@@ -334,7 +334,7 @@ def test_structure_with_base_model(app: DjangoTestApp):
     assert models.count() == 2
     assert Base.objects.count() == 1
     assert models.filter(base__isnull=False).count() == 1
-    assert models.filter(base__isnull=False)[0].base.metadata.first().name == "datasets/gov/ivpk/adp/Base"
+    assert str(models.filter(base__isnull=False)[0].base) == "datasets/gov/ivpk/adp/Base"
 
 
 @pytest.mark.django_db
@@ -387,7 +387,7 @@ def test_structure_with_base_model_two_manifests(app: DjangoTestApp):
     assert models.count() == 2
     assert Base.objects.count() == 1
     assert models.filter(base__isnull=False).count() == 1
-    assert models.filter(base__isnull=False)[0].base.metadata.first().name == "datasets/gov/rc/ar/apskritis/Apskritis"
+    assert str(models.filter(base__isnull=False)[0].base) == "datasets/gov/rc/ar/apskritis/Apskritis"
 
 
 @pytest.mark.django_db
@@ -1620,9 +1620,9 @@ def test_structure_with_deleted_base(app: DjangoTestApp):
     structure.dataset.save()
     version = create_structure_objects(structure)
     assert Base.objects.count() == 1
-    assert Base.objects.get(metadata__uuid="3").model == Model.objects.get(element_uuid="2")
-    assert Model.objects.get(element_uuid="4").base == Base.objects.get(metadata__uuid="3")
-    assert Model.objects.get(element_uuid="5").base == Base.objects.get(metadata__uuid="3")
+    assert Base.objects.get(element_uuid="3").model == Model.objects.get(element_uuid="2")
+    assert Model.objects.get(element_uuid="4").base == Base.objects.get(element_uuid="3")
+    assert Model.objects.get(element_uuid="5").base == Base.objects.get(element_uuid="3")
 
     new_manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -3151,6 +3151,12 @@ def test_structure_with_origin_source_type_headers(app: DjangoTestApp):
     assert Comment.objects.filter(type=Comment.STRUCTURE_ERROR).count() == 0
 
 
+def _base_named(name: str) -> Base:
+    """The legacy base whose element name is `name` (spec 6.9, D-074)."""
+    [base] = [base for base in Base.objects.all() if str(base) == name]
+    return base
+
+
 class TestStructureBaseModels:
     @pytest.mark.django_db
     def test_structure_base_and_model_defined_in_file(self, app: DjangoTestApp):
@@ -3177,7 +3183,7 @@ class TestStructureBaseModels:
         create_structure_objects(structure)
 
         assert Base.objects.count() == 1
-        base_object = Base.objects.get(metadata__name="dataset/gov/test/example/Animal")
+        base_object = _base_named("dataset/gov/test/example/Animal")
         assert Base.objects.first().model.name == "Animal"
         assert Model.objects.count() == 2
         assert _model_named("dataset/gov/test/example/Animal")
@@ -3234,7 +3240,7 @@ class TestStructureBaseModels:
         dog_model = _model_named("dataset/org/test/example2/Dog")
 
         assert Base.objects.count() == 1
-        base_object = Base.objects.get(metadata__name="dataset/gov/test/example/Animal")
+        base_object = _base_named("dataset/gov/test/example/Animal")
 
         assert base_object.model == animal_model
         assert dog_model.base == base_object

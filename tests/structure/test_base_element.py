@@ -80,10 +80,6 @@ def _base_of(version: Version, model_uuid: str) -> VersionElement:
     return row
 
 
-def _legacy_base(version: Version) -> Metadata:
-    return Metadata.objects.get(content_type=ContentType.objects.get_for_model(Base), metadata_version=version)
-
-
 def _translations(element: BaseElement) -> dict[str, dict[str, str]]:
     rows = element.translations.all()
     return {
@@ -105,19 +101,16 @@ def _released(version: Version) -> Version:
 
 
 @pytest.mark.django_db
-def test_import_writes_one_metadata_row_and_one_base_row_with_the_same_content():
+def test_import_writes_one_base_row_with_the_content_and_the_legacy_key():
     dataset = _dataset(_name("base-dual"))
     version = _import(dataset, _csv(_name("base-dual"), rows=[*_model("Person"), *_child("Child")]))
 
-    meta = _legacy_base(version)
     [row] = _rows(version)
     element = row.current
-    assert element.uuid == meta.uuid == row.uuid
-    assert (element.name, element.ref, element.uri) == (meta.name, meta.ref, meta.uri)
-    assert (element.name, element.ref, element.uri) == (f"{_name('base-dual')}/Person", "id", "http://example.com/base")
-    assert (element.level_given, meta.level_given) == (2, 2)
-    assert (element.access, meta.access) == ("public", 2)
-    assert (element.source, meta.source, element.prepare) == ("src", "src", "")
+    assert element.name == f"{_name('base-dual')}/Person"
+    assert _ui_model(version, "Child").base.element_uuid == row.uuid
+    assert (element.ref, element.uri, element.source, element.prepare) == ("id", "http://example.com/base", "src", "")
+    assert (element.level_given, element.access) == (2, "public")
     assert _translations(element) == {"title": {"lt": "Bazė"}, "description": {"lt": "Aprašymas"}}
     assert element.model_uuid == _model_uuid(version, _name("base-dual"), "Child")
     assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
@@ -145,7 +138,7 @@ def test_models_after_one_base_row_share_the_base_and_each_owns_a_base_row():
         _csv(_name("base-shared"), rows=[*_model("Person"), *_child("First"), *_model("Second")]),
     )
 
-    legacy_uuid = _legacy_base(version).uuid
+    legacy_uuid = _ui_model(version, "First").base.element_uuid
     holder = _rows(version).get(uuid=legacy_uuid)
     assert holder.current.model_uuid == _model_uuid(version, _name("base-shared"), "First")
     other = _base_of(version, _model_uuid(version, _name("base-shared"), "Second"))
@@ -225,7 +218,7 @@ def test_render_reads_the_base_from_the_base_row():
     [path] = [key for key in doc["base"] if key.endswith("/Person")]
     assert doc["base"][path]["given"] == {"id": row.uuid, "ref": "code"}
     assert doc["model"][f"{_name('base-reader')}/Child"]["base"] == path
-    assert _legacy_base(version).ref == "id"
+    assert not _base_metadata(version).exists()
 
 
 @pytest.mark.django_db
@@ -285,7 +278,7 @@ def test_backfill_gives_the_base_of_each_model_sharing_it_its_own_row():
     version = _import(
         dataset, _csv(_name("base-backfill-shared"), rows=[*_model("Person"), *_child("First"), *_model("Second")])
     )
-    legacy_uuid = _legacy_base(version).uuid
+    legacy_uuid = _ui_model(version, "First").base.element_uuid
     restore_legacy_metadata(version)
     _forget_bases()
 
@@ -430,16 +423,12 @@ def test_model_create_with_a_base_writes_the_base_row_with_the_model_uuid(app: D
     form["base_ref"].force_value([id_prop.pk])
     form.submit()
 
-    legacy_base = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(Base),
-        metadata_version=version,
-        object_id=_ui_model(version, "Child").base.pk,
-    )
-    [row] = [row for row in _rows(version) if row.uuid == legacy_base.uuid]
+    legacy_base = _ui_model(version, "Child").base
+    [row] = [row for row in _rows(version) if row.uuid == legacy_base.element_uuid]
     assert row.current.model_uuid == _child_uuid(version, "Child")
     assert row.current.name == f"{slug}/Person"
     assert row.current.level_given == 4
-    assert row.current.ref == legacy_base.ref == "id"
+    assert row.current.ref == "id"
 
 
 @pytest.mark.django_db
@@ -459,12 +448,8 @@ def test_model_update_that_changes_the_base_moves_the_base_row(app: DjangoTestAp
 
     [row] = [row for row in _rows(version) if row.current.model_uuid == _child_uuid(version, "Child")]
     assert row.current.name == f"{slug}/Place"
-    legacy_base = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(Base),
-        metadata_version=version,
-        object_id=_ui_model(version, "Child").base.pk,
-    )
-    assert row.uuid == legacy_base.uuid
+    legacy_base = _ui_model(version, "Child").base
+    assert row.uuid == legacy_base.element_uuid
 
 
 @pytest.mark.django_db

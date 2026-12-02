@@ -37,6 +37,7 @@ from vitrina.structure import spinta as spinta_adapter
 from tests.structure.helpers import restore_legacy_metadata
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.models import (
+    Base,
     DatasetHeader,
     Enum,
     EnumItem,
@@ -457,7 +458,7 @@ def _metadata_dependent_models_to_tabular(dependent_models: list, language: str 
                     yield from _end_marker("base")
                 if model.base:
                     base_version = model.metadata_version or model.base.metadata_version
-                    yield from _base_to_tabular(model.base, version=base_version)
+                    yield from _base_to_tabular(model.base, version=base_version, model_uuid=model.element_uuid)
                 current_base_key = next_base_key
             yield to_row(
                 DATASET,
@@ -582,7 +583,7 @@ def _metadata_models_to_tabular(
             resource = model.distribution
 
         if model.base and not base:
-            yield from _base_to_tabular(model.base, version=version)
+            yield from _base_to_tabular(model.base, version=version, model_uuid=model.element_uuid)
             base = model.base
         elif not model.base and base:
             yield from _end_marker("base")
@@ -813,12 +814,14 @@ ORACLE_CASES = {
 
 
 def _drop_model_and_property_metadata() -> None:
-    """The imports with no model, property or enum item `Metadata` row, the state after the stops of 35-1-16 and 35-1-17."""
+    """The imports with no model, property, enum item, param item or base `Metadata` row, the state after the stops of 35-1-16
+    and 35-1-17."""
     kinds = [
         ContentType.objects.get_for_model(Model),
         ContentType.objects.get_for_model(Property),
         ContentType.objects.get_for_model(EnumItem),
         ContentType.objects.get_for_model(ParamItem),
+        ContentType.objects.get_for_model(Base),
     ]
     Metadata.objects.filter(content_type__in=kinds).delete()
 

@@ -140,33 +140,6 @@ class Metadata(models.Model):
         return ""
 
 
-class Base(models.Model):
-    model = models.ForeignKey(
-        "Model",
-        models.CASCADE,
-        verbose_name=_("Paveldimas modelis"),
-        related_name="ref_model_base",
-        null=True,
-        blank=True,
-    )
-
-    metadata = GenericRelation("Metadata")
-    property_list = GenericRelation("PropertyList")
-    objects = models.Manager()
-    metadata_version = models.ForeignKey(
-        "Version", models.SET_NULL, verbose_name=_("Versija"), null=True, blank=True, related_name="bases"
-    )
-
-    class Meta:
-        db_table = "base"
-        verbose_name = _("Bazė")
-
-    def __str__(self):
-        if metadata := self.metadata.first():
-            return metadata.name
-        return ""
-
-
 class ElementKeyed:
     """The reads of a legacy `Model` or `Property` through its element key `(metadata_version, element_uuid)` (D-065)."""
 
@@ -188,6 +161,34 @@ class ElementKeyed:
 
         element = self._key_element(element_type)
         return translated(element, field_name) if element else ""
+
+
+class Base(ElementKeyed, models.Model):
+    model = models.ForeignKey(
+        "Model",
+        models.CASCADE,
+        verbose_name=_("Paveldimas modelis"),
+        related_name="ref_model_base",
+        null=True,
+        blank=True,
+    )
+    # The uuid of the item's `BaseElement` row in `metadata_version` (decided D-074, as `EnumItem`, D-072).
+    element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
+
+    metadata = GenericRelation("Metadata")
+    property_list = GenericRelation("PropertyList")
+    objects = models.Manager()
+    metadata_version = models.ForeignKey(
+        "Version", models.SET_NULL, verbose_name=_("Versija"), null=True, blank=True, related_name="bases"
+    )
+
+    class Meta:
+        db_table = "base"
+        verbose_name = _("Bazė")
+
+    def __str__(self):
+        element = self._key_element(BaseElement)
+        return element.name if element else ""
 
 
 class Model(ElementKeyed, models.Model):

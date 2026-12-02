@@ -6160,3 +6160,184 @@ def test_legacy_object_does_not_read_a_metadata_row_of_the_element():
     )
 
     assert _legacy_object(version, Model, "m-1") is None
+
+
+# Task 53: the forms show given values only, and saving stores what the form holds (spec 5.9).
+
+
+@pytest.mark.django_db
+def test_model_update_saving_an_empty_title_stores_no_value_so_the_implied_title_shows_again(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", title="Asmuo", implied={"title": "Derived"})
+    add_property(version, "p-1", "m-1", "id", access="public")
+    form = app.get(reverse("model-update", args=[version.dataset.pk, version.pk, "Person"])).forms["model-form"]
+    form["title"] = ""
+
+    assert form.submit().status_code == 302
+
+    element = VersionElement.objects.get(version=version, uuid="m-1").current
+    assert not element.safe_translation_getter("title", any_language=False)
+    shown = app.get(_model_page(version)).context["model"].shown_title
+    assert (shown.value, shown.mark) == ("Derived", "derived")
+
+
+@pytest.mark.django_db
+def test_model_update_saving_a_typed_title_equal_to_the_implied_one_stores_it_as_given(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", title="Asmuo", implied={"title": "Derived"})
+    add_property(version, "p-1", "m-1", "id", access="public")
+    form = app.get(reverse("model-update", args=[version.dataset.pk, version.pk, "Person"])).forms["model-form"]
+    form["title"] = "Derived"
+    form["level"] = "2"
+
+    assert form.submit().status_code == 302
+
+    element = VersionElement.objects.get(version=version, uuid="m-1").current
+    assert element.safe_translation_getter("title", any_language=False) == "Derived"
+    assert element.level_given == 2
+    shown = app.get(_model_page(version)).context["model"].shown_title
+    assert (shown.value, shown.mark) == ("Derived", None)
+
+
+@pytest.mark.django_db
+def test_property_update_saving_an_empty_access_stores_no_value_and_a_typed_one_equal_to_implied_is_given(
+    app: DjangoTestApp,
+):
+    app.set_user(UserFactory(is_staff=True))
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "kind", access="", type="string")
+    VersionElement.objects.filter(uuid="p-1").update(implied={"access": "public"})
+    update_url = reverse("property-update", args=[version.dataset.pk, version.pk, "Person", "kind"])
+    page_url = reverse(
+        "property-structure",
+        kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "kind"},
+    )
+
+    form = app.get(update_url).forms["property-form"]
+    assert form["access"].value in (None, "")
+    assert form.submit().status_code == 302
+    assert not VersionElement.objects.get(version=version, uuid="p-1").current.access
+    shown = app.get(page_url).context["prop"].shown_access
+    assert (shown.value, shown.mark) == (2, "derived")
+
+    form = app.get(update_url).forms["property-form"]
+    form["access"] = "2"
+    assert form.submit().status_code == 302
+    assert VersionElement.objects.get(version=version, uuid="p-1").current.access == "public"
+    assert app.get(page_url).context["prop"].shown_access.mark is None
+
+
+def _row_of(resp, href: str):
+    """The row (its `columns` block) of the model page whose property link is `href` (not the side menu's)."""
+    link = next(a for a in resp.html.find_all("a", href=href) if a.find_parent("div", class_="is-7"))
+    return link.find_parent("div", class_="columns")
+
+
+@pytest.mark.django_db
+def test_model_structure_marks_an_implied_eli_of_the_model_as_derived(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", implied={"eli": "https://a.example/law"})
+    add_property(version, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(_model_page(version))
+    link = resp.html.find("a", href="https://a.example/law")
+    assert link.find_next_sibling("span").get_text(strip=True) == "Apskaičiuota"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "implied",
+    [{"visibility": "public"}, {"status": "develop"}, {"eli": "https://a.example/prop"}],
+    ids=["visibility", "status", "eli"],
+)
+def test_model_structure_marks_an_implied_value_of_a_property_row_as_derived(app: DjangoTestApp, implied):
+    StatusFactory(codename="develop")
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    VersionElement.objects.filter(uuid="p-1").update(implied=implied)
+    url = reverse(
+        "property-structure",
+        kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "id"},
+    )
+
+    row = _row_of(app.get(_model_page(version)), url)
+
+    assert "Apskaičiuota" in row.get_text(" ", strip=True)
+
+
+@pytest.mark.django_db
+def test_model_structure_marks_a_title_inherited_from_the_base_property_with_its_base_model(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id", access="public", title="Asmuo id")
+    add_model(version, "m-2", "x/Child")
+    add_property(version, "p-2", "m-2", "id", access="public")
+    VersionElement.objects.filter(uuid="p-2").update(implied={"title": "Asmuo id"})
+    base = BaseElement.objects.create(uuid="b-1", name="x/Person", model_uuid="m-2")
+    add_element(version, base, "b-1", parent_uuid="m-2")
+
+    resp = app.get(
+        reverse("model-structure", kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Child"})
+    )
+
+    [title] = [p for p in resp.html.find_all("p", class_="ml-4") if p.get_text(strip=True).startswith("Asmuo id")]
+    assert "Paveldėta iš bazinio modelio" in title.get_text(" ", strip=True)
+    assert title.find("a", href=_model_page(version)) is not None
+
+
+@pytest.mark.django_db
+def test_property_structure_marks_an_implied_eli_as_derived(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    VersionElement.objects.filter(uuid="p-1").update(implied={"eli": "https://a.example/prop"})
+
+    resp = app.get(
+        reverse(
+            "property-structure",
+            kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "id"},
+        )
+    )
+
+    link = resp.html.find("a", href="https://a.example/prop")
+    assert link.find_next_sibling("span").get_text(strip=True) == "Apskaičiuota"
+
+
+def _mark_after(text: str) -> str:
+    """The mark that follows the text node or tag `text`, as a page shows it (5.9)."""
+    return text.find_next_sibling("span").get_text(strip=True)
+
+
+@pytest.mark.django_db
+def test_dataset_structure_lists_the_implied_title_uri_visibility_and_eli_of_a_model_with_their_marks(
+    app: DjangoTestApp,
+):
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    add_model(
+        version,
+        "m-1",
+        "x/Person",
+        implied={
+            "title": "Derived title",
+            "eli": "https://a.example/law",
+            "visibility": "public",
+            "uri": {"concept": "dct:Person", "object": "http://x.example/P"},
+        },
+    )
+    add_property(version, "p-1", "m-1", "id", access="public")
+
+    resp = app.get(reverse("dataset-structure", args=[dataset.pk, version.pk]))
+
+    eli = resp.html.find("a", href="https://a.example/law")
+    assert _mark_after(eli) == "Apskaičiuota"
+    uri = resp.html.find(string=re.compile("dct:Person")).find_parent("span")
+    assert uri.get_text(" ", strip=True).endswith("Apskaičiuota")
+    visibility = resp.html.find(string="EU").find_parent("span", class_="tag")
+    assert _mark_after(visibility) == "Apskaičiuota"
+    title = resp.html.find(string=re.compile("Derived title")).find_parent("small")
+    assert title.get_text(" ", strip=True).endswith("Apskaičiuota")

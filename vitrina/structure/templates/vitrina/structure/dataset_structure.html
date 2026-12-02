@@ -122,29 +122,29 @@
     {% for model in models %}
         <div class="columns no-margin-bottom">
                 <div class="column is-6">
-                    {% if model.visibility is not None %}
-                        {% if model.visibility == 0 %}
+                    {% with visibility=model.shown_visibility %}{% if visibility.value is not None %}
+                        {% if visibility.value == 0 %}
                             <span class="mr-1 tag is-light is-light is-rounded">
                                 <span class="icon is-small has-tooltip-right has-text-grey"
                                         data-tooltip="{% translate 'Metaduomenys nepublikuojami' %}">
                                     <i class="fas fa-eye-slash"></i>
                                 </span>
                             </span>
-                        {% elif model.visibility == 1 %}
+                        {% elif visibility.value == 1 %}
                             <span class="mr-1 tag is-warning is-light is-rounded">
                                 <span class="icon is-small has-tooltip-right"
                                         data-tooltip="{% translate 'Naudojamas informacinės sistemos (IS) lygmeniu' %}">
                                     <strong class="has-text-warning-dark">IS</strong>
                                 </span>
                             </span>
-                        {% elif model.visibility == 2 %}
+                        {% elif visibility.value == 2 %}
                             <span class="mr-1 tag is-success has-tooltip-right is-light is-rounded"
                                     data-tooltip="{% translate 'Naudojamas LT lygmeniu' %}">
                                 <span class="icon is-small">
                                     <strong class="has-text-success-dark">LT</strong>
                                 </span>
                             </span>
-                        {% elif model.visibility == 3 %}
+                        {% elif visibility.value == 3 %}
                             <span class="mr-1 tag is-info has-tooltip-right is-light is-rounded"
                                     data-tooltip="{% translate 'Naudojamas EU lygmeniu' %}">
                                 <span class="icon is-small has-tooltip-right has-tooltip-multiline is-info">
@@ -152,7 +152,9 @@
                                 </span>
                             </span>
                         {% endif %}
-                    {% endif %}
+                    {% include "vitrina/structure/mark.html" with shown=visibility %}
+                    {% endif %}{% endwith %}
+
                     <span class="pr-3 is-family-monospace" >
                         <a id="{{ model.name }}_link_id" href="{{ model.get_absolute_url }}">{{ model.name }}</a>
                     </span>
@@ -162,56 +164,66 @@
                             <a href="{{ model.base_url }}">{{ model.base_name }}</a>
                         </span>
                     {% endif %}
-                    {% if model.uri %}
+                    {% with uri=model.shown_uri %}
+                    {% if uri.value %}
                         <span class="pr-3">
                             uri:
-                            {% if model.uri_link %}
-                                <a href="{{ model.uri_link }}">{{ model.uri }}</a>
+                            {% if uri.link %}
+                                <a href="{{ uri.link }}">{{ uri.value }}</a>
                             {% else %}
-                                {{ model.uri }}
+                                {{ uri.value }}
                             {% endif %}
+                            {% include "vitrina/structure/mark.html" with shown=uri %}
                         </span>
                     {% endif %}
+                    {% endwith %}
 
                     {% if model.access_display %}
                         <span class="mr-3 tag is-info is-light">{{ model.access_display }}</span>
                     {% endif %}
                     <br/>
                     <small class="ml-4">
-                        {% if model.title %}
-                            {{ model.title }}
+                        {% with title=model.shown_title %}
+                        {% if title.value %}
+                            {{ title.value }}
+                            {% include "vitrina/structure/mark.html" with shown=title %}
                         {% else %}
-                            {{ model.description|default:""|truncatewords:8 }}
+                            {% with description=model.shown_description %}
+                            {{ description.value|default:""|truncatewords:8 }}
+                            {% include "vitrina/structure/mark.html" with shown=description %}
+                            {% endwith %}
                         {% endif %}
+                        {% endwith %}
                     </small>
                 </div>
                 <div class="column is-2">
-                    {% if model.status_codename %}
-                        {% if model.status_codename == "develop" %}
+                    {% with status=model.shown_status %}{% if status.value.codename %}
+                        {% if status.value.codename == "develop" %}
                             <span class="tag has-tooltip u-status-develop"
                                     data-tooltip="{% translate 'Būsena' %}">
-                                {{ model.status_name }}
+                                {{ status.value.name }}
                             </span>
-                        {% elif model.status_codename == "completed" %}
+                        {% elif status.value.codename == "completed" %}
                             <span class="tag has-tooltip is-success is-light"
                                 data-tooltip="{% translate 'Būsena' %}">
-                                {{ model.status_name }}
+                                {{ status.value.name }}
                             </span>
-                        {% elif model.status_codename == "discont" %}
+                        {% elif status.value.codename == "discont" %}
                             <span class="tag has-tooltip u-status-discont"
                                     data-tooltip="{% translate 'Būsena' %}">
-                                {{ model.status_name }}
+                                {{ status.value.name }}
                             </span>
-                        {% elif model.status_codename == "deprecated" %}
+                        {% elif status.value.codename == "deprecated" %}
                             <span class="tag has-tooltip is-warning is-light"
-                            data-tooltip="{% translate 'Būsena' %}">{{ model.status_name }}</span>
-                        {% elif model.status_codename == "withdrawn" %}
+                            data-tooltip="{% translate 'Būsena' %}">{{ status.value.name }}</span>
+                        {% elif status.value.codename == "withdrawn" %}
                             <span class="tag has-tooltip is-danger is-light"
                             data-tooltip="{% translate 'Būsena' %}">
-                                {{ model.status_name }}
+                                {{ status.value.name }}
                             </span>
                         {% endif %}
-                    {% endif %}
+                    {% include "vitrina/structure/mark.html" with shown=status %}
+                    {% endif %}{% endwith %}
                 </div>
                 <div class="column is-1">
                     {% if model.level_given or model.level_implied %}
@@ -222,8 +234,9 @@
                     {% endif %}
                 </div>
                 <div class="column is-1">
-                    {% if model.eli %}
-                        <a href="{{ model.eli }}"
+                    {% with eli=model.shown_eli %}
+                    {% if eli.value %}
+                        <a href="{{ eli.value }}"
                             class="tag is-white has-tooltip"
                             data-tooltip="{% translate 'ELI nuoroda' %}"
                             target="_blank" rel="noopener noreferrer">
@@ -232,7 +245,9 @@
                             <span>ELI</span>
                             </span>
                         </a>
+                        {% include "vitrina/structure/mark.html" with shown=eli %}
                     {% endif %}
+                    {% endwith %}
                 </div>
                 <div class="column is-1">
                 </div>

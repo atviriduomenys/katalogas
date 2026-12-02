@@ -15,7 +15,7 @@ from vitrina.structure.factories import (
 from tests.structure.helpers import add_distribution_element, add_header_element
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_base_element import BASE as BASE_CELLS
-from tests.structure.test_element_rows import add_model, add_property
+from tests.structure.test_element_rows import add_element, add_model, add_property
 from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_param_element import _resource_with_param
@@ -34,6 +34,7 @@ from vitrina.structure.models import (
     Metadata,
     Model,
     ModelElement,
+    ModelScopeElement,
     ParamElement,
     ParamItemElement,
     Prefix,
@@ -702,3 +703,33 @@ class TestChoiceFieldsTakeTheElementUuid:
 
         refused = _property_form(version, _model_uuid(version), data={**data, "ref": str(legacy_pk)})
         assert "ref" in refused.errors
+
+
+class TestRequiredFieldsAreNotFilledByImpliedValues:
+    """A required field must be given: an implied value does not satisfy it (spec 5.9, task 53)."""
+
+    def test_a_required_property_type_with_only_an_implied_type_fails_validation(self):
+        version = _property_import("prop-required-implied")
+        prop_uuid = _uuid_of(version, PropertyElement, name="size")
+        VersionElement.objects.filter(version=version, uuid=prop_uuid).update(implied={"type": "string"})
+        data = {"name": "size", "type": "", "visibility": "None", "ref_props": []}
+
+        form = _property_form(version, _model_uuid(version), prop_uuid, data=data)
+
+        assert not form.is_valid()
+        assert "type" in form.errors
+
+    def test_a_required_scope_prepare_with_only_an_implied_prepare_fails_validation(self):
+        version = _model_import("scope-required-implied")
+        model_uuid = _model_uuid(version)
+        scope = ModelScopeElement.objects.create(
+            uuid="s-required", name="ids", ref="ids", prepare="", model_uuid=model_uuid
+        )
+        add_element(version, scope, "s-required", parent_uuid=model_uuid)
+        VersionElement.objects.filter(version=version, uuid="s-required").update(implied={"prepare": "select(id)"})
+        data = {"dataset_id": version.dataset.pk, "ref": "ids", "prepare": ""}
+
+        form = ModelScopeForm(None, version.dataset, version=version, model_uuid=model_uuid, data=data)
+
+        assert not form.is_valid()
+        assert "prepare" in form.errors

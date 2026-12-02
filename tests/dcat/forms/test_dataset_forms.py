@@ -1,6 +1,6 @@
 import pytest
 from django.utils.translation import override as translation_override
-from tests.structure.helpers import metadata_of
+from tests.structure.helpers import add_header_element, metadata_of
 from vitrina.classifiers.factories import (
     ApplicableLegislationFactory,
     CategoryFactory,
@@ -41,6 +41,9 @@ from vitrina.dcat.forms.dataset_forms import (
 )
 from vitrina.identifiers.models import Agency, Identifier
 from vitrina.orgs.factories import OrganizationFactory
+from vitrina.structure import VersionStatus
+from vitrina.structure.factories import VersionFactory
+from vitrina.structure.models import VersionElement
 
 
 pytestmark = pytest.mark.django_db
@@ -1236,3 +1239,21 @@ class TestISPublicServiceRelationshipForm:
         assert "produces_datasets" not in form.initial
         assert "produces_services" not in form.initial
         assert "produces_catalogs" not in form.initial
+
+
+class TestCatalogueFormDoesNotFollowGivenAndImplied:
+    """The catalogue dataset form keeps the catalogue values and no implied placeholder (spec 5.9, 6.9; task 53)."""
+
+    def test_title_and_description_are_the_catalogue_values_and_have_no_implied_placeholder(self):
+        organization = OrganizationFactory()
+        dataset = DatasetFactory(organization=organization, title="Katalogas", description="Aprašas")
+        version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+        add_header_element(version, "katalogas")
+        VersionElement.objects.filter(version=version).update(implied={"title": "Derived", "description": "Derived"})
+
+        form = DatasetUpdateForm(organization=organization, url_parent=None, instance=dataset)
+
+        assert form["title"].value() == "Katalogas"
+        assert form["description"].value() == "Aprašas"
+        assert "placeholder" not in form.fields["title"].widget.attrs
+        assert "placeholder" not in form.fields["description"].widget.attrs

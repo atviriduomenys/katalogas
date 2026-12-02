@@ -109,6 +109,7 @@
                         <span>ELI</span>
                       </span>
                     </a>
+                    {% include "vitrina/structure/mark.html" with shown=eli %}
                 {% endif %}
             {% endwith %}
 
@@ -189,6 +190,7 @@
                                 </span>
                             {% endif %}
                          {% endif %}
+                            {% include "vitrina/structure/mark.html" with shown=prop_visibility %}
                             <span class="pr-3 is-family-monospace">
                                 <a href="{{ prop.get_absolute_url }}">{{ prop }}</a>
                             </span>
@@ -242,7 +244,7 @@
                             {% include "vitrina/structure/mark.html" with shown=prop_access %}
                             {% endif %}
                             <br/>
-                            <p class="ml-4">{{ prop.shown_title.value|default:"" }}</p>
+                            <p class="ml-4">{{ prop.shown_title.value|default:"" }}{% include "vitrina/structure/mark.html" with shown=prop.shown_title %}</p>
                         </div>
                         <div class="column is-1">
                             {% with prop_status=prop.shown_status %}
@@ -274,6 +276,7 @@
                                     </span>
                                 {% endif %}
                             {% endif %}
+                            {% include "vitrina/structure/mark.html" with shown=prop_status %}
                             {% endwith %}
                         </div>
                         <div class="column is-2">
@@ -299,6 +302,7 @@
                                 <span>ELI</span>
                               </span>
                             </a>
+                            {% include "vitrina/structure/mark.html" with shown=prop_eli %}
                             {% endif %}
                             {% endwith %}
                         </div>
@@ -416,7 +420,7 @@
                                     {% endif %}
 
                                     <br/>
-                                    <p class="ml-4">{{ prop.shown_title.value|default:"" }}</p>
+                                    <p class="ml-4">{{ prop.shown_title.value|default:"" }}{% include "vitrina/structure/mark.html" with shown=prop.shown_title %}</p>
                                 </div>
 
                                 <div class="column is-1">

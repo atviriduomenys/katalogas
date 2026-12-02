@@ -34,7 +34,7 @@ from vitrina.dcat.widgets import (
     OrganizationMultipleWidget,
     OrganizationSingleWidget,
 )
-from vitrina.fields import FilerSchemaFileField, StringListField
+from vitrina.fields import FilerSchemaFileField, SchemaFileFormMixin, StringListField
 from vitrina.helpers import inline_fields
 from vitrina.orgs.models import Organization
 
@@ -292,7 +292,7 @@ class InformationSystemResourceForm(ApplicableLegislationFormMixin, DatasetNameM
         return identifier
 
 
-class ServiceResourceForm(ContactFormMixin, DatasetNameMixin, BaseResourceForm):
+class ServiceResourceForm(SchemaFileFormMixin, ContactFormMixin, DatasetNameMixin, BaseResourceForm):
     schema_file = FilerSchemaFileField()
     endpoint_url = forms.CharField(
         label=_("Tinklalapis"),

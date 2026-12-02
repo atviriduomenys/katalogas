@@ -8,6 +8,7 @@ from vitrina.datasets.factories import DCATResourceSubclassFactory, DatasetFacto
 from vitrina.datasets.models import Dataset, DCATResourceSubclass
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.resources.factories import DatasetDistributionFactory
+from vitrina.resources.factories import FileFormat
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure.factories import ModelFactory
 from vitrina.users.factories import UserFactory
@@ -257,3 +258,133 @@ def test_other_dataset_types_edit_page_has_no_schema_file(app: DjangoTestApp, su
     form = app.get(reverse("dataset-change", kwargs={"pk": dataset.pk})).forms["dataset-form"]
 
     assert "schema_file" not in form.fields
+
+
+@pytest.mark.django_db
+def test_distribution_schema_replacement_with_other_error_keeps_old_schema(app: DjangoTestApp):
+    resource = DatasetDistributionFactory(title="base title", description="base description")
+    change_url = _distribution_change_url(resource, is_versioned=False)
+    app.set_user(UserFactory(is_staff=True))
+    form = app.get(change_url).forms["resource-form"]
+    form["schema_file"] = Upload("service.wsdl", WSDL_SCHEMA, "application/xml")
+    assert form.submit().status_code == 302
+    resource.refresh_from_db()
+    first_file = resource.schema_file
+    files_before = File.objects.count()
+
+    form = app.get(change_url).forms["resource-form"]
+    form["schema_file"] = Upload("schema.xsd", XSD_SCHEMA, "application/xml")
+    form["download_url"] = "not a url"
+    response = form.submit()
+
+    assert response.status_code == 200
+    resource.refresh_from_db()
+    assert resource.schema_file == first_file
+    assert File.objects.filter(pk=first_file.pk).exists()
+    assert File.objects.count() == files_before
+
+
+@pytest.mark.django_db
+def test_distribution_first_schema_with_other_error_creates_nothing(app: DjangoTestApp):
+    resource = DatasetDistributionFactory(title="base title", description="base description")
+    change_url = _distribution_change_url(resource, is_versioned=False)
+    app.set_user(UserFactory(is_staff=True))
+    files_before = File.objects.count()
+
+    form = app.get(change_url).forms["resource-form"]
+    form["schema_file"] = Upload("service.wsdl", WSDL_SCHEMA, "application/xml")
+    form["download_url"] = "not a url"
+    response = form.submit()
+
+    assert response.status_code == 200
+    resource.refresh_from_db()
+    assert resource.schema_file is None
+    assert File.objects.count() == files_before
+
+
+@pytest.mark.django_db
+def test_data_service_schema_replacement_with_other_error_keeps_old_schema(app: DjangoTestApp):
+    org = OrganizationFactory()
+    dataset = _legacy_service_dataset(org)
+    app.set_user(UserFactory(is_staff=True))
+    url = reverse("dataset-change", kwargs={"pk": dataset.pk})
+    form = app.get(url).forms["dataset-form"]
+    form["schema_file"] = Upload("openapi.yaml", YAML_SCHEMA, "application/yaml")
+    assert form.submit().status_code == 302
+    dataset.refresh_from_db()
+    first_file = dataset.schema_file
+    files_before = File.objects.count()
+
+    form = app.get(url).forms["dataset-form"]
+    form["schema_file"] = Upload("openapi.json", b'{"openapi": "3.0.0"}', "application/json")
+    form["endpoint_url"] = "not a url"
+    response = form.submit()
+
+    assert response.status_code == 200
+    dataset.refresh_from_db()
+    assert dataset.schema_file == first_file
+    assert File.objects.count() == files_before
+
+
+@pytest.mark.django_db
+def test_dcat_service_schema_replacement_with_other_error_keeps_old_schema(app: DjangoTestApp):
+    org = OrganizationFactory()
+    dataset = _legacy_service_dataset(org)
+    app.set_user(UserFactory(is_staff=True))
+    url = reverse("dcat-dataset-update", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk})
+    form = app.get(url).forms["wizard-fragment-form"]
+    _fill_service_form(form)
+    form["schema_file"] = Upload("openapi.yaml", YAML_SCHEMA, "application/yaml")
+    form.submit()
+    dataset.refresh_from_db()
+    first_file = dataset.schema_file
+    files_before = File.objects.count()
+
+    form = app.get(url).forms["wizard-fragment-form"]
+    _fill_service_form(form)
+    form["schema_file"] = Upload("openapi.json", b'{"openapi": "3.0.0"}', "application/json")
+    form["endpoint_url"] = "not a url"
+    response = form.submit()
+
+    assert response.status_code == 200
+    dataset.refresh_from_db()
+    assert dataset.schema_file == first_file
+    assert File.objects.count() == files_before
+
+
+@pytest.mark.django_db
+def test_distribution_created_with_schema_file_keeps_it(app: DjangoTestApp):
+    dataset = DatasetFactory()
+    file_format = FileFormat(extension="URL")
+    app.set_user(UserFactory(is_staff=True, organization=dataset.organization))
+    form = app.get(reverse("resource-add", kwargs={"pk": dataset.pk})).forms["resource-form"]
+    form["title"] = "Added title"
+    form["description"] = "Added description"
+    form["format"] = file_format.id
+    form["download_url"] = "http://www.google.lt"
+    form["level"] = 1
+    form["schema_file"] = Upload("service.wsdl", WSDL_SCHEMA, "application/xml")
+    assert form.submit().status_code == 302
+
+    resource = DatasetDistribution.objects.get()
+    assert resource.schema_file.original_filename == "service.wsdl"
+
+
+@pytest.mark.django_db
+def test_distribution_schema_file_cleared_deletes_the_file(app: DjangoTestApp):
+    resource = DatasetDistributionFactory(title="base title", description="base description")
+    change_url = _distribution_change_url(resource, is_versioned=False)
+    app.set_user(UserFactory(is_staff=True))
+    form = app.get(change_url).forms["resource-form"]
+    form["schema_file"] = Upload("service.wsdl", WSDL_SCHEMA, "application/xml")
+    assert form.submit().status_code == 302
+    resource.refresh_from_db()
+    first_file = resource.schema_file
+
+    form = app.get(change_url).forms["resource-form"]
+    form["schema_file-clear"] = True
+    assert form.submit().status_code == 302
+
+    resource.refresh_from_db()
+    assert resource.schema_file is None
+    assert not File.objects.filter(pk=first_file.pk).exists()

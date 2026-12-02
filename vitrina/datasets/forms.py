@@ -43,7 +43,13 @@ from vitrina.datasets.form_helpers import (
 from vitrina.datasets.services import get_requests
 from vitrina.classifiers.models import Frequency, Category, Concept
 
-from vitrina.fields import FilerFileField, FilerSchemaFileField, MultipleFilerField, StringListField
+from vitrina.fields import (
+    FilerFileField,
+    FilerSchemaFileField,
+    MultipleFilerField,
+    SchemaFileFormMixin,
+    StringListField,
+)
 from vitrina.helpers import get_current_domain, inline_fields
 from vitrina.orgs.forms import (
     RepresentativeCreateForm,
@@ -301,7 +307,7 @@ class BaseResourceForm(TranslatableModelForm):
         return [url for url in urls if url]  # Remove empty URL rows
 
 
-class ServiceResourceForm(BaseResourceForm):
+class ServiceResourceForm(SchemaFileFormMixin, BaseResourceForm):
     schema_file = FilerSchemaFileField()
     endpoint_url = forms.CharField(
         label=_("API adresas"),

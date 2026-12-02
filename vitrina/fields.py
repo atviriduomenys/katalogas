@@ -97,13 +97,16 @@ class FilerFieldMixin:
             if initial and isinstance(initial, int):
                 self.filer_model.objects.get(pk=initial).delete()
 
-            current_folder = None
-            if self.upload_to:
-                folders = self.upload_to.split("/")
-                for folder_name in folders:
-                    current_folder, created = Folder.objects.get_or_create(name=folder_name, parent=current_folder)
-            file = self.filer_model.objects.create(file=file, original_filename=file.name, folder=current_folder)
+            file = self.create_file(file)
         return file
+
+    def create_file(self, upload: UploadedFile):
+        current_folder = None
+        if self.upload_to:
+            folders = self.upload_to.split("/")
+            for folder_name in folders:
+                current_folder, created = Folder.objects.get_or_create(name=folder_name, parent=current_folder)
+        return self.filer_model.objects.create(file=upload, original_filename=upload.name, folder=current_folder)
 
 
 class FilerFileField(FilerFieldMixin, FileField):
@@ -125,6 +128,43 @@ class FilerSchemaFileField(FilerFieldMixin, FileField):
         )
         kwargs.setdefault("required", False)
         super().__init__(**kwargs)
+
+    def clean(self, data, initial=None):
+        # Creates and deletes nothing: SchemaFileFormMixin does the File work after the form is valid (D-079).
+        file = super(FilerFieldMixin, self).clean(data, initial)
+        if file is False:
+            return None
+        if isinstance(file, int):
+            file = self.filer_model.objects.get(pk=file)
+            self.upload_validator(file.file)
+        elif isinstance(file, UploadedFile):
+            self.upload_validator(file)
+        return file
+
+
+class SchemaFileFormMixin:
+    """Forms with a schema_file field: the File work runs in save(), after validation (D-079)."""
+
+    _schema_upload = None
+    _old_schema_file = None
+
+    def clean_schema_file(self):
+        value = self.cleaned_data.get("schema_file")
+        self._old_schema_file = self.instance.schema_file
+        if isinstance(value, UploadedFile):
+            self._schema_upload = value
+            return self._old_schema_file
+        return value
+
+    def save(self, commit=True):
+        if self._schema_upload is not None:
+            self.instance.schema_file = self.fields["schema_file"].create_file(self._schema_upload)
+        old = self._old_schema_file
+        instance = super().save(commit=commit)
+        # With commit=False the caller saves the row later; that save overwrites the SET_NULL of this delete.
+        if old is not None and old.pk != instance.schema_file_id:
+            old.delete()
+        return instance
 
 
 class FilerImageField(FilerFieldMixin, ImageField):

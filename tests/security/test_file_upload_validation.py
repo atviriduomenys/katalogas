@@ -338,5 +338,6 @@ def test_filer_schema_file_field_rejects_html():
 def test_filer_schema_file_field_accepts_yaml():
     field = FilerSchemaFileField()
     upload = SimpleUploadedFile("openapi.yaml", YAML_SCHEMA, content_type="application/yaml")
-    stored = field.clean(upload)
+    assert field.clean(upload) is upload
+    stored = field.create_file(upload)
     assert stored.original_filename == "openapi.yaml"

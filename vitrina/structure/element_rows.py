@@ -654,12 +654,12 @@ class EnumItemRow:
         return self.element.eli
 
     @property
-    def visibility(self) -> int | None:
-        return visibility_level(self.element.visibility)
+    def shown_visibility(self) -> Shown:
+        return _shown(self.version, self.element, self.row.implied or {}, "visibility", [])
 
     @property
-    def status(self) -> Status | None:
-        return Status.objects.filter(codename=self.element.status).first() if self.element.status else None
+    def shown_status(self) -> Shown:
+        return _shown(self.version, self.element, self.row.implied or {}, "status", [])
 
     @property
     def changed(self) -> bool:

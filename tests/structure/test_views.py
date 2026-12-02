@@ -6307,6 +6307,54 @@ def test_property_structure_marks_an_implied_eli_as_derived(app: DjangoTestApp):
     assert link.find_next_sibling("span").get_text(strip=True) == "Apskaičiuota"
 
 
+@pytest.mark.django_db
+def test_property_structure_marks_an_implied_visibility_and_status_of_an_enum_item_as_derived(app: DjangoTestApp):
+    StatusFactory(codename="develop")
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "sex", type="string", access="public")
+    list_uuid = enum_uuid("p-1", "")
+    add_element(version, EnumElement.objects.create(uuid=list_uuid, name="", owner_uuid="p-1"), list_uuid)
+    item = EnumItemElement.objects.create(uuid="i-1", enum_uuid=list_uuid, title="Vyras")
+    add_element(version, item, "i-1", implied={"visibility": "public", "status": "develop"})
+
+    resp = app.get(
+        reverse(
+            "property-structure",
+            kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "sex"},
+        )
+    )
+
+    [enum_item] = resp.context["enum_items"]
+    assert enum_item.shown_visibility.value == 3
+    assert enum_item.shown_visibility.mark == "derived"
+    assert enum_item.shown_status.value.codename == "develop"
+    assert enum_item.shown_status.mark == "derived"
+    assert len(resp.html.find_all(string="Apskaičiuota")) == 2
+
+
+@pytest.mark.django_db
+def test_property_structure_shows_a_given_visibility_of_an_enum_item_without_a_mark(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "sex", type="string", access="public")
+    list_uuid = enum_uuid("p-1", "")
+    add_element(version, EnumElement.objects.create(uuid=list_uuid, name="", owner_uuid="p-1"), list_uuid)
+    item = EnumItemElement.objects.create(uuid="i-1", enum_uuid=list_uuid, title="Vyras", visibility="public")
+    add_element(version, item, "i-1", implied={"visibility": "private"})
+
+    resp = app.get(
+        reverse(
+            "property-structure",
+            kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "sex"},
+        )
+    )
+
+    [enum_item] = resp.context["enum_items"]
+    assert enum_item.shown_visibility.value == 3
+    assert enum_item.shown_visibility.mark is None
+
+
 def _mark_after(text: str) -> str:
     """The mark that follows the text node or tag `text`, as a page shows it (5.9)."""
     return text.find_next_sibling("span").get_text(strip=True)

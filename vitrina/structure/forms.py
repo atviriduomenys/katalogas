@@ -59,7 +59,6 @@ from vitrina.structure.services import (
 from vitrina.structure.semver import InvalidVersionNumber, VersionNumber, parse_version_number
 from vitrina.structure.models import (
     EnumItem,
-    Metadata,
     Property,
     Model,
     Prefix,
@@ -593,24 +592,28 @@ def _check_prepare_ast(ast, model_props, bind=False):
             raise ValidationError(_(f'Duomenų filtre nurodytas modelyje neegzistuojantis laukas: "{ast}".'))
 
 
-class ModelCreateForm(forms.ModelForm):
+class ModelCreateForm(forms.Form):
     name = forms.CharField(
         label=_("Kodinis pavadinimas"),
+        max_length=400,
         help_text=_("Savybė nurodanti duomenų lauko pavadinimą, modelio atributas."),
     )
     source = forms.CharField(
         label=_("Duomenų šaltinis"),
         required=False,
+        max_length=255,
         help_text=_("Duomenų lauko pavadinimas šaltinyje. Prasmė priklauso nuo resource.type."),
     )
     prepare = forms.CharField(
         label=_("Duomenų filtras"),
         required=False,
+        max_length=255,
         help_text=_("Formulė skirta duomenų tikrinimui ir transformavimui arba statinės reikšmės pateikimui."),
     )
     uri = forms.CharField(
         label=_("Klasė"),
         required=False,
+        max_length=255,
         help_text=_("Sąsaja su išoriniu žodynu."),
     )
     level = forms.ChoiceField(
@@ -648,6 +651,7 @@ class ModelCreateForm(forms.ModelForm):
     eli = forms.URLField(
         label=_("Europos teisės akto identifikatorius (ELI)"),
         required=False,
+        max_length=500,
         help_text=_(
             "Teisės akto identifikavimo standartas, leidžiantis nurodyti ne tik patį teisės akto dokumentą, bet ir konkrečią vietą dokumente. <br> "
             """Pateikti konkrečią vietą teisės akto dokumente: po # pateikite konkrečią vietą: "#17.2" <br>"""
@@ -722,26 +726,6 @@ class ModelCreateForm(forms.ModelForm):
         required=False,
         help_text=_("Žymė, nurodanti ar modelis yra parametrizuotas - t.y. turi dinamiškai kintančių dalių ar filtrų."),
     )
-
-    class Meta:
-        model = Metadata
-        fields = (
-            "name",
-            "source",
-            "prepare",
-            "uri",
-            "level",
-            "status",
-            "visibility",
-            "eli",
-            "title",
-            "description",
-            "base",
-            "base_ref",
-            "base_level",
-            "comment",
-            "is_parameterized",
-        )
 
     def __init__(
         self,
@@ -893,28 +877,6 @@ class ModelUpdateForm(ModelCreateForm):
         widget=RefWidget(attrs={"data-width": "100%", "data-minimum-input-length": 0}),
         queryset=Property.objects.all(),
     )
-
-    class Meta:
-        model = Metadata
-        fields = (
-            "name",
-            "ref",
-            "source",
-            "prepare",
-            "uri",
-            "is_parameterized",
-            "level",
-            "status",
-            "distribution",
-            "visibility",
-            "eli",
-            "title",
-            "description",
-            "base",
-            "base_ref",
-            "base_level",
-            "comment",
-        )
 
     def __init__(
         self,
@@ -1101,10 +1063,11 @@ TYPES = (
 )
 
 
-class PropertyForm(forms.ModelForm):
+class PropertyForm(forms.Form):
     dataset_id = forms.IntegerField(widget=forms.HiddenInput)
     name = forms.CharField(
         label=_("Kodinis pavadinimas"),
+        max_length=400,
         help_text=_(
             "Duomenų lauko kodinis pavadinimas. "
             "Galimi simboliai: lotyniškos mažosios raidės, skaičiai ir apatinio pabraukimo (`_`) simbolis."
@@ -1136,14 +1099,16 @@ class PropertyForm(forms.ModelForm):
     source = forms.CharField(
         label=_("Duomenų šaltinis"),
         required=False,
+        max_length=255,
         help_text=_("Duomenų lauko pavadinimas šaltinyje. Prasmė priklauso nuo resource.type."),
     )
     prepare = forms.CharField(
         label=_("Duomenų transformacija"),
         required=False,
+        max_length=255,
         help_text=_("Formulė skirta duomenų tikrinimui ir transformavimui arba statinės reikšmės pateikimui."),
     )
-    uri = forms.CharField(label=_("Klasė"), required=False, help_text=_("Sąsaja su išoriniu žodynu."))
+    uri = forms.CharField(label=_("Klasė"), required=False, max_length=255, help_text=_("Sąsaja su išoriniu žodynu."))
     level = forms.ChoiceField(
         label=_("Brandos lygis"),
         required=False,
@@ -1176,6 +1141,7 @@ class PropertyForm(forms.ModelForm):
     eli = forms.URLField(
         label=_("Europos teisės akto identifikatorius (ELI)"),
         required=False,
+        max_length=500,
         help_text=_(
             "Teisės akto identifikavimo standartas, leidžiantis nurodyti ne tik patį teisės akto dokumentą, bet ir konkrečią vietą dokumente. <br> "
             """Pateikti konkrečią vietą teisės akto dokumente: po # pateikite konkrečią vietą: "#17.2" <br>"""
@@ -1203,30 +1169,9 @@ class PropertyForm(forms.ModelForm):
     type_args = forms.CharField(
         label=_("Tipo parametrai"),
         required=False,
+        max_length=255,
         help_text=_("Nurodo duomenų lauko tipo parametrus."),
     )
-
-    class Meta:
-        model = Metadata
-        fields = (
-            "dataset_id",
-            "name",
-            "type",
-            "type_args",
-            "ref",
-            "ref_props",
-            "ref_others",
-            "source",
-            "prepare",
-            "uri",
-            "level",
-            "status",
-            "visibility",
-            "access",
-            "eli",
-            "title",
-            "description",
-        )
 
     ref_props = OrderedModelMultipleChoiceField(
         label=_("Ryšio raktai"),
@@ -1605,20 +1550,23 @@ class PublishForm(forms.ModelForm):
         return timezone.make_aware(datetime.datetime.combine(released, datetime.time.min))
 
 
-class ModelScopeForm(forms.ModelForm):
+class ModelScopeForm(forms.Form):
     dataset_id = forms.IntegerField(widget=forms.HiddenInput)
     ref = forms.CharField(
         label=_("Kodinis pavadinimas"),
+        max_length=255,
         help_text=_("Savybė nurodanti duomenų lauko pavadinimą, modelio atributas. DSA: `ref`"),
     )
     prepare = forms.CharField(
         label=_("Duomenų atranka"),
         required=True,
+        max_length=255,
         help_text=_("Formulė skirta suteikti leidimą modelio laukams. DSA: `prepare`"),
     )
     eli = forms.URLField(
         label=_("Europos teisės akto identifikatorius (ELI)"),
         required=False,
+        max_length=500,
         help_text=_(
             "Teisės akto identifikavimo standartas, leidžiantis nurodyti ne tik patį teisės akto dokumentą, bet ir konkrečią vietą dokumente. <br> "
             """Pateikti konkrečią vietą teisės akto dokumente: po # pateikite konkrečią vietą: "#17.2" <br>"""
@@ -1643,17 +1591,6 @@ class ModelScopeForm(forms.ModelForm):
         widget=forms.Textarea(attrs={"rows": 8}),
         help_text=_("Duomenų lauko aprašymas. DSA: `description`"),
     )
-
-    class Meta:
-        model = Metadata
-        fields = (
-            "dataset_id",
-            "ref",
-            "prepare",
-            "eli",
-            "title",
-            "description",
-        )
 
     def __init__(
         self,

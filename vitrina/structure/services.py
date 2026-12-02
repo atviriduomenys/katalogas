@@ -51,7 +51,6 @@ from vitrina.structure.semver import VersionNumber
 from vitrina.structure.element_reads import element_of  # noqa: F401 (re-exported)
 from vitrina.structure.element_reads import dataset_model_rows, model_elements, param_line_rows, resource_element
 from vitrina.structure.models import (
-    Metadata,
     Model,
     Property,
     Prefix,
@@ -2973,57 +2972,61 @@ def _remove_base_rows(version: Version, model_uuid: str, keep: str | None = None
 
 
 def model_element_values(
-    metadata: Metadata, *, ref: str, is_parameterized: bool, distribution_uuid: str
+    values: Mapping[str, Any], *, ref: str, is_parameterized: bool, distribution_uuid: str
 ) -> dict[str, Any]:
-    """The element values of a model that a model form writes, as its legacy `Metadata` row has them (spec 6.9, D-041).
+    """The element values of a model that a model form writes, from its cleaned values (spec 6.9, D-041).
 
-    `ref` is the key list (the names, in order). `type` and `access` are not in the model forms, so they are not
-    written, and the element keeps them.
+    `values` holds the cleaned fields (`level`, `status` as a `Status` or None, and the rest), with `name` already
+    named for the dataset. `ref` is the key list (the names, in order). `type` and `access` are not in the model
+    forms, so they are not written, and the element keeps them.
     """
     language = get_language() or settings.LANGUAGE_CODE
+    status = values.get("status")
     return {
-        "name": metadata.name or "",
-        "uri": metadata.uri or "",
+        "name": values.get("name") or "",
+        "uri": values.get("uri") or "",
         "ref": ref,
-        "source": metadata.source or "",
-        "prepare": metadata.prepare or "",
-        "level_given": _int_or_none(metadata.level_given),
-        "status": metadata.status.codename if metadata.status else "",
-        "visibility": _get_visibility(_int_or_none(metadata.visibility)),
-        "eli": metadata.eli or "",
-        "title": {language: metadata.title or ""},
-        "description": {language: metadata.description or ""},
+        "source": values.get("source") or "",
+        "prepare": values.get("prepare") or "",
+        "level_given": _int_or_none(values.get("level")),
+        "status": status.codename if status else "",
+        "visibility": _get_visibility(_int_or_none(values.get("visibility"))),
+        "eli": values.get("eli") or "",
+        "title": {language: values.get("title") or ""},
+        "description": {language: values.get("description") or ""},
         "distribution_uuid": distribution_uuid,
         "is_parameterized": is_parameterized,
     }
 
 
-def property_element_values(metadata: Metadata, *, model_uuid: str, ref_props: str) -> dict[str, Any]:
-    """The element values of a property that a property form writes, as its legacy `Metadata` row has them (spec 6.9).
+def property_element_values(values: Mapping[str, Any], *, model_uuid: str, ref_props: str) -> dict[str, Any]:
+    """The element values of a property that a property form writes, from its cleaned values (spec 6.9).
 
-    `ref` is the legacy `Metadata.ref` (the reference model's name, or the other reference text). `ref_props` is the
-    keys of the reference, in order, as `PropertyList` holds them (D-041).
+    `values` holds the cleaned fields, with `ref` the reference text (the reference model's name, or the other
+    reference text), `status` a `Status` or None, and `required` and `unique` the element's flags, which the form does
+    not show. `ref_props` is the keys of the reference, in order, as `PropertyList` holds them (D-041).
     """
     language = get_language() or settings.LANGUAGE_CODE
+    status = values.get("status")
     return {
-        "name": metadata.name or "",
-        "uri": metadata.uri or "",
+        "name": values.get("name") or "",
+        "uri": values.get("uri") or "",
         "model_uuid": model_uuid,
-        "type": metadata.type or "",
-        "type_args": metadata.type_args or "",
-        "required": bool(metadata.required),
-        "unique": bool(metadata.unique),
-        "ref": metadata.ref or "",
+        "type": values.get("type") or "",
+        "type_args": values.get("type_args") or "",
+        "required": bool(values.get("required")),
+        "unique": bool(values.get("unique")),
+        "ref": values.get("ref") or "",
         "ref_props": ref_props,
-        "source": metadata.source or "",
-        "prepare": metadata.prepare or "",
-        "level_given": _int_or_none(metadata.level_given),
-        "status": metadata.status.codename if metadata.status else "",
-        "access": _get_access(_int_or_none(metadata.access)),
-        "visibility": _get_visibility(_int_or_none(metadata.visibility)),
-        "eli": metadata.eli or "",
-        "title": {language: metadata.title or ""},
-        "description": {language: metadata.description or ""},
+        "source": values.get("source") or "",
+        "prepare": values.get("prepare") or "",
+        "level_given": _int_or_none(values.get("level")),
+        "status": status.codename if status else "",
+        "access": _get_access(_int_or_none(values.get("access"))),
+        "visibility": _get_visibility(_int_or_none(values.get("visibility"))),
+        "eli": values.get("eli") or "",
+        "title": {language: values.get("title") or ""},
+        "description": {language: values.get("description") or ""},
     }
 
 

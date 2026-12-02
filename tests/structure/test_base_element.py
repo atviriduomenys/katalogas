@@ -27,7 +27,7 @@ from vitrina.structure.models import (
     Version,
     VersionElement,
 )
-from vitrina.structure.services import base_element_uuid, create_draft, edit_element
+from vitrina.structure.services import base_element_uuid, create_draft, datasets_to_tabular, edit_element
 
 backfill = importlib.import_module("vitrina.structure.migrations.0043_base_element_backfill")
 
@@ -553,3 +553,166 @@ def test_base_property_create_twice_is_refused_and_writes_one_property_row(app: 
         == 1
     )
     assert PropertyElement.objects.filter(model_uuid=child, name="code").count() == 1
+
+
+def _base_metadata(version: Version):
+    return Metadata.objects.filter(content_type=ContentType.objects.get_for_model(Base), metadata_version=version)
+
+
+@pytest.mark.django_db
+def test_import_writes_no_metadata_row_for_a_base_and_its_element_has_the_values():
+    slug = _name("base-no-meta-import")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=[*_model("Person"), *_child("Child")]))
+
+    assert not _base_metadata(version).exists()
+    [row] = _rows(version)
+    element = row.current
+    assert (element.name, element.ref, element.uri) == (f"{slug}/Person", "id", "http://example.com/base")
+    assert (element.level_given, element.access, element.source) == (2, "public", "src")
+    assert _translations(element) == {"title": {"lt": "Bazė"}, "description": {"lt": "Aprašymas"}}
+    assert (row.previous_id, row.origin_id) == (None, version.pk)
+    base = _ui_model(version, "Child").base
+    assert base.element_uuid == row.uuid
+    assert str(base) == f"{slug}/Person"
+
+
+@pytest.mark.django_db
+def test_a_re_import_keeps_the_legacy_base_pk_and_writes_no_metadata_row():
+    slug = _name("base-no-meta-reimport")
+    dataset = _dataset(slug)
+    rows = [*_model("Person"), *_child("Child")]
+    version = _import(dataset, _csv(slug, rows=rows))
+    pk = _ui_model(version, "Child").base.pk
+
+    _import(dataset, _csv(slug, rows=[*_model("Person"), *_child("Child", level="5")]), version)
+
+    assert _ui_model(version, "Child").base.pk == pk
+    assert not _base_metadata(version).exists()
+    assert _rows(version).get().current.level_given == 5
+
+
+@pytest.mark.django_db
+def test_model_create_with_a_base_writes_no_base_metadata_row_and_the_element_has_the_values(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-base-no-meta-create")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=[*_model("Person"), *_model("Place")]))
+    person = _ui_model(version, "Person")
+    id_prop = Property.objects.get(
+        model=person, metadata_version=version, element_uuid=_prop_uuid(version, person.element_uuid, "id")
+    )
+
+    form = app.get(reverse("model-create", args=[dataset.pk, version.pk])).forms["model-form"]
+    form["name"] = "Child"
+    form["base"].force_value([person.pk])
+    form["base_level"] = 4
+    form["base_ref"].force_value([id_prop.pk])
+    form.submit()
+
+    assert not _base_metadata(version).exists()
+    [row] = [row for row in _rows(version) if row.current.model_uuid == _child_uuid(version, "Child")]
+    assert (row.current.name, row.current.level_given, row.current.ref) == (f"{slug}/Person", 4, "id")
+    assert _ui_model(version, "Child").base.element_uuid == row.uuid
+
+
+@pytest.mark.django_db
+def test_model_update_that_changes_the_base_writes_no_base_metadata_row(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-base-no-meta-change")
+    dataset = _dataset(slug)
+    version = _import(
+        dataset,
+        _csv(slug, rows=[*_model("Person"), *_model("Place"), *_child("Child", base="Person")]),
+    )
+    before = list(_base_metadata(version).order_by("pk").values())
+    place = _ui_model(version, "Place")
+
+    form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "Child"])).forms["model-form"]
+    form["base"].force_value([place.pk])
+    form.submit()
+
+    assert list(_base_metadata(version).order_by("pk").values()) == before
+    [row] = [row for row in _rows(version) if row.current.model_uuid == _child_uuid(version, "Child")]
+    assert row.current.name == f"{slug}/Place"
+    assert _ui_model(version, "Child").base.element_uuid == row.uuid
+
+
+@pytest.mark.django_db
+def test_model_update_with_the_same_base_writes_no_base_metadata_row_and_edits_the_element(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-base-no-meta-same")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=[*_model("Person"), *_child("Child", base="Person")]))
+    before = list(_base_metadata(version).order_by("pk").values())
+    person = _ui_model(version, "Person")
+
+    form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "Child"])).forms["model-form"]
+    form["base"].force_value([person.pk])
+    form["base_level"] = 3
+    form.submit()
+
+    assert list(_base_metadata(version).order_by("pk").values()) == before
+    [row] = [row for row in _rows(version) if row.current.model_uuid == _child_uuid(version, "Child")]
+    assert row.current.level_given == 3
+
+
+@pytest.mark.django_db
+def test_a_base_shared_by_two_models_is_still_exported_for_the_second_when_the_first_drops_it():
+    dataset = _dataset(_name("base-shared-drop"))
+    version = _import(
+        dataset,
+        _csv(_name("base-shared-drop"), rows=[*_model("Person"), *_child("First"), *_model("Second")]),
+    )
+    second = _model_uuid(version, _name("base-shared-drop"), "Second")
+
+    _import(
+        dataset,
+        _csv(
+            _name("base-shared-drop"),
+            rows=[*_model("Person"), *_model("First"), _base("Person", **BASE), *_model("Second")],
+        ),
+        version,
+    )
+
+    [row] = [row for row in _rows(version) if row.current.model_uuid == second]
+    rows = list(datasets_to_tabular(dataset, version=version))
+    [base_row] = [r for r in rows if (r["base"] or "") == "Person"]
+    assert [r["model"] for r in rows if r["model"]][-1] == "Second"
+    assert base_row["id"] == row.uuid
+
+
+@pytest.mark.django_db
+def test_backfill_gives_a_legacy_base_the_uuid_of_its_metadata_row_in_its_version():
+    backfill = importlib.import_module("vitrina.structure.migrations.0063_base_element_uuid_backfill")
+    slug = _name("base-key-backfill")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_model("Person")))
+    other = create_draft(dataset, _released(version))
+    base_type = ContentType.objects.get_for_model(Base)
+
+    def legacy(*rows: tuple[str, Version]) -> Base:
+        base = Base.objects.create(metadata_version=version)
+        for uuid_, meta_version in rows:
+            Metadata.objects.create(
+                dataset=dataset,
+                uuid=uuid_,
+                content_type=base_type,
+                object_id=base.pk,
+                metadata_version=meta_version,
+                version=1,
+            )
+        return base
+
+    with_row = legacy(("uuid-a", version))
+    other_version_only = legacy(("uuid-b", other))
+    first_of_two = legacy(("uuid-c1", version), ("uuid-c2", version))
+    none = Base.objects.create(metadata_version=version)
+
+    backfill.backfill_element_uuid(django_apps, None)
+
+    assert Base.objects.get(pk=with_row.pk).element_uuid == "uuid-a"
+    assert Base.objects.get(pk=other_version_only.pk).element_uuid == ""
+    assert Base.objects.get(pk=first_of_two.pk).element_uuid == "uuid-c1"
+    assert Base.objects.get(pk=none.pk).element_uuid == ""
+    assert Metadata.objects.filter(content_type=base_type).count() == 4

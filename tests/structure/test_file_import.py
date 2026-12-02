@@ -13,6 +13,8 @@ import pytest
 from typing import Callable
 
 from django.contrib.contenttypes.models import ContentType
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from vitrina.datasets.factories import DatasetFactory, RelationFactory
 from vitrina.orgs.factories import OrganizationFactory
@@ -470,3 +472,31 @@ def test_import__a_dataset_named_under_another_takes_only_its_own_rows():
 
     assert set(_current(version, ModelElement)) == {"datasets/gov/own/Person"}
     assert set(_current(version, PropertyElement)) == {"id"}
+
+
+@pytest.mark.django_db
+def test_import__takes_the_manifest_lock_before_its_element_locks():
+    """The file step locks the Manifest before any element, as the post-processing job does (spec 6.5). Otherwise a re-import
+    during the job deadlocks with it. Checked on the statement order: two sessions cannot share the test transaction."""
+    version = _draft()
+    _import(version, BASIC)
+    renamed = _csv([{**row, "title": "Asmuo"} if row.get("model") == "Person" else row for row in BASIC])
+
+    with CaptureQueriesContext(connection) as queries:
+        import_structure_file(version, renamed, language="lt")
+
+    statements = [query["sql"] for query in queries.captured_queries]
+    manifest_lock = _first(statements, lambda sql: _locks(sql, Manifest._meta.db_table))
+    element_lock = _first(statements, lambda sql: _locks(sql, VersionElement._meta.db_table))
+    assert manifest_lock is not None
+    assert element_lock is None or manifest_lock < element_lock
+    assert translation_map(_model(version, "Person").current, "title") == {"lt": "Asmuo"}
+
+
+def _first(statements: list[str], match: Callable[[str], bool]) -> int | None:
+    return next((index for index, sql in enumerate(statements) if match(sql)), None)
+
+
+def _locks(sql: str, table: str) -> bool:
+    """A statement that locks or writes a row of `table`."""
+    return table in sql and (sql.startswith(("INSERT", "UPDATE")) or "FOR UPDATE" in sql)

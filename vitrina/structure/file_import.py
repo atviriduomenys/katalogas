@@ -52,6 +52,7 @@ from vitrina.structure.services import (
     enum_uuid,
     ensure_dataset_header,
     get_model_name,
+    lock_manifest,
     store_import_errors,
     write_model_base,
 )
@@ -99,6 +100,7 @@ def import_structure_file(version: Version, content: bytes, language: str) -> No
     _ensure_draft(version)
     elements, messages = read_elements(content, version.dataset.name)
     with transaction.atomic():
+        lock_manifest(version)
         store_import_errors(version, messages)
         _Writer(version, language).write(elements)
 

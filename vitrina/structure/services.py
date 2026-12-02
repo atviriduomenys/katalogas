@@ -724,6 +724,12 @@ def record_implied(version: Version, implied: Mapping[int, Mapping[str, Any]]) -
     version.dataset.update_level()
 
 
+def lock_manifest(version: Version) -> None:
+    """Locks the Manifest row of `version`, if it has one, until the transaction ends. Its writers lock it before any
+    element row, as the post-processing job does (spec 6.5), so no two of them wait for each other in opposite order."""
+    Manifest.objects.select_for_update().filter(version=version).first()
+
+
 def _mark_changed(version: Version) -> None:
     """A write makes the draft's Manifest stale and starts its job after commit (spec 6.5)."""
     from vitrina.structure.manifest_build import schedule_manifest_job  # manifest_build imports this module

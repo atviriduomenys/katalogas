@@ -61,7 +61,6 @@ from vitrina.structure.models import (
     EnumItem,
     Property,
     Model,
-    Prefix,
     ServiceMember,
     Version,
     VersionStatus,
@@ -161,8 +160,7 @@ def _check_uri(uri: str, version: Version) -> None:
         if len(parts) != 2:
             raise ValidationError(_(f'Nevalidus uri "{uri}" formatas.'))
         prefix = parts[0]
-        known = Prefix.objects.filter(content_type=None, object_id=None, name=prefix).exists()
-        if not known and not prefix_is_known(version, prefix):
+        if not prefix_is_known(version, prefix):
             raise ValidationError(_(f'Neatpažintas "{prefix}" prefiksas.'))
 
 

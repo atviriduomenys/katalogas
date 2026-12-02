@@ -12,7 +12,7 @@ from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
-from django.utils.translation import gettext
+from django.utils.translation import get_language, gettext
 
 from vitrina.classifiers.models import Status
 from vitrina.structure import AccessType
@@ -78,6 +78,19 @@ def translated(element: Any, field_name: str) -> str:
     return element.safe_translation_getter(field_name, default="") or ""
 
 
+def implied_text(field_name: str, raw: Any) -> Any:
+    """The text of an implied value as a page or a form shows it, None when it has none (spec 5.9).
+
+    A uri is its concept. A translation is its text in the active language, else its first text.
+    """
+    if field_name == "uri" and isinstance(raw, dict):
+        raw = raw.get("concept")
+    elif isinstance(raw, dict):
+        texts = {language: text for language, text in raw.items() if text not in (None, "")}
+        raw = texts.get(get_language()) or next(iter(texts.values()), None)
+    return raw or None
+
+
 def _given_value(element: Any, field_name: str) -> Any:
     if field_name in ("title", "description"):
         return translated(element, field_name)
@@ -103,8 +116,6 @@ def _scaled(version: Version, field_name: str, raw: Any) -> Shown:
         value = access_level(raw) if isinstance(raw, str) else raw
     elif field_name == "status":
         value = Status.objects.filter(codename=raw).first() if raw else None
-    elif field_name == "uri" and isinstance(raw, dict):
-        value = raw.get("concept") or None
     else:
         value = raw or None
     link = uri_link(version, value) if field_name == "uri" and value else None
@@ -128,8 +139,8 @@ def _shown(
     given = _given_value(element, field_name)
     if given:
         return _scaled(version, field_name, given)
-    raw = implied.get(field_name)
-    if not raw:
+    raw = implied_text(field_name, implied.get(field_name))
+    if raw is None:
         return Shown()
     base = _given_base(bases, field_name, name)
     if base is None:

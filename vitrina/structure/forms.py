@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.utils.functional import lazy
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
-from django.utils.translation import get_language, gettext_lazy as _, gettext
+from django.utils.translation import gettext_lazy as _, gettext
 from django_select2.forms import ModelSelect2MultipleWidget, ModelSelect2Widget
 from lark import ParseError
 
@@ -44,7 +44,7 @@ from vitrina.structure.element_reads import (
     version_property_elements,
     visibility_level,
 )
-from vitrina.structure.element_rows import translated
+from vitrina.structure.element_rows import implied_text, translated
 from vitrina.structure.helpers import is_time_unit, is_si_unit
 from vitrina.structure.release_checks import minimum_number, release_problems
 from vitrina.structure.services import (
@@ -152,19 +152,6 @@ def _set_placeholder(field: forms.Field, implied) -> None:
 
 def _is_empty(value) -> bool:
     return value in (None, "", "None")
-
-
-def _placeholder_text(field_name: str, implied):
-    """The text of an implied value as a placeholder, None when it has none (spec 5.9).
-
-    A uri is its concept. A translation is its text in the active language, else its first text.
-    """
-    if field_name == "uri" and isinstance(implied, dict):
-        implied = implied.get("concept")
-    elif isinstance(implied, dict):
-        texts = {language: text for language, text in implied.items() if not _is_empty(text)}
-        implied = texts.get(get_language()) or next(iter(texts.values()), None)
-    return None if _is_empty(implied) else implied
 
 
 def _check_uri(uri: str, version: Version) -> None:
@@ -338,7 +325,8 @@ class EnumForm(forms.ModelForm):
                 self.initial["visibility"] = "None"
 
         for name, value in given.items():
-            if value in (None, "") and (text := _placeholder_text(name, implied.get(name))) is not None:
+            text = implied_text(name, implied.get(name))
+            if value in (None, "") and not _is_empty(text):
                 _set_placeholder(self.fields[name], text)
 
     def _is_value_not_unique(self, value: tuple[str, str], exclude_item_uuid: str | None = None) -> bool:
@@ -958,7 +946,8 @@ class ModelUpdateForm(ModelCreateForm):
             self.initial.update(given)
             implied = implied_of(self.metadata_version, self.model_uuid)
             for name, value in given.items():
-                if _is_empty(value) and (text := _placeholder_text(name, implied.get(name))) is not None:
+                text = implied_text(name, implied.get(name))
+                if _is_empty(value) and not _is_empty(text):
                     _set_placeholder(self.fields[name], text)
             base = base_element(self.metadata_version, self.model_uuid)
             if base is not None:
@@ -1251,7 +1240,8 @@ class PropertyForm(forms.Form):
             self.initial.update(given)
             implied = implied_of(metadata_version, property_uuid)
             for name, value in given.items():
-                if _is_empty(value) and (text := _placeholder_text(name, implied.get(name))) is not None:
+                text = implied_text(name, implied.get(name))
+                if _is_empty(value) and not _is_empty(text):
                     _set_placeholder(self.fields[name], text)
             self.initial["ref_others"] = row.ref
             self.initial["ref"] = None

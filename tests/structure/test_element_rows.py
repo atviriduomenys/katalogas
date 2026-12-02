@@ -12,7 +12,7 @@ from tests.structure.helpers import metadata_of
 from vitrina.classifiers.factories import StatusFactory
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import VersionStatus
-from vitrina.structure.element_rows import model_row, model_rows
+from vitrina.structure.element_rows import model_row, model_rows, property_row
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import (
     BaseElement,
@@ -185,3 +185,45 @@ def mirror_legacy_structure(version) -> None:
     ):
         model_metadata = metadata_of(metadata.object.model).first()
         add_property(version, str(metadata.uuid), str(model_metadata.uuid), metadata.name, type=metadata.type)
+
+
+@pytest.mark.django_db
+def test_model_row_shows_no_value_and_no_mark_for_an_implied_title_with_no_text(version):
+    add_model(version, "m-1", "x/Person", implied={"title": {"en": None, "lt": None}})
+
+    shown = model_row(version, "m-1").shown_title
+
+    assert shown.value is None
+    assert shown.mark is None
+
+
+@pytest.mark.django_db
+def test_property_row_shows_no_value_and_no_mark_for_an_implied_description_with_no_text(version):
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id")
+    VersionElement.objects.filter(uuid="p-1").update(implied={"description": {"en": None, "lt": None}})
+
+    shown = property_row(version, "m-1", "Person", "id").shown_description
+
+    assert shown.value is None
+    assert shown.mark is None
+
+
+@pytest.mark.django_db
+def test_model_row_shows_no_value_and_no_mark_for_an_implied_uri_with_no_concept(version):
+    add_model(version, "m-1", "x/Person", implied={"uri": {"object": "http://x.example/P", "concept": None}})
+
+    shown = model_row(version, "m-1").shown_uri
+
+    assert shown.value is None
+    assert shown.mark is None
+
+
+@pytest.mark.django_db
+def test_model_row_shows_an_implied_translation_with_text_as_derived(version):
+    add_model(version, "m-1", "x/Person", implied={"title": {"en": None, "lt": "Asmuo"}})
+
+    shown = model_row(version, "m-1").shown_title
+
+    assert shown.value == "Asmuo"
+    assert shown.mark == "derived"

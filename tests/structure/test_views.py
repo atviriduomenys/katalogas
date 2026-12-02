@@ -6290,6 +6290,57 @@ def test_model_structure_marks_a_title_inherited_from_the_base_property_with_its
 
 
 @pytest.mark.django_db
+def test_model_structure_shows_no_dict_and_no_mark_for_an_implied_translation_or_uri_with_no_text(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person", implied={"uri": {"object": "http://x.example/P", "concept": None}})
+    add_property(version, "p-1", "m-1", "id", access="public")
+    VersionElement.objects.filter(uuid="p-1").update(implied={"title": {"en": None, "lt": None}})
+
+    resp = app.get(_model_page(version))
+
+    assert "'en'" not in resp.text
+    assert "Apskaičiuota" not in resp.text
+
+
+@pytest.mark.django_db
+def test_property_structure_shows_no_dict_and_no_mark_for_an_implied_description_with_no_text(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    VersionElement.objects.filter(uuid="p-1").update(implied={"description": {"en": None, "lt": None}})
+    url = reverse(
+        "property-structure",
+        kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "id"},
+    )
+
+    resp = app.get(url)
+
+    assert resp.context["prop"].shown_description.value is None
+    assert "'en'" not in resp.text
+    assert "Apskaičiuota" not in resp.text
+
+
+@pytest.mark.django_db
+def test_model_structure_marks_an_implied_translation_with_text_as_derived(app: DjangoTestApp):
+    version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
+    add_model(version, "m-1", "x/Person")
+    add_property(version, "p-1", "m-1", "id", access="public")
+    VersionElement.objects.filter(uuid="p-1").update(implied={"title": {"en": None, "lt": "Asmens id"}})
+
+    resp = app.get(_model_page(version))
+
+    assert "'en'" not in resp.text
+    row = _row_of(
+        resp,
+        reverse(
+            "property-structure",
+            kwargs={"pk": version.dataset.pk, "version_id": version.pk, "model": "Person", "prop": "id"},
+        ),
+    )
+    assert "Asmens id Apskaičiuota" in row.get_text(" ", strip=True)
+
+
+@pytest.mark.django_db
 def test_property_structure_marks_an_implied_eli_as_derived(app: DjangoTestApp):
     version = VersionFactory(dataset=DatasetFactory(), draft=True, status=VersionStatus.DRAFT)
     add_model(version, "m-1", "x/Person")

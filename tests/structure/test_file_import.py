@@ -1,0 +1,472 @@
+"""The structure file read with Spinta and written into a draft (spec 6.6 steps 2 to 4, 6.3, 6.4, 6.9)."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from typing import Callable
+
+from django.contrib.contenttypes.models import ContentType
+
+from vitrina.datasets.factories import DatasetFactory, RelationFactory
+from vitrina.orgs.factories import OrganizationFactory
+from vitrina.datasets.models import DatasetRelation, Relation
+from vitrina.structure import ChangeKind, VersionStatus
+from vitrina.structure import spinta as spinta_adapter
+from vitrina.structure.manifest import render_manifest
+from vitrina.structure.factories import VersionFactory, get_or_create_root_draft
+from vitrina.structure.helpers import translation_map
+from vitrina.structure.file_import import FileImportError, import_structure_file
+from vitrina.structure.imports import run_structure_import, upload_structure_import
+from vitrina.structure.models import Manifest, ManifestState, StructureImport, StructureImportState
+from vitrina.structure.tasks import build_manifest_task, run_structure_import_task
+from vitrina.structure.models import (
+    DatasetHeader,
+    DistributionElement,
+    EnumElement,
+    EnumItemElement,
+    ModelElement,
+    PrefixElement,
+    PropertyElement,
+    Version,
+    VersionElement,
+)
+from vitrina.structure.services import FrozenVersionError, create_draft
+
+GOLDEN = Path(__file__).parent / "golden"
+NAME = "datasets/gov/golden/basic"
+HEADER = [
+    "id",
+    "dataset",
+    "resource",
+    "base",
+    "model",
+    "property",
+    "type",
+    "ref",
+    "source",
+    "prepare",
+    "count",
+    "level",
+    "status",
+    "visibility",
+    "access",
+    "uri",
+    "eli",
+    "title",
+    "description",
+]
+DATASET = {"dataset": NAME, "title": "Basic", "description": "Basic description"}
+BASIC = [
+    DATASET,
+    {"type": "prefix", "ref": "dct", "uri": "http://purl.org/dc/terms/"},
+    {"type": "enum", "ref": "Status", "prepare": '"ACTIVE"'},
+    {"prepare": '"INACTIVE"'},
+    {"resource": "resource", "type": "csv", "source": "http://www.example.com/data.csv", "title": "Resource"},
+    {"model": "Person", "ref": "id", "title": "Person", "description": "Person description"},
+    {
+        "property": "id",
+        "type": "integer",
+        "level": "5",
+        "access": "open",
+        "uri": "dct:identifier",
+        "title": "Identifier",
+    },
+    {"property": "name", "type": "string", "level": "2", "access": "open", "uri": "dct:title", "title": "Name"},
+    {"property": "status", "type": "string", "ref": "Status", "level": "4", "access": "open"},
+    {"model": "Organization", "ref": "id", "title": "Organization"},
+    {"property": "id", "type": "integer", "level": "5", "access": "open", "uri": "dct:identifier"},
+    {"property": "person", "type": "ref", "ref": "Person[id]", "level": "4", "access": "open"},
+]
+
+
+def _csv(rows: list[dict[str, str]]) -> bytes:
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream, fieldnames=HEADER, lineterminator="\n")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({column: row.get(column, "") for column in HEADER})
+    return stream.getvalue().encode("utf-8")
+
+
+def _draft(name: str = NAME, organization=None) -> Version:
+    """The root draft of a dataset named `name`, whose catalogue title is fixed (the header takes it, spec 6.9)."""
+    dataset = DatasetFactory(
+        metadata=name,
+        organization=organization or OrganizationFactory(),
+        title={"en": "Title", "lt": "Title"},
+        description={"en": "Description", "lt": "Description"},
+    )
+    return get_or_create_root_draft(dataset)
+
+
+def _draft_on_release(name: str = NAME) -> Version:
+    """A draft whose parent is a released version holding BASIC. Its rows have a previous variation, so a change is a
+    PATCH or a MAJOR, as in a real second version."""
+    root = _draft(name)
+    _import(root, BASIC)
+    Version.objects.filter(pk=root.pk).update(draft=False, status=VersionStatus.PRE_RELEASE, major=1, minor=0, patch=0)
+    root.refresh_from_db()
+    return create_draft(root.dataset, parent=root)
+
+
+def _import(version: Version, rows: list[dict[str, str]]) -> None:
+    import_structure_file(version, _csv(rows), language="lt")
+
+
+def _current(version: Version, model) -> dict[str, VersionElement]:
+    """The current rows of the draft of kind `model`, by element name."""
+    rows = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(model), current_id__isnull=False
+    ).prefetch_related("current")
+    return {row.current.name: row for row in rows}
+
+
+def _model(version: Version, name: str) -> VersionElement:
+    return _current(version, ModelElement)[f"{NAME}/{name}"]
+
+
+def _property(version: Version, model: str, name: str) -> VersionElement:
+    rows = VersionElement.objects.filter(
+        version=version,
+        element_type=ContentType.objects.get_for_model(PropertyElement),
+        current_id__isnull=False,
+    ).prefetch_related("current")
+    return next(
+        row for row in rows if row.current.name == name and row.current.model_uuid == _model(version, model).uuid
+    )
+
+
+def _variations(version: Version) -> set[tuple]:
+    """Every row of the draft as (kind, uuid, current, previous): a new variation changes this set."""
+    return {
+        (row.element_type_id, row.uuid, row.current_id, row.previous_id, row.kind, json.dumps(row.change))
+        for row in VersionElement.objects.filter(version=version)
+    }
+
+
+@pytest.mark.django_db
+def test_import__writes_the_own_elements_into_the_draft():
+    version = _draft()
+
+    _import(version, BASIC)
+
+    header = VersionElement.objects.get(version=version, element_type=ContentType.objects.get_for_model(DatasetHeader))
+    assert header.current.name == NAME
+    assert set(_current(version, PrefixElement)) == {"dct"}
+    assert set(_current(version, EnumElement)) == {"Status"}
+    assert set(_current(version, ModelElement)) == {f"{NAME}/Person", f"{NAME}/Organization"}
+    assert set(_current(version, DistributionElement)) == {"resource"}
+    assert {row.current.prepare for row in _current_items(version)} == {"'ACTIVE'", "'INACTIVE'"}
+    person = _model(version, "Person")
+    assert person.current.ref == "id"
+    assert translation_map(person.current, "title") == {"lt": "Person"}
+    assert _property(version, "Person", "status").current.ref == "Status"
+    assert _property(version, "Person", "name").current.type == "string"
+
+
+def _current_items(version: Version):
+    return VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(EnumItemElement), current_id__isnull=False
+    ).prefetch_related("current")
+
+
+@pytest.mark.django_db
+def test_import__reimport_of_the_same_file_makes_no_variation():
+    version = _draft_on_release()
+    before = _variations(version)
+
+    _import(version, BASIC)
+
+    assert _variations(version) == before
+    assert not any(row.kind for row in VersionElement.objects.filter(version=version))
+
+
+@pytest.mark.django_db
+def test_import__reimport_of_an_export_with_ids_makes_no_variation():
+    version = _draft_on_release()
+    before = _variations(version)
+
+    import_structure_file(version, _export(version), language="lt")
+
+    assert _variations(version) == before
+
+
+@pytest.mark.django_db
+def test_import__a_rename_with_the_id_is_neither_a_remove_nor_an_add():
+    version = _draft_on_release()
+    person = _model(version, "Person").uuid
+    rows_before = VersionElement.objects.filter(version=version).count()
+
+    def rename(row: dict[str, str]) -> None:
+        if row["model"] == "Person":
+            row["model"] = "Human"
+
+    import_structure_file(version, _rewrite(_export(version), rename), language="lt")
+
+    renamed = _model(version, "Human")
+    assert renamed.uuid == person
+    assert renamed.kind == ChangeKind.MAJOR
+    assert renamed.origin == version
+    assert VersionElement.objects.filter(version=version, uuid=person).count() == 1
+    assert not VersionElement.objects.filter(version=version, current_id__isnull=True).exists()
+    assert VersionElement.objects.filter(version=version).count() == rows_before
+
+
+def _export(version: Version) -> bytes:
+    """The draft as the CSV the app exports: the Manifest, in Lithuanian, with the element `uuid` in the `id` column."""
+    return spinta_adapter.copy(spinta_adapter.flatten(render_manifest(version), "lt"), "csv")
+
+
+def _rewrite(content: bytes, change: Callable[[dict[str, str]], None]) -> bytes:
+    reader = csv.DictReader(io.StringIO(content.decode("utf-8")))
+    rows = list(reader)
+    for row in rows:
+        change(row)
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream, fieldnames=reader.fieldnames, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    return stream.getvalue().encode("utf-8")
+
+
+@pytest.mark.django_db
+def test_import__changed_title_is_a_patch():
+    version = _draft_on_release()
+    changed = [dict(row) for row in BASIC]
+    changed[5]["title"] = "Human"
+
+    _import(version, changed)
+
+    person = _model(version, "Person")
+    assert person.kind == ChangeKind.PATCH
+    assert person.change == {"title": {"old": {"lt": "Person"}, "new": {"lt": "Human"}}}
+
+
+@pytest.mark.django_db
+def test_import__changed_type_is_a_major_with_origin_the_draft():
+    version = _draft_on_release()
+    changed = [dict(row) for row in BASIC]
+    changed[7]["type"] = "integer"  # property `name` string -> integer
+
+    _import(version, changed)
+
+    name = _property(version, "Person", "name")
+    assert name.kind == ChangeKind.MAJOR
+    assert name.origin == version
+    assert name.change["type"] == {"old": "string", "new": "integer"}
+
+
+@pytest.mark.django_db
+def test_import__a_removed_row_is_deleted_in_its_draft():
+    version = _draft_on_release()
+    removed_uuid = _property(version, "Person", "name").uuid
+    changed = [row for row in BASIC if row.get("property") != "name"]
+
+    _import(version, changed)
+
+    removed = VersionElement.objects.get(version=version, uuid=removed_uuid)
+    assert removed.current_id is None
+    assert removed.kind == ChangeKind.MAJOR
+    assert removed.origin == version
+
+
+@pytest.mark.django_db
+def test_import__rows_of_other_datasets_are_ignored_not_rejected():
+    version = _draft()
+    other = [
+        {"dataset": "datasets/gov/golden/provider", "title": "Provider"},
+        {"model": "Region", "ref": "id", "title": "Region"},
+        {"property": "id", "type": "integer", "level": "5", "access": "open"},
+    ]
+
+    _import(version, [*BASIC, *other])
+
+    assert set(_current(version, ModelElement)) == {f"{NAME}/Person", f"{NAME}/Organization"}
+
+
+@pytest.mark.django_db
+def test_import__a_file_with_no_rows_of_the_dataset_is_refused():
+    version = _draft()
+
+    with pytest.raises(FileImportError, match="no rows of dataset"):
+        _import(version, [{"dataset": "datasets/gov/golden/provider", "title": "Provider"}])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status", [VersionStatus.PRE_RELEASE, VersionStatus.STABLE])
+def test_import__a_released_version_is_rejected(status):
+    version = VersionFactory(status=status, draft=False)
+
+    with pytest.raises(FrozenVersionError):
+        _import(version, BASIC)
+
+    assert not VersionElement.objects.filter(version=version).exists()
+
+
+@pytest.mark.django_db
+def test_import__a_reference_to_another_dataset_gets_a_dependency_pin():
+    provider = DatasetFactory(metadata="datasets/gov/golden/provider")
+    released = VersionFactory(
+        dataset=provider, status=VersionStatus.PRE_RELEASE, draft=False, major=1, minor=0, patch=0
+    )
+    RelationFactory(name=Relation.DEPENDENCY)
+    version = _draft()
+    rows = [
+        DATASET,
+        {"model": "Office", "ref": "id", "title": "Office"},
+        {
+            "property": "region",
+            "type": "ref",
+            "ref": "/datasets/gov/golden/provider/Region",
+            "level": "4",
+            "access": "open",
+        },
+    ]
+
+    _import(version, rows)
+
+    pin = DatasetRelation.objects.get(version=version)
+    assert pin.part_of == provider
+    assert pin.target_version == released
+
+
+GOLDEN_FIXTURES = {
+    "models_properties_enums": "datasets/gov/golden/basic",
+    "base_model": "datasets/gov/golden/base",
+    "dotted_properties": "datasets/gov/golden/dotted",
+    "prepare_and_comment": "datasets/gov/golden/prepare",
+    "cross_dataset_provider": "datasets/gov/golden/provider",
+    "cross_dataset_consumer": "datasets/gov/golden/consumer",
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("fixture", sorted(GOLDEN_FIXTURES))
+def test_import__export_of_an_import_is_a_fixpoint(fixture):
+    """Import a golden file, export it with the ids, import the export into another draft, and export again: the same
+    bytes (spec 6.6 step 5, the round trip that a rename relies on)."""
+    name = GOLDEN_FIXTURES[fixture]
+    first = _draft(name)
+    import_structure_file(first, (GOLDEN / f"{fixture}.csv").read_bytes(), language="lt")
+    exported = _export(first)
+
+    second = _draft(name)
+    import_structure_file(second, exported, language="lt")
+
+    assert _export(second) == exported
+
+
+def _content_rows(text: str) -> list[dict[str, str]]:
+    """The rows of a Manifest CSV that the import must reproduce: no id, no dataset row (its title is the catalogue's),
+    no blank or closing rows (layout only)."""
+    reader = csv.DictReader(io.StringIO(text))
+    rows = []
+    for row in reader:
+        if not any(row.values()) or row["dataset"] or row["base"] == "/":
+            continue
+        rows.append({key: value for key, value in row.items() if key != "id"})
+    return rows
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("fixture", ["models_properties_enums", "base_model", "dotted_properties"])
+def test_import__reads_the_golden_fixture_as_the_legacy_import_does(fixture):
+    """The rows the import writes are the rows the legacy import renders, from the golden Manifest of the same file. The
+    fixtures have no params and no comments, which this import does not read yet."""
+    version = _draft(GOLDEN_FIXTURES[fixture])
+
+    import_structure_file(version, (GOLDEN / f"{fixture}.csv").read_bytes(), language="lt")
+
+    golden = (GOLDEN / f"{fixture}.manifest.csv").read_text(encoding="utf-8")
+    assert _content_rows(_export(version).decode("utf-8")) == _content_rows(golden)
+
+
+@pytest.fixture
+def broker():
+    """The Celery enqueue of both jobs, without a broker."""
+    with (
+        patch.object(run_structure_import_task, "apply_async") as run_apply,
+        patch.object(build_manifest_task, "apply_async") as build_apply,
+    ):
+        yield SimpleNamespace(run=run_apply, build=build_apply)
+
+
+@pytest.mark.django_db
+def test_job__reads_the_uploaded_file_and_starts_the_post_processing(broker, django_capture_on_commit_callbacks):
+    version = _draft(GOLDEN_FIXTURES["models_properties_enums"])
+    with django_capture_on_commit_callbacks(execute=True):
+        record = upload_structure_import(version, (GOLDEN / "models_properties_enums.csv").read_bytes(), "basic.csv")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        run_structure_import(record.pk, record.task_id)
+
+    assert StructureImport.objects.get(pk=record.pk).state == StructureImportState.DONE
+    assert set(_current(version, ModelElement)) == {f"{NAME}/Person", f"{NAME}/Organization"}
+    manifest = Manifest.objects.get(version=version)
+    assert manifest.stale is True
+    assert manifest.state == ManifestState.QUEUED
+    assert broker.build.call_args.kwargs["task_id"] == manifest.task_id
+
+
+@pytest.mark.django_db
+def test_import__a_second_import_reuses_the_dependency_pin():
+    provider = DatasetFactory(metadata="datasets/gov/golden/provider")
+    VersionFactory(dataset=provider, status=VersionStatus.PRE_RELEASE, draft=False, major=1, minor=0, patch=0)
+    RelationFactory(name=Relation.DEPENDENCY)
+    version = _draft()
+    rows = [
+        DATASET,
+        {"model": "Office", "ref": "id", "title": "Office"},
+        {
+            "property": "region",
+            "type": "ref",
+            "ref": "/datasets/gov/golden/provider/Region",
+            "level": "4",
+            "access": "open",
+        },
+    ]
+    _import(version, rows)
+
+    _import(version, rows)
+
+    assert DatasetRelation.objects.filter(version=version).count() == 1
+
+
+@pytest.mark.django_db
+def test_import__a_row_spinta_cannot_read_is_kept_and_its_message_stored():
+    """A read error of Spinta is an error of the import, stored as a structure error. The check runs in the job (spec 6.6)."""
+    from vitrina.comments.models import Comment
+
+    version = _draft("datasets/gov/golden/invalid_unknown_type")
+
+    import_structure_file(version, (GOLDEN / "invalid_unknown_type.csv").read_bytes(), language="lt")
+
+    assert set(_current(version, ModelElement)) == {"datasets/gov/golden/invalid_unknown_type/Order"}
+    bodies = list(Comment.objects.filter(type=Comment.STRUCTURE_ERROR).values_list("body", flat=True))
+    assert any("Unknown 'integr' type" in body for body in bodies)
+
+
+@pytest.mark.django_db
+def test_import__a_dataset_named_under_another_takes_only_its_own_rows():
+    """`datasets/gov/own/ext` is a dataset of its own. Its rows are not rows of `datasets/gov/own` (spec 6.6, 6.9)."""
+    version = _draft("datasets/gov/own")
+    rows = [
+        {"dataset": "datasets/gov/own", "title": "Own"},
+        {"model": "Person", "ref": "id", "title": "Person"},
+        {"property": "id", "type": "integer", "level": "5", "access": "open"},
+        {"dataset": "datasets/gov/own/ext", "title": "Ext"},
+        {"model": "Other", "ref": "id", "title": "Other"},
+        {"property": "id", "type": "integer", "level": "5", "access": "open"},
+    ]
+
+    _import(version, rows)
+
+    assert set(_current(version, ModelElement)) == {"datasets/gov/own/Person"}
+    assert set(_current(version, PropertyElement)) == {"id"}

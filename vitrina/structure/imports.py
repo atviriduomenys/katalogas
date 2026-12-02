@@ -11,9 +11,11 @@ import logging
 import uuid
 from functools import partial
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from vitrina.structure.file_import import import_structure_file
 from vitrina.structure.manifest_build import start_manifest_job
 from vitrina.structure.models import StructureImport, StructureImportState, Version
 from vitrina.structure.services import _ensure_draft
@@ -55,7 +57,8 @@ def run_structure_import(import_id: int, task_id: str) -> None:
 
 
 def _read_file(structure_import: StructureImport) -> None:
-    """The file step. Task 40 reads the stored file here, with Spinta."""
+    """The file step: Spinta reads the stored file into the draft, in one transaction (spec 6.6)."""
+    import_structure_file(structure_import.version, bytes(structure_import.content), language=settings.LANGUAGE_CODE)
 
 
 def _enqueue(import_id: int, task_id: str, kwargs: dict) -> None:

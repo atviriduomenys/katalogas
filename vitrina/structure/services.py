@@ -1351,19 +1351,19 @@ def _catalogue_patch(header: DatasetHeader | None, dataset: Dataset) -> dict[str
     return patch
 
 
-def ensure_dataset_header(version: Version) -> None:
+def ensure_dataset_header(version: Version, element_uuid: str | None = None) -> None:
     """Gives the draft `version` the dataset header from the catalogue, when it has none (spec 6.9, D-043).
 
     The given cells are empty, and the title and description are the catalogue's. The uuid is the header row's of `version`
-    when it has one (the import's id, so an import finds the header), else a new uuid. No-op when the header exists, for
-    example in a draft copied from a released version.
+    when it has one (the import's id, so an import finds the header), else `element_uuid` (the id of a file's dataset row),
+    else a new uuid. No-op when the header exists, for example in a draft copied from a released version.
     """
     header_type = ContentType.objects.get_for_model(DatasetHeader)
     if VersionElement.objects.filter(version=version, element_type=header_type, current_id__isnull=False).exists():
         return
     dataset = version.dataset
     header = VersionElement.objects.filter(version=version, element_type=header_type).order_by("pk").first()
-    uuid_ = header.uuid if header else str(uuid.uuid4())
+    uuid_ = header.uuid if header else (element_uuid or str(uuid.uuid4()))
     index = header_index(version, dataset.current_structure_id)
     values = {
         "name": dataset.name,

@@ -19,6 +19,11 @@ from vitrina.users.factories import UserFactory
 
 # Not UTF-8, with a BOM and CRLF, so any text round trip would change it.
 UPLOAD = b"\xef\xbb\xbfname,type\r\nPerson,model\r\n\xff\x00"
+# A structure the job can read: the dataset row of the draft's dataset (the factory's default name), with no elements.
+VALID = (
+    b"id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,"
+    b"description\n,datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,Title,Description\n"
+)
 
 
 @pytest.fixture
@@ -36,8 +41,8 @@ def draft():
     return VersionFactory(status=VersionStatus.DRAFT)
 
 
-def _upload(version, **kwargs) -> StructureImport:
-    return upload_structure_import(version, UPLOAD, "structure.csv", **kwargs)
+def _upload(version, data: bytes = UPLOAD, **kwargs) -> StructureImport:
+    return upload_structure_import(version, data, "structure.csv", **kwargs)
 
 
 def _stored(record: StructureImport) -> StructureImport:
@@ -125,7 +130,7 @@ def test_job__queued_then_running_then_done(draft, broker):
 @pytest.mark.django_db
 @pytest.mark.parametrize("step", ["read", "start"])
 def test_job__a_failing_step_stores_the_error_and_does_not_raise(step, draft, broker):
-    record = _upload(draft)
+    record = _upload(draft, VALID)
     target = (
         "vitrina.structure.imports._read_file" if step == "read" else "vitrina.structure.imports.start_manifest_job"
     )
@@ -205,7 +210,7 @@ def test_job__superseded_while_running_writes_no_result(fails, draft, broker):
 
 @pytest.mark.django_db
 def test_job__ends_by_starting_the_post_processing_of_the_draft(draft, broker, django_capture_on_commit_callbacks):
-    record = _upload(draft)
+    record = _upload(draft, VALID)
 
     with django_capture_on_commit_callbacks(execute=True):
         run_structure_import(record.pk, record.task_id)
@@ -214,7 +219,8 @@ def test_job__ends_by_starting_the_post_processing_of_the_draft(draft, broker, d
     assert manifest.stale is True
     assert manifest.state == ManifestState.QUEUED
     assert manifest.task_id
-    broker.build.assert_called_once()
+    # The file's writes start the job on commit too, and the job's own start revokes that one: the job the Manifest holds
+    # is the last one queued.
     assert broker.build.call_args.kwargs["task_id"] == manifest.task_id
     assert broker.build.call_args.kwargs["args"] == [draft.pk]
     assert _stored(record).state == StructureImportState.DONE
@@ -225,7 +231,7 @@ def test_job__ends_by_starting_the_post_processing_of_the_draft(draft, broker, d
 
 @pytest.mark.django_db
 def test_task__runs_the_job_under_its_task_id(draft, broker):
-    record = _upload(draft)
+    record = _upload(draft, VALID)
 
     run_structure_import_task.apply(args=[record.pk], task_id=record.task_id)
 

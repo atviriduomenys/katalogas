@@ -99,6 +99,30 @@
         </a>
     {% endif %}
 
+    {% if dataset_header %}
+    <div class="mb-5" id="dataset-header">
+        <h4 class="custom-title is-size-4-mobile">{% translate "Duomenų rinkinio antraštė" %}</h4>
+        {% with title=dataset_header.shown_title %}{% if title.value %}
+            <p class="has-text-weight-semibold">{{ title.value }}{% include "vitrina/structure/mark.html" with shown=title %}</p>
+        {% endif %}{% endwith %}
+        {% with description=dataset_header.shown_description %}{% if description.value %}
+            <p>{{ description.value }}{% include "vitrina/structure/mark.html" with shown=description %}</p>
+        {% endif %}{% endwith %}
+        {% with access=dataset_header.shown_access %}{% if access.value is not None %}
+            <p>{% translate "Prieiga" %}: <span class="tag is-info is-light">{{ dataset_header.access_display }}</span>{% include "vitrina/structure/mark.html" with shown=access %}</p>
+        {% endif %}{% endwith %}
+        {% with visibility=dataset_header.shown_visibility %}{% if visibility.value is not None %}
+            <p>{% translate "Matomumas" %}: {{ dataset_header.visibility_display }}{% include "vitrina/structure/mark.html" with shown=visibility %}</p>
+        {% endif %}{% endwith %}
+        {% with status=dataset_header.shown_status %}{% if status.value %}
+            <p>{% translate "Būsena" %}: <span class="tag">{{ status.value.name }}</span>{% include "vitrina/structure/mark.html" with shown=status %}</p>
+        {% endif %}{% endwith %}
+        {% with eli=dataset_header.shown_eli %}{% if eli.value %}
+            <p>ELI: <a href="{{ eli.value }}" target="_blank" rel="noopener noreferrer">{{ eli.value }}</a>{% include "vitrina/structure/mark.html" with shown=eli %}</p>
+        {% endif %}{% endwith %}
+    </div>
+    {% endif %}
+
     {% if models %}
     <div class="mb-5">
         <h4 class="custom-title is-size-4-mobile">{% translate "Keitimų žurnalas" %}</h4>

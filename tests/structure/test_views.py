@@ -6361,6 +6361,35 @@ def _mark_after(text: str) -> str:
 
 
 @pytest.mark.django_db
+def test_dataset_structure_shows_the_header_values_and_marks_the_implied_ones_as_derived(app: DjangoTestApp):
+    StatusFactory(codename="develop")
+    dataset = DatasetFactory()
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    header = add_header_element(version, "x")
+    header.set_current_language("lt")
+    header.title = "Antraštė"
+    header.save()
+    VersionElement.objects.filter(version=version, uuid=header.uuid).update(
+        implied={
+            "access": "public",
+            "status": "develop",
+            "visibility": "public",
+            "eli": "https://a.example/law",
+            "description": "Derived description",
+        }
+    )
+
+    resp = app.get(reverse("dataset-structure", args=[dataset.pk, version.pk]))
+
+    shown = resp.context["dataset_header"]
+    assert (shown.shown_title.value, shown.shown_title.mark) == ("Antraštė", None)
+    assert (shown.shown_description.value, shown.shown_description.mark) == ("Derived description", "derived")
+    assert shown.shown_status.value.codename == "develop"
+    assert [shown.shown_access.mark, shown.shown_visibility.mark, shown.shown_eli.mark] == ["derived"] * 3
+    assert len(resp.html.find_all(string="Apskaičiuota")) == 5
+
+
+@pytest.mark.django_db
 def test_dataset_structure_lists_the_implied_title_uri_visibility_and_eli_of_a_model_with_their_marks(
     app: DjangoTestApp,
 ):

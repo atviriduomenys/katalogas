@@ -98,6 +98,7 @@ from vitrina.structure.element_rows import (
     PropertyRow,
     base_sections,
     enum_item_rows,
+    header_row,
     model_props_excluding_base,
     model_row_named,
     property_row,
@@ -349,6 +350,7 @@ class DatasetStructureView(
         context["export_languages"] = settings.LANGUAGES
         context["export_language"] = get_language() or settings.LANGUAGE_CODE
         context["models"] = self.models
+        context["dataset_header"] = header_row(self.metadata_version) if self.metadata_version else None
         context["version"] = dataset.dataset_version.filter(deployed__isnull=False).order_by("-deployed").first()
         context["version_id"] = self.metadata_version.pk if self.metadata_version else None
         context["has_structure"] = bool(self.models)

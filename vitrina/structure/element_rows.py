@@ -12,6 +12,7 @@ from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
+from django.utils.translation import gettext
 
 from vitrina.classifiers.models import Status
 from vitrina.structure import AccessType
@@ -30,7 +31,14 @@ from vitrina.structure.element_reads import (
     props_excluding_base,
     visibility_level,
 )
-from vitrina.structure.models import EnumItemElement, ModelElement, PropertyElement, Version, VersionElement
+from vitrina.structure.models import (
+    DatasetHeader,
+    EnumItemElement,
+    ModelElement,
+    PropertyElement,
+    Version,
+    VersionElement,
+)
 
 
 MARK_BASE = "base"
@@ -664,6 +672,73 @@ class EnumItemRow:
     @property
     def changed(self) -> bool:
         return self.row.kind is not None
+
+
+@dataclass(eq=False)
+class DatasetHeaderRow:
+    """The dataset header of a version, as the structure page shows it (spec 5.9, D-102). It has no base: marks are "derived"."""
+
+    version: Version
+    row: VersionElement
+    element: DatasetHeader
+
+    def shown(self, field_name: str) -> Shown:
+        return _shown(self.version, self.element, self.row.implied or {}, field_name, [])
+
+    @property
+    def shown_title(self) -> Shown:
+        return self.shown("title")
+
+    @property
+    def shown_description(self) -> Shown:
+        return self.shown("description")
+
+    @property
+    def shown_access(self) -> Shown:
+        return self.shown("access")
+
+    @property
+    def shown_visibility(self) -> Shown:
+        return self.shown("visibility")
+
+    @property
+    def shown_status(self) -> Shown:
+        return self.shown("status")
+
+    @property
+    def shown_eli(self) -> Shown:
+        return self.shown("eli")
+
+    @property
+    def access_display(self) -> str:
+        value = self.shown_access.value
+        return str(AccessType(value).label) if value is not None else ""
+
+    @property
+    def visibility_display(self) -> str:
+        value = self.shown_visibility.value
+        return gettext(VISIBILITY_TOOLTIPS[value]) if value in VISIBILITY_TOOLTIPS else ""
+
+
+VISIBILITY_TOOLTIPS = {
+    0: "Metaduomenys nepublikuojami",
+    1: "Naudojamas informacinės sistemos (IS) lygmeniu",
+    2: "Naudojamas LT lygmeniu",
+    3: "Naudojamas EU lygmeniu",
+}
+
+
+def header_row(version: Version) -> DatasetHeaderRow | None:
+    """The dataset header row of `version`, None when the version has none."""
+    row = VersionElement.objects.filter(
+        version=version,
+        element_type=ContentType.objects.get_for_model(DatasetHeader),
+        current_id__isnull=False,
+    ).first()
+    if row is None:
+        return None
+    element = DatasetHeader.objects.filter(pk=row.current_id).first()
+    return DatasetHeaderRow(version=version, row=row, element=element) if element is not None else None
 
 
 def enum_item_rows(version: Version, list_uuid: str, allowed_visibilities: set[int]) -> list[EnumItemRow]:

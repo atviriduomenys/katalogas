@@ -197,9 +197,11 @@ class ResourceUpdateView(LoginRequiredMixin, PermissionRequiredMixin, Translatab
                 Version,
                 pk=version_id,
             )
-            if not self.metadata_version.is_draft():
-                messages.error(request, _("Negalima redaguoti pateikties, kai versijos būsena nėra juodraštis."))
-                return redirect(self.resource.get_absolute_url())
+        # The row's own version too, so the no-version URL cannot change a released row (D-069).
+        versions = [v for v in (self.metadata_version, self.resource.metadata_version) if v is not None]
+        if not all(v.is_draft() for v in versions):
+            messages.error(request, _("Negalima redaguoti pateikties, kai versijos būsena nėra juodraštis."))
+            return redirect(self.resource.get_absolute_url())
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):

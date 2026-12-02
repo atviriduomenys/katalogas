@@ -94,6 +94,28 @@ def test_distribution_schema_file_not_changed_on_released_version(app: DjangoTes
     assert DatasetDistribution.objects.get(pk=resource.pk).schema_file is None
 
 
+@pytest.mark.django_db
+def test_distribution_no_version_url_on_released_row_changes_nothing(app: DjangoTestApp):
+    resource = DatasetDistributionFactory(title="base title", description="base description")
+    ModelFactory(dataset=resource.dataset, distribution=resource)
+    resource.refresh_from_db()
+    version = resource.metadata_version
+    change_url = reverse("resource-change-no-version", kwargs={"pk": resource.id})
+    app.set_user(UserFactory(is_staff=True))
+    form = app.get(change_url).forms["resource-form"]
+    version.draft = False
+    version.save()
+    assert app.get(change_url).status_code == 302
+
+    form["schema_file"] = Upload("openapi.yaml", YAML_SCHEMA, "application/yaml")
+    form["title"] = "changed title"
+    form.submit()
+
+    resource.refresh_from_db()
+    assert resource.schema_file is None
+    assert resource.title == "base title"
+
+
 def _fill_service_form(form) -> None:
     form["title"] = "Service with schema"
     form["name"] = "service_schema"

@@ -50,7 +50,6 @@ from vitrina.structure.factories import (
     ModelScopeFactory,
     MetadataFactory,
     PropertyFactory,
-    PrefixFactory,
     VersionFactory,
     UMLDiagramFactory,
     get_or_create_root_draft,
@@ -1576,7 +1575,8 @@ def test_model_create(app: DjangoTestApp):
     dataset = DatasetFactory(metadata="test/dataset")
     version = dataset.metadata.first().metadata_version
     model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
-    PrefixFactory(name="dcat", metadata_version=version)
+    prefix = PrefixElement.objects.create(uuid="dcat-prefix", name="dcat", uri="http://www.w3.org/ns/dcat#")
+    add_element(version, prefix, "dcat-prefix")
 
     MetadataFactory(
         uuid="m-1",

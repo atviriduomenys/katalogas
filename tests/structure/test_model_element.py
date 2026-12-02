@@ -558,7 +558,7 @@ def test_model_update_writes_the_values_key_list_and_resource_to_the_model_row(a
     form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "TestModel"])).forms["model-form"]
     form["name"] = "UpdatedModel"
     form["title"] = "Atnaujintas"
-    form["ref"].force_value([prop2.pk, prop1.pk])
+    form["ref"].force_value([prop2.element_uuid, prop1.element_uuid])
     form["distribution"] = str(resource.pk)
     form["is_parameterized"] = True
     form.submit()

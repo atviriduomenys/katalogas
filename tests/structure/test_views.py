@@ -1615,9 +1615,9 @@ def test_model_create(app: DjangoTestApp):
     form["level"] = 3
     form["title"] = "Test model"
     form["description"] = "Model for testing"
-    form["base"].force_value([model.pk])
+    form["base"].force_value([model.element_uuid])
     form["base_level"] = 4
-    form["base_ref"].force_value([prop.pk])
+    form["base_ref"].force_value([prop.element_uuid])
     form["comment"] = "Added Model"
     resp = form.submit()
 
@@ -1674,8 +1674,8 @@ def test_model_update(app: DjangoTestApp):
     form = app.get(url).forms["model-form"]
     form["name"] = "UpdatedModel"
     form["prepare"] = "sort(prop1)"
-    form["ref"].force_value([prop2.pk, prop1.pk])
-    form["base"].force_value([base_model.pk])
+    form["ref"].force_value([prop2.element_uuid, prop1.element_uuid])
+    form["base"].force_value([base_model.element_uuid])
     form["comment"] = "Updated Model"
     resp = form.submit()
     model.refresh_from_db()
@@ -2684,8 +2684,8 @@ def test_property_create__ref_with_composite_key(app: DjangoTestApp):
     # Select2 fields load options dynamically via AJAX, so webtest cannot see
     # any options in the rendered HTML. force_value() bypasses option validation
     # and sets the value directly, skipping the "Option not found" error.
-    form["ref"].force_value(ref_model.pk)
-    form["ref_props"].force_value([ref_property_1.pk, ref_property_2.pk])
+    form["ref"].force_value(ref_model.element_uuid)
+    form["ref_props"].force_value([ref_property_1.element_uuid, ref_property_2.element_uuid])
 
     response = form.submit().follow()
 
@@ -3778,8 +3778,8 @@ def test_property_update__ref_with_composite_key(app: DjangoTestApp):
     # Select2 fields load options dynamically via AJAX, so webtest cannot see
     # any options in the rendered HTML. force_value() bypasses option validation
     # and sets the value directly, skipping the "Option not found" error.
-    form["ref"].force_value(ref_model.pk)
-    form["ref_props"].force_value([ref_property_1.pk, ref_property_2.pk])
+    form["ref"].force_value(ref_model.element_uuid)
+    form["ref_props"].force_value([ref_property_1.element_uuid, ref_property_2.element_uuid])
 
     response = form.submit().follow()
 

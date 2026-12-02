@@ -12,6 +12,7 @@ from tests.structure.helpers import restore_legacy_metadata
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from vitrina.structure.services import create_draft
+from vitrina.structure.element_reads import model_elements, version_property_elements
 from vitrina.datasets.models import Dataset
 from vitrina.structure import AccessType
 from vitrina.structure.forms import BaseWidget, PropertyRefWidget, RefWidget
@@ -203,14 +204,15 @@ def test_choice_labels_and_searches_read_the_element_rows():
         _csv(slug, rows=[*_model("Person", title="Asmuo"), {"property": "code", "type": "string", "title": "Kodas"}]),
     )
     _keyed_without_metadata(version)
-    person = _person(version)
+    person = model_elements(version).get(name__endswith="/Person")
 
     assert BaseWidget().label_from_instance(person) == "Person - Asmuo"
     assert PropertyRefWidget().label_from_instance(person) == "Person - Asmuo"
-    assert list(BaseWidget().filter_queryset(None, "Asm", Model.objects.all())) == [person]
-    assert list(BaseWidget().filter_queryset(None, "Person", Model.objects.all())) == [person]
-    code = _prop(version, "code")
-    assert list(RefWidget().filter_queryset(None, "cod", Property.objects.all())) == [code]
+    assert list(BaseWidget().filter_queryset(None, "Asm", model_elements(version))) == [person]
+    assert list(BaseWidget().filter_queryset(None, "Person", model_elements(version))) == [person]
+    assert BaseWidget().result_from_instance(person, None)["id"] == person.uuid
+    code = version_property_elements(version).get(name="code")
+    assert list(RefWidget().filter_queryset(None, "cod", version_property_elements(version))) == [code]
 
 
 def _release(version: Version) -> Version:

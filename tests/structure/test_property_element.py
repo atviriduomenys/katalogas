@@ -607,8 +607,8 @@ def test_property_create_with_a_reference_writes_the_ref_and_its_keys(app: Djang
     form = app.get(reverse("property-create", args=[dataset.pk, version.pk, "Country"])).forms["property-form"]
     form["name"] = "continent"
     form["type"] = "ref"
-    form["ref"].force_value(continent.pk)
-    form["ref_props"].force_value([id_prop.pk, code_prop.pk])
+    form["ref"].force_value(continent.element_uuid)
+    form["ref_props"].force_value([id_prop.element_uuid, code_prop.element_uuid])
     form.submit()
 
     legacy = _legacy(version, "continent")
@@ -655,8 +655,8 @@ def test_property_update_writes_the_reference_and_its_keys_to_the_property_row(a
     form = app.get(reverse("property-update", args=[dataset.pk, version.pk, "Country", "continent"])).forms[
         "property-form"
     ]
-    form["ref"].force_value(continent.pk)
-    form["ref_props"].force_value([code_prop.pk, id_prop.pk])
+    form["ref"].force_value(continent.element_uuid)
+    form["ref_props"].force_value([code_prop.element_uuid, id_prop.element_uuid])
     form.submit()
 
     element = _element_of(version, _uuid(version, "continent")).current

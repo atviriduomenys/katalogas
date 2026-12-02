@@ -418,9 +418,9 @@ def test_model_create_with_a_base_writes_the_base_row_with_the_model_uuid(app: D
 
     form = app.get(reverse("model-create", args=[dataset.pk, version.pk])).forms["model-form"]
     form["name"] = "Child"
-    form["base"].force_value([person.pk])
+    form["base"].force_value([person.element_uuid])
     form["base_level"] = 4
-    form["base_ref"].force_value([id_prop.pk])
+    form["base_ref"].force_value([id_prop.element_uuid])
     form.submit()
 
     legacy_base = _ui_model(version, "Child").base
@@ -443,7 +443,7 @@ def test_model_update_that_changes_the_base_moves_the_base_row(app: DjangoTestAp
     place = _ui_model(version, "Place")
 
     form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "Child"])).forms["model-form"]
-    form["base"].force_value([place.pk])
+    form["base"].force_value([place.element_uuid])
     form.submit()
 
     [row] = [row for row in _rows(version) if row.current.model_uuid == _child_uuid(version, "Child")]
@@ -477,7 +477,7 @@ def test_model_update_with_the_same_base_edits_the_base_row(app: DjangoTestApp):
     person = _ui_model(version, "Person")
 
     form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "Child"])).forms["model-form"]
-    form["base"].force_value([person.pk])
+    form["base"].force_value([person.element_uuid])
     form["base_level"] = 3
     form.submit()
 
@@ -590,9 +590,9 @@ def test_model_create_with_a_base_writes_no_base_metadata_row_and_the_element_ha
 
     form = app.get(reverse("model-create", args=[dataset.pk, version.pk])).forms["model-form"]
     form["name"] = "Child"
-    form["base"].force_value([person.pk])
+    form["base"].force_value([person.element_uuid])
     form["base_level"] = 4
-    form["base_ref"].force_value([id_prop.pk])
+    form["base_ref"].force_value([id_prop.element_uuid])
     form.submit()
 
     assert not _base_metadata(version).exists()
@@ -614,7 +614,7 @@ def test_model_update_that_changes_the_base_writes_no_base_metadata_row(app: Dja
     place = _ui_model(version, "Place")
 
     form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "Child"])).forms["model-form"]
-    form["base"].force_value([place.pk])
+    form["base"].force_value([place.element_uuid])
     form.submit()
 
     assert list(_base_metadata(version).order_by("pk").values()) == before
@@ -633,7 +633,7 @@ def test_model_update_with_the_same_base_writes_no_base_metadata_row_and_edits_t
     person = _ui_model(version, "Person")
 
     form = app.get(reverse("model-update", args=[dataset.pk, version.pk, "Child"])).forms["model-form"]
-    form["base"].force_value([person.pk])
+    form["base"].force_value([person.element_uuid])
     form["base_level"] = 3
     form.submit()
 

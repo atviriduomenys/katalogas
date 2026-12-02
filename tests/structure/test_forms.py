@@ -20,6 +20,7 @@ from tests.structure.test_element_rows import add_model, add_property
 from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_param_element import _resource_with_param
+from vitrina.structure.element_reads import model_elements, version_property_elements
 from vitrina.structure.forms import (
     EnumForm,
     ModelChoiceTypeField,
@@ -674,3 +675,80 @@ class TestModelFormDistributionName:
         form = ModelUpdateForm(None, version.dataset, version, model_uuid=model_uuid, data=data)
 
         assert "distribution" not in form.errors
+
+
+def _choice_data(**values) -> dict:
+    """A model form POST with the required choices empty, and `values` as the chosen fields."""
+    return {"name": "Child", "level": "None", "visibility": "None", "base_ref": [], "ref": [], **values}
+
+
+class TestChoiceFieldsTakeTheElementUuid:
+    """The Model and Property choice fields take the element uuid of the version, not a legacy pk (D-084)."""
+
+    def test_choices_are_the_element_rows_of_the_version(self):
+        version = _model_import(
+            "choice-querysets", rows=[*_model("Place", title="P"), _property("code", type="string")]
+        )
+        model_uuid = _model_uuid(version)
+
+        create = ModelCreateForm(None, version.dataset, version)
+        update = ModelUpdateForm(None, version.dataset, version, model_uuid=model_uuid)
+        prop = _property_form(version, model_uuid)
+
+        assert create.fields["base"].queryset.model is ModelElement
+        assert set(create.fields["base"].queryset) == set(model_elements(version))
+        assert create.fields["base_ref"].queryset.model is PropertyElement
+        assert set(update.fields["ref"].queryset) == set(version_property_elements(version))
+        assert prop.fields["ref"].queryset.model is ModelElement
+        assert set(prop.fields["ref_props"].queryset) == set(version_property_elements(version))
+
+    def test_a_base_is_saved_by_the_element_uuid_of_the_base_model(self):
+        version = _model_import("choice-base-uuid", rows=_model("Place", title="P"))
+        place = _uuid_of(version, ModelElement, name__endswith="/Place")
+
+        form = ModelCreateForm(None, version.dataset, version, data=_choice_data(base=place))
+
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["base"].uuid == place
+
+    def test_a_base_given_by_the_legacy_pk_of_another_version_is_refused(self):
+        other = _model_import("choice-base-other")
+        version = _model_import("choice-base-here", rows=_model("Place", title="P"))
+        legacy_pk = Model.objects.get(metadata_version=other).pk
+
+        form = ModelCreateForm(None, version.dataset, version, data=_choice_data(base=str(legacy_pk)))
+
+        assert "base" in form.errors
+
+    def test_update_form_shows_the_element_uuid_of_the_base_model(self):
+        version = _model_import(
+            "choice-base-initial",
+            rows=[{"base": "Person", **BASE_CELLS}, *_model("Child", title="C")],
+        )
+        child_uuid = _uuid_of(version, ModelElement, name__endswith="/Child")
+        legacy = Model.objects.get(metadata_version=version, element_uuid=child_uuid)
+
+        form = ModelUpdateForm(None, version.dataset, version, model_uuid=child_uuid, legacy=legacy)
+
+        assert form.initial["base"] == _model_uuid(version)
+
+    def test_a_reference_is_saved_by_element_uuids_and_a_legacy_pk_is_refused(self):
+        version = _model_import("choice-prop-ref", rows=[*_model("Place", title="P"), _property("code", type="string")])
+        place = _uuid_of(version, ModelElement, name__endswith="/Place")
+        code = _uuid_of(version, PropertyElement, name="code")
+        data = {
+            "dataset_id": version.dataset.pk,
+            "name": "ref_field",
+            "type": "ref",
+            "ref": place,
+            "ref_props": [code],
+        }
+        legacy_pk = Model.objects.get(metadata_version=version, element_uuid=place).pk
+
+        form = _property_form(version, _model_uuid(version), data=data)
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["ref"].uuid == place
+        assert [row.uuid for row in form.cleaned_data["ref_props"]] == [code]
+
+        refused = _property_form(version, _model_uuid(version), data={**data, "ref": str(legacy_pk)})
+        assert "ref" in refused.errors

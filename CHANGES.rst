@@ -197,6 +197,11 @@ https://github.com/atviriduomenys/katalogas/issues/2867
 - Add ``VIISP_LOGIN_URL`` to .env.
 - Update ``setings.py`` ``CONTENT_SECURITY_POLICY`` to allow form submissions to VIISP.
 
+https://github.com/atviriduomenys/katalogas/issues/2876
+
+- Remove category icon from ``Dataset`` list items.
+- Tidy up ``Dataset`` list and change the order in which properties are displayed.
+
 v 1.27.0 (2026-10-23)
 ==================
 

@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -31,6 +33,9 @@ from vitrina.users.models import User
 from filer.models import File
 
 from vitrina.resources.models import Format
+from vitrina.structure.element_reads import header_element
+from vitrina.structure.models import Version as StructureVersion
+from vitrina.structure.services import create_draft, ensure_dataset_header
 
 
 XSS_PAYLOAD = "<script>alert('xss')</script>"
@@ -354,7 +359,7 @@ class TestCatalogResourceForm:
 
 
 class TestResourceSubclassForm:
-    def test_aprof_is_not_offered(self, app: DjangoTestApp):
+    def test_aprof_is_offered_to_resource_manager(self, app: DjangoTestApp):
         organization = OrganizationFactory()
         DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
         user = UserFactory()
@@ -370,7 +375,7 @@ class TestResourceSubclassForm:
         form = app.get(reverse("resource-subclass-add", kwargs={"pk": organization.id})).context["form"]
 
         subclass_names = {s.name for s in form.fields["subclass"].queryset}
-        assert DCATResourceSubclass.APROF not in subclass_names
+        assert DCATResourceSubclass.APROF in subclass_names
         assert DCATResourceSubclass.INFORMATION_SYSTEM in subclass_names
 
     def test_aprof_is_not_offered_to_open_data_representative(self, app: DjangoTestApp):
@@ -570,3 +575,72 @@ def test_aprof_create_form_keeps_the_vocab_code_as_the_whole_name():
 
     assert form.is_valid(), form.errors
     assert form.get_dataset_name() == "locn"
+
+
+def _resource_manager_app(app: DjangoTestApp, organization: Organization) -> None:
+    user = UserFactory()
+    RepresentativeFactory(
+        organization=organization,
+        content_type=ContentType.objects.get_for_model(organization),
+        object_id=organization.pk,
+        user=user,
+        role=Representative.RESOURCE_MANAGER,
+    )
+    app.set_user(user)
+
+
+@pytest.mark.django_db
+def test_legacy_create_view_for_aprof_uses_aprof_form(app: DjangoTestApp):
+    organization = _organization_with_vocab("locn")
+    _resource_manager_app(app, organization)
+    subclass = _aprof_subclass()
+
+    response = app.get(reverse("dataset-add", kwargs={"pk": organization.id, "subclass_uuid": subclass.pk}))
+
+    assert isinstance(response.context["form"], AprofResourceForm)
+
+
+@pytest.mark.django_db
+def test_legacy_post_creates_an_aprof_with_a_root_draft(app: DjangoTestApp):
+    organization = _organization_with_vocab("locn")
+    _resource_manager_app(app, organization)
+    subclass = _aprof_subclass()
+    url = reverse("dataset-add", kwargs={"pk": organization.id, "subclass_uuid": subclass.pk})
+    form = app.get(url).forms["dataset-form"]
+    form["title"] = "Legacy APROF"
+    form["description"] = "Legacy APROF description"
+    form["name"] = "locn"
+
+    with (
+        patch("vitrina.datasets.views.create_draft", wraps=create_draft) as spy_draft,
+        patch("vitrina.datasets.views.ensure_dataset_header", wraps=ensure_dataset_header) as spy_header,
+    ):
+        response = form.submit()
+
+    dataset = Dataset.objects.filter(translations__title="Legacy APROF").distinct().get()
+    assert response.status_code == 302
+    assert dataset.subclass == subclass
+    assert dataset.name == "locn"
+    assert spy_draft.call_count == 1
+    assert spy_header.call_count == 1
+    draft = StructureVersion.objects.get(dataset=dataset, draft=True)
+    assert draft.parent_id is None
+    assert header_element(draft) is not None
+
+
+@pytest.mark.django_db
+def test_legacy_post_refuses_an_aprof_name_that_is_not_a_vocab_row(app: DjangoTestApp):
+    organization = _organization_with_vocab("locn")
+    _resource_manager_app(app, organization)
+    subclass = _aprof_subclass()
+    url = reverse("dataset-add", kwargs={"pk": organization.id, "subclass_uuid": subclass.pk})
+    form = app.get(url).forms["dataset-form"]
+    form["title"] = "Legacy APROF"
+    form["description"] = "Legacy APROF description"
+    form["name"] = "dct"
+
+    response = form.submit()
+
+    assert response.status_code == 200
+    assert "name" in response.context["form"].errors
+    assert not Dataset.objects.filter(translations__title="Legacy APROF").exists()

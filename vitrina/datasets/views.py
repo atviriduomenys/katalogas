@@ -86,6 +86,7 @@ from vitrina.datasets.forms import (
     DatasetResourceForm,
     CatalogResourceForm,
 )
+from vitrina.dcat.forms.dataset_forms import AprofResourceForm
 from vitrina.datasets.helpers import (
     is_manager_dataset_list,
     generate_unique_dataset_name,
@@ -1005,13 +1006,19 @@ class DatasetCreateView(
             return DatasetResourceForm
         if subclass.name == DCATResourceSubclass.CATALOG:
             return CatalogResourceForm
+        if subclass.name == DCATResourceSubclass.APROF:
+            return AprofResourceForm
 
         return ResourceForm
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
-        kwargs["request"] = self.request
         kwargs["organization"] = get_object_or_404(Organization, id=self.kwargs["pk"])
+        if self.get_form_class() is AprofResourceForm:
+            # The APROF form takes (organization, url_parent), as in the wizard, and no request.
+            kwargs["url_parent"] = None
+        else:
+            kwargs["request"] = self.request
         return kwargs
 
     def form_valid(self, form):
@@ -1058,7 +1065,7 @@ class DatasetCreateView(
 
         self.object.save()
         tags = form.cleaned_data.get("tags")
-        self.object.tags.set(tags)
+        self.object.tags.set(tags or [])
         self.object.information_system_publishers.set(form.cleaned_data.get("information_system_publishers") or [])
         self.object.save()
 

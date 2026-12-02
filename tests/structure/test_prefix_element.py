@@ -10,10 +10,10 @@ from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
-from tests.structure.helpers import as_lt
+from tests.structure.helpers import as_lt, restore_legacy_metadata
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import DatasetHeader, Metadata, Prefix, PrefixElement, Version, VersionElement
-from vitrina.structure.services import create_draft, edit_element
+from vitrina.structure.services import _prefixes_to_tabular, create_draft, edit_element
 
 backfill = importlib.import_module("vitrina.structure.migrations.0045_prefix_element_backfill")
 
@@ -82,29 +82,62 @@ def _released(version: Version, number: tuple[int, int, int] = (1, 0, 0)) -> Ver
 
 
 @pytest.mark.django_db
-def test_import_writes_one_metadata_row_and_one_prefix_row_with_the_same_content():
+def test_import_writes_one_prefix_row_with_the_element_key_and_no_metadata_row():
     dataset = _dataset(_name("prefix-dual"))
     version = _import(dataset, _file("prefix-dual", rows=[DATASET_PREFIX]))
 
-    legacy = {meta.name: meta for meta in _legacy(version)}
+    assert _legacy(version) == []
+    legacy = {prefix.name: prefix for prefix in Prefix.objects.filter(metadata_version=version)}
     rows = _by_name(version)
     assert set(legacy) == set(rows) == {"p0", "dp"}
 
-    for name, meta in legacy.items():
+    for name, prefix in legacy.items():
         row = rows[name]
         element = row.current
-        assert element.uuid == meta.uuid == row.uuid
-        assert (element.name, element.uri, element.ref) == (meta.name, meta.uri, meta.ref)
+        assert prefix.element_uuid == row.uuid
+        assert (element.name, element.uri) == (prefix.name, prefix.uri)
         assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
         assert row.index is not None
 
     dataset_prefix = rows["dp"].current
+    assert dataset_prefix.ref == "dp"
     assert dataset_prefix.owner_uuid == _header_uuid(version)
     assert _translations(dataset_prefix) == {
         "title": {"lt": "Dataset prefix"},
         "description": {"lt": "Aprašymas"},
     }
     assert rows["p0"].current.owner_uuid == ""
+
+
+@pytest.mark.django_db
+def test_a_re_import_keeps_the_prefix_pk_and_element_uuid_and_writes_no_metadata_row():
+    dataset = _dataset(_name("prefix-reimport"))
+    csv = _file("prefix-reimport", rows=[DATASET_PREFIX])
+    version = _import(dataset, csv)
+    before = {
+        prefix.name: (prefix.pk, prefix.element_uuid) for prefix in Prefix.objects.filter(metadata_version=version)
+    }
+    assert before["dp"][1] == PREFIX_ID
+
+    _import(dataset, csv, version)
+
+    after = {
+        prefix.name: (prefix.pk, prefix.element_uuid) for prefix in Prefix.objects.filter(metadata_version=version)
+    }
+    assert after == before
+    assert _legacy(version) == []
+
+
+@pytest.mark.django_db
+def test_a_removed_prefix_loses_its_legacy_row_and_the_kept_one_keeps_its_pk():
+    dataset = _dataset(_name("prefix-stale-key"))
+    version = _import(dataset, _file("prefix-stale-key", prefixes=1, rows=[DATASET_PREFIX]))
+    kept = Prefix.objects.get(metadata_version=version, name="p0")
+
+    _import(dataset, _file("prefix-stale-key", prefixes=1, rows=[]), version)
+
+    assert not Prefix.objects.filter(metadata_version=version, name="dp").exists()
+    assert Prefix.objects.get(metadata_version=version, name="p0").pk == kept.pk
 
 
 @pytest.mark.django_db
@@ -133,7 +166,7 @@ def test_a_prefix_that_is_no_longer_in_the_import_is_removed_from_the_draft():
     _import(dataset, _file("prefix-removed", prefixes=0, rows=[]), version)
 
     assert not _rows(version).exists()
-    assert not any(meta.name == "dp" for meta in _legacy(version))
+    assert not Prefix.objects.filter(metadata_version=version, name="dp").exists()
 
 
 @pytest.mark.django_db
@@ -182,7 +215,7 @@ def test_render_reads_the_prefix_from_the_prefix_row():
         "title": "Dataset prefix",
         "description": "Aprašymas",
     }
-    assert Metadata.objects.get(uuid=PREFIX_ID, metadata_version=version).uri == "http://example.com/dp/"
+    assert not Metadata.objects.filter(uuid=PREFIX_ID, metadata_version=version).exists()
 
 
 @pytest.mark.django_db
@@ -219,6 +252,7 @@ def test_backfill_gives_the_prefix_its_content_and_a_unique_index():
 
     imported = {row.uuid: content(row) for row in _rows(version)}
     assert len(imported) == 3
+    restore_legacy_metadata(version)
     _forget_prefixes()
 
     backfill.backfill_prefixes(django_apps, None)
@@ -239,6 +273,8 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
     _released(version)
     second = create_draft(dataset, version)
     _import(dataset, csv, second)
+    restore_legacy_metadata(version)
+    restore_legacy_metadata(second)
     _forget_prefixes()
 
     backfill.backfill_prefixes(django_apps, None)
@@ -255,8 +291,66 @@ def test_backfill_gives_no_row_to_a_dataset_prefix_whose_header_has_no_row_in_th
     VersionElement.objects.filter(
         version=version, element_type=ContentType.objects.get_for_model(DatasetHeader)
     ).delete()
+    restore_legacy_metadata(version)
     _forget_prefixes()
 
     backfill.backfill_prefixes(django_apps, None)
 
     assert not _rows(version).exists()
+
+
+@pytest.mark.django_db
+def test_backfill_gives_a_legacy_prefix_the_uuid_of_its_metadata_row_in_its_version():
+    backfill = importlib.import_module("vitrina.structure.migrations.0065_prefix_element_uuid_backfill")
+    dataset = _dataset(_name("prefix-key-backfill"))
+    version = _import(dataset, _file("prefix-key-backfill", prefixes=0, rows=[DATASET_PREFIX]))
+    other = create_draft(dataset, _released(version))
+    prefix_type = ContentType.objects.get_for_model(Prefix)
+
+    def legacy(*rows: tuple[str, Version]) -> Prefix:
+        prefix = Prefix.objects.create(name="x", uri="http://example.com/x/", metadata_version=version)
+        for uuid_, meta_version in rows:
+            Metadata.objects.create(
+                dataset=dataset,
+                uuid=uuid_,
+                content_type=prefix_type,
+                object_id=prefix.pk,
+                metadata_version=meta_version,
+                version=1,
+            )
+        return prefix
+
+    with_row = legacy(("uuid-a", version))
+    other_version_only = legacy(("uuid-b", other))
+    first_of_two = legacy(("uuid-c1", version), ("uuid-c2", version))
+    none = Prefix.objects.create(name="none", uri="", metadata_version=version)
+
+    backfill.backfill_element_uuid(django_apps, None)
+
+    assert Prefix.objects.get(pk=with_row.pk).element_uuid == "uuid-a"
+    assert Prefix.objects.get(pk=other_version_only.pk).element_uuid == ""
+    assert Prefix.objects.get(pk=first_of_two.pk).element_uuid == "uuid-c1"
+    assert Prefix.objects.get(pk=none.pk).element_uuid == ""
+    assert Metadata.objects.filter(content_type=prefix_type).count() == 4
+
+
+@pytest.mark.django_db
+def test_the_prefix_reader_yields_no_row_for_a_dataset_with_no_header_row():
+    dataset = _dataset(_name("prefix-reader-orphan"))
+    version = _import(dataset, _file("prefix-reader-orphan", prefixes=0, rows=[DATASET_PREFIX]))
+    VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(DatasetHeader)
+    ).delete()
+
+    assert list(_prefixes_to_tabular(dataset, separator=True, version=version)) == []
+
+
+@pytest.mark.django_db
+def test_the_structure_prefixes_are_read_from_the_latest_version_when_no_version_is_given():
+    dataset = _dataset(_name("prefix-reader-latest"))
+    version = _import(dataset, _file("prefix-reader-latest", prefixes=1, rows=[]))
+
+    rows = list(_prefixes_to_tabular(dataset.current_structure, version=None))
+
+    assert [row["ref"] for row in rows] == ["p0"]
+    assert rows == list(_prefixes_to_tabular(dataset.current_structure, version=version))

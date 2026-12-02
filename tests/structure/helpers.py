@@ -81,8 +81,8 @@ def add_header_element(version, name: str):
 
 
 def restore_legacy_metadata(version) -> None:
-    """Writes the `Metadata` rows of the legacy models, properties, enum items, param items and bases of `version`, as the
-    import wrote them before the stop (35-1-16, 35-1-17 units 01 to 03).
+    """Writes the `Metadata` rows of the legacy models, properties, enum items, param items, bases and prefixes of `version`,
+    as the import wrote them before the stop (35-1-16, 35-1-17 units 01 to 04).
 
     The backfills of the element rows read these rows (D-065). The content is the element row's, so each backfill gets the
     content the import had. The row's uuid is the element key.
@@ -99,6 +99,8 @@ def restore_legacy_metadata(version) -> None:
         ModelElement,
         ParamItem,
         ParamItemElement,
+        Prefix,
+        PrefixElement,
         Property,
         PropertyElement,
     )
@@ -227,6 +229,33 @@ def restore_legacy_metadata(version) -> None:
             prepare=element.prepare,
             level_given=element.level_given,
             access=access_level(element.access),
+            title=element.safe_translation_getter("title", any_language=True) or "",
+            description=element.safe_translation_getter("description", any_language=True) or "",
+            version=1,
+            order=row.index,
+        )
+    for legacy in Prefix.objects.filter(metadata_version=version).exclude(element_uuid=""):
+        row = VersionElement.objects.filter(
+            version=version,
+            element_type=ContentType.objects.get_for_model(PrefixElement),
+            uuid=legacy.element_uuid,
+            current_id__isnull=False,
+        ).first()
+        if row is None:
+            continue
+        element = row.current
+        Metadata.objects.create(
+            uuid=legacy.element_uuid,
+            dataset=version.dataset,
+            content_type=ContentType.objects.get_for_model(Prefix),
+            object_id=legacy.pk,
+            metadata_version=version,
+            name=element.name,
+            uri=element.uri,
+            ref=element.ref,
+            source=element.source,
+            status=Status.objects.filter(codename=element.status).first(),
+            level_given=element.level_given,
             title=element.safe_translation_getter("title", any_language=True) or "",
             description=element.safe_translation_getter("description", any_language=True) or "",
             version=1,

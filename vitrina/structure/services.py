@@ -39,6 +39,7 @@ from vitrina.orgs.services import (
     PROPERTY_VISIBILITY_ACL,
     ENUM_VISIBILITY_ACL,
 )
+from vitrina.orgs.models import WhitelistedCodeName
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import ChangeKind, spinta as spinta_adapter
@@ -1188,22 +1189,23 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
         _create_errors([message], dataset.current_structure)
         return
 
-    manifest_names = list({manifest.name for _, manifest in to_process if manifest.name})
+    # The header takes the catalogue name, also when the manifest names the IS prefix of an `is` row (spec 6.9, D-043).
+    header_name = dataset.name
     dataset_meta_uuid_by_name: dict[str, str] = {}
-    if manifest_names:
+    if header_name:
         for row in VersionElement.objects.filter(
             version=metadata_version,
             element_type=header_type,
             current_id__isnull=False,
-            name__in=manifest_names,
+            name=header_name,
         ).only("uuid", "name"):
             dataset_meta_uuid_by_name.setdefault(row.name, row.uuid)
 
     # One query: names already claimed by another dataset (globally, not version-scoped).
     conflict_by_name: dict[str, VersionElement] = {}
-    if manifest_names:
+    if header_name:
         for row in (
-            VersionElement.objects.filter(element_type=header_type, current_id__isnull=False, name__in=manifest_names)
+            VersionElement.objects.filter(element_type=header_type, current_id__isnull=False, name=header_name)
             .exclude(version__dataset=dataset)
             .order_by("pk")
             .only("pk", "name", "uuid")
@@ -1211,22 +1213,22 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
             conflict_by_name.setdefault(row.name, row)
 
     for order, meta in to_process:
-        if meta.name:
-            metadata = conflict_by_name.get(meta.name)
+        if header_name:
+            metadata = conflict_by_name.get(header_name)
         else:
             metadata = (
-                VersionElement.objects.filter(element_type=header_type, current_id__isnull=False, name=meta.name)
+                VersionElement.objects.filter(element_type=header_type, current_id__isnull=False, name=header_name)
                 .exclude(version__dataset=dataset)
                 .first()
             )
         if metadata:
-            meta.errors.append(_(f'Duomenų išteklius "{meta.name}" jau egzistuoja.'))
-        elif not meta.name.isascii():
-            meta.errors.append(_(f'"{meta.name}" kodiniame pavadinime gali būti naudojamos tik lotyniškos raidės.'))
-        elif any([ch.isupper() for ch in meta.name]):
-            meta.errors.append(_(f'"{meta.name}" kodiniame pavadinime gali būti naudojamos tik mažosios raidės.'))
+            meta.errors.append(_(f'Duomenų išteklius "{header_name}" jau egzistuoja.'))
+        elif not header_name.isascii():
+            meta.errors.append(_(f'"{header_name}" kodiniame pavadinime gali būti naudojamos tik lotyniškos raidės.'))
+        elif any([ch.isupper() for ch in header_name]):
+            meta.errors.append(_(f'"{header_name}" kodiniame pavadinime gali būti naudojamos tik mažosios raidės.'))
         else:
-            if not meta.id and (uid := dataset_meta_uuid_by_name.get(meta.name)):
+            if not meta.id and (uid := dataset_meta_uuid_by_name.get(header_name)):
                 meta.id = uid
             # The header is the dataset's only row (spec 6.9): its uuid is the owner of the rows below.
             if not meta.id:
@@ -1290,7 +1292,7 @@ def _load_dataset_header(version: Version, dataset: Dataset, meta: struct.Datase
     uuid_ = _metadata_uuid_key(meta.id)
     status = _get_status(meta.header.status) if meta.header.status else None
     values = {
-        "name": meta.name or "",
+        "name": dataset.name or "",
         "uri": meta.uri or "",
         "type": meta.type or "",
         "status": status.codename if status else "",
@@ -1511,14 +1513,18 @@ def _get_manifest_datasets_to_import(
     """
     Get manifest datasets to import.
 
-    Requires an exact name match with dataset.name.
+    Requires an exact name match with dataset.name. An information system also matches an `is` row of its
+    organization, its vocabulary prefix (spec 2.1 step 7, 4.4).
     Also returns all manifest dataset names for error reporting.
     """
     datasets = list(state.manifest.datasets.values())
+    names = {dataset.name}
+    if dataset.subclass.is_information_system:
+        names.update(dataset.organization.whitelisted_names_allowing(WhitelistedCodeName.IS))
     result: list[tuple[int, struct.Dataset]] = []
     all_manifest_names: list[str] = [meta.name for meta in datasets if meta.name]
     for order, meta in enumerate(datasets, 1):
-        if meta.name == dataset.name:
+        if meta.name in names:
             result.append((order, meta))
     return result, all_manifest_names
 

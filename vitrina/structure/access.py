@@ -1,6 +1,6 @@
-"""Access and visibility values of the structure elements, on the `Metadata` scale (spec 4.0).
+"""Access and visibility values of the structure elements, on the integer scale (spec 4.0).
 
-Plain values, so the modules that use them need no `Metadata` model import.
+Plain values, so the modules that use them need no model import.
 """
 
 UNDEFINED = None

@@ -1,7 +1,7 @@
 """The rows the structure pages show, read from the element rows of a version (spec 5.9, 6.2; task 35-1-2e).
 
 A row holds the values a page shows, taken from `ModelElement`, the copies on `VersionElement`, and the implied values.
-The access and visibility values are on the `Metadata` scale, as the pages compare them.
+The access and visibility values are on the integer scale (spec 4.0), as the pages compare them.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class Shown:
 
 
 def uri_link(version: Version, uri: str) -> str | None:
-    """The link of a `uri`: a full URL, or a prefix of the version expanded (`Metadata.uri_link`)."""
+    """The link of a `uri`: a full URL, or a prefix of the version expanded (the prefix's `uri_link` rule)."""
     if not uri:
         return None
     if "://" in uri:
@@ -88,7 +88,7 @@ def _model_url(version: Version, full_name: str) -> str:
 
 
 def _scaled(version: Version, field_name: str, raw: Any) -> Shown:
-    """The value of `raw` on the page's scale: the `Metadata` scale for visibility and access, a `Status` for status."""
+    """The value of `raw` on the page's scale: the integer scale for visibility and access, a `Status` for status."""
     if field_name == "visibility":
         value = visibility_level(raw) if isinstance(raw, str) else raw
     elif field_name == "access":
@@ -227,7 +227,7 @@ class ModelRow:
 
     @property
     def uri_link(self) -> str | None:
-        """The link of the model's `uri`: a full URL, or a prefix of the version expanded (`Metadata.uri_link`)."""
+        """The link of the model's `uri`: a full URL, or a prefix of the version expanded (the prefix's `uri_link` rule)."""
         return uri_link(self.version, self.uri)
 
     def shown(self, field_name: str) -> Shown:

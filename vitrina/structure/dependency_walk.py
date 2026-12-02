@@ -1,7 +1,7 @@
 """The walk of the cross-dataset references: the models of other datasets that a dataset's models refer to (spec 6.1, 6.4).
 
 It replaces the SQL view `dsa_model_dependencies`. It reads the element rows (`VersionElement`, `ModelElement`,
-`PropertyElement`, `BaseElement`) and the `DEPENDENCY` pins, and no `Metadata` or `Model` row.
+`PropertyElement`, `BaseElement`) and the `DEPENDENCY` pins, and no legacy row.
 
 A reference resolves in the version that holds the referencing element (D-063):
 - a model of that version first;

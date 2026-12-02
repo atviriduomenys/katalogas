@@ -711,7 +711,7 @@ class DatasetAdminForm(forms.ModelForm):
             "endpoint_description_deprecated",
             # Issue #2771: deprecated, never changed.
             "endpoint_description_type",
-            # D-064: the catalogue name is set by the catalogue forms, with its Metadata row.
+            # D-064: the catalogue name is set by the catalogue forms, with its legacy row.
             "name",
         )
 

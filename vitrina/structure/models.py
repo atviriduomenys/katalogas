@@ -698,7 +698,7 @@ class PropertyElement(Element, TranslatableModel):
 
     `model_uuid` is the parent link: the uuid of the model the property is in, resolved in a version through
     `VersionElement.uuid`. Not an FK to a model variation, so editing a property forks no model (spec 6.2).
-    `required` and `unique` are the flags of the `type` cell, as `Metadata` holds them (spec 6.9).
+    `required` and `unique` are the flags of the `type` cell, as the legacy rows hold them (spec 6.9).
     """
 
     translations = TranslatedFields(
@@ -842,7 +842,7 @@ class PrefixElement(Element, TranslatableModel):
     """The prefix (namespace) of a version, stored per variation (spec 6.2, task 32). Values are the CSV strings, as
     ModelElement.
 
-    `name` is the prefix's name, as `Metadata` holds it. `owner_uuid` is the uuid of the dataset header the prefix is
+    `name` is the prefix's name, as the legacy row holds it. `owner_uuid` is the uuid of the dataset header the prefix is
     in, or "" for a prefix of the structure (the manifest). Not an FK to an owner variation, so editing a prefix forks
     no owner (spec 6.2). `access`, `visibility`, `eli`, `prepare` and `count` are not stored: no prefix row has them (6.2).
     """
@@ -892,7 +892,7 @@ class DistributionElement(Element, TranslatableModel):
     """The resource row of a version, stored per variation (spec 6.2, task 34). Values are the CSV strings, as
     ModelElement.
 
-    The row's uuid is the uuid of the distribution's `Metadata` row, the same in every version. The dataset is
+    The row's uuid is the uuid of the distribution's legacy row, the same in every version. The dataset is
     `Version.object`, reached through `VersionElement.version`; the legacy `DatasetDistribution.dataset` FK stays,
     nullable. `title` and `description` hold the distribution's rendered texts, not the manifest cells: the export
     writes the distribution's translation (`_resource_to_tabular`). `status`, `visibility`, `eli` and `count` are not

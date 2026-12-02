@@ -1468,7 +1468,7 @@ def check_distribution_name(version: Version, name: str, uuid_: str) -> None:
 def write_distribution_element(version: Version, distribution: DatasetDistribution, uuid_: str) -> None:
     """Writes the resource row `uuid_` of the draft `version` from the distribution's own fields (spec 6.2, 6.9).
 
-    The values are those its `Metadata` row gets: name, access, level, title and description. A row of the draft is edited,
+    The values are the resource's own fields: name, access, level, title and description. A row of the draft is edited,
     a missing one is added. A version that is not a draft keeps what it has.
     """
     if not version.is_draft():
@@ -1559,8 +1559,8 @@ def _load_prefixes(
     owner_uuid: str,
     index: _ProvisionalIndex,
 ) -> None:
-    """Writes the prefixes of `obj`: the legacy rows and the `PrefixElement` rows (spec 6.2, task 32). A prefix has no
-    `Metadata` row: its legacy row is found by its element key (decided D-075).
+    """Writes the prefixes of `obj`: the legacy rows and the `PrefixElement` rows (spec 6.2, task 32). A prefix's legacy
+    row is found by its element key (decided D-075).
 
     `owner_uuid` is the uuid of the dataset header the prefixes are in, or "" for the structure's (manifest) prefixes.
     """
@@ -1647,8 +1647,8 @@ def _load_enums(
     index: _ProvisionalIndex,
 ) -> None:
     """Writes the enum lists and items of `obj` (a dataset or a property): the legacy rows and the `EnumElement` and
-    `EnumItemElement` rows (spec 6.2, task 29). `owner_uuid` is the uuid of `obj` in the version. An item has no `Metadata`
-    row: its legacy row is found by its element key (decided D-072)."""
+    `EnumItemElement` rows (spec 6.2, task 29). `owner_uuid` is the uuid of `obj` in the version. An item's legacy row
+    is found by its element key (decided D-072)."""
     ct = ContentType.objects.get_for_model(obj)
     # The legacy list rows are the FK holders of their items: a write handle, read once (spec 6.9, D-020). Not an identity.
     existing_enum_map = {
@@ -1729,7 +1729,7 @@ def _load_params(
     index: _ProvisionalIndex,
 ):
     """Writes the params of `obj`: the legacy rows and the `ParamElement` and `ParamItemElement` rows (spec 6.2, task 30).
-    A param item has no `Metadata` row (spec 6.9, D-073).
+    A param item's legacy row is found by its element key (spec 6.9, D-073).
 
     `owner_uuid` is the uuid of `obj` in the version. A param gets a row only when one of its items is written.
     """
@@ -1924,7 +1924,7 @@ def _load_scopes(
     index: _ProvisionalIndex,
 ) -> None:
     """Writes the scopes of `model`: the legacy rows, found by their element key, and the `ModelScopeElement` rows (spec 6.2,
-    task 33, D-076). A scope has no `Metadata` row.
+    task 33, D-076). A scope's legacy row is found by its element key (D-076).
 
     `model_uuid` is the uuid of the model in the version. The scope rows the import no longer has are removed, also when
     it has no scope at all.
@@ -2305,7 +2305,7 @@ def _load_comments(
     index: _ProvisionalIndex | None = None,
 ) -> None:
     """Writes the comments of `obj`: the `Comment` rows (legacy writes) and the `StructureComment` rows (spec 6.2, 6.8).
-    A comment has no `Metadata` row.
+    A comment is written to the comment tables only (spec 6.2, 6.8).
 
     `parent_uuid` and `parent_model` are the element the comments are under. A dataset or manifest comment is not a row
     of the document (spec 6.9), so it has no `index`.
@@ -2439,8 +2439,8 @@ def _parse_prepare(prepare: str, meta: struct.Metadata) -> dict:
 
 
 def _write_legacy_element(obj_meta: struct.Metadata, obj: models.Model, metadata_version: Version) -> str:
-    """Writes the legacy `Model`, `Property`, `EnumItem`, `ParamItem`, `Base` or `Prefix` row `obj` of the import, with no
-    `Metadata` row (spec 6.9, D-065, D-066, D-072, D-073, D-074, D-075).
+    """Writes the legacy `Model`, `Property`, `EnumItem`, `ParamItem`, `Base` or `Prefix` row `obj` of the import
+    (spec 6.9, D-065, D-066, D-072, D-073, D-074, D-075).
 
     The row is the one of `metadata_version` with the element key of `obj_meta` (`element_uuid`); a new row takes the key.
     Returns the element uuid.
@@ -2488,7 +2488,7 @@ def _link_resource_distributions(
 
     A resource's uuid is its manifest id, else the uuid of the resource row of the version with its name, else a new
     uuid. Its legacy distribution is the one of the dataset in the version whose `element_uuid` is that uuid. No
-    `Metadata` row is written or read.
+    legacy structure row is written or read.
     """
     resources = list(dataset_meta.resources.values())
     if not resources:
@@ -3194,7 +3194,7 @@ def _link_denorm_props(
         return
 
     if parent_prop not in implicit:
-        # The implicit parent has no element row and no `Metadata` row; its element key stays "" (D-024).
+        # The implicit parent has no element row; its element key stays "" (D-024).
         parent = Property.objects.create(model_id=model_pk, given=False, metadata_version=metadata_version)
         implicit[parent_prop] = parent.pk
         meta = struct.Property(name=parent_prop)
@@ -3777,7 +3777,7 @@ def _dataset_to_tabular(
 ) -> Generator:
     if lang := language or get_language():
         dataset.set_current_language(lang)
-    # The header row, not `Metadata`, holds the dataset row (spec 6.9): the import stops writing the `Metadata` row.
+    # The header row holds the dataset row (spec 6.9).
     header_version = version or dataset.latest_version()
     header_row = _dataset_header_row(dataset, header_version)
     if header_row:

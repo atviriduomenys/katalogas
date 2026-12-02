@@ -3672,7 +3672,7 @@ class ModelScopeCreateView(PermissionRequiredMixin, FormView):
         values = form.cleaned_data
         scope_uuid = str(uuid.uuid4())
 
-        # A copy has no legacy model, so the scope gets no legacy row (D-044). No `Metadata` row (D-076).
+        # A copy has no legacy model, so the scope gets no legacy row (D-044). The element row is its only copy (D-076).
         if legacy_model is not None:
             ModelScope.objects.create(
                 model=legacy_model, metadata_version=self.metadata_version, element_uuid=scope_uuid

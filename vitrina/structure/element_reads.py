@@ -1,7 +1,7 @@
 """The reads that the structure pages share: a version's element row, its child and its implied values (spec 5.9, 6.2).
 
-The structure views and forms read here, and not `Metadata` or the legacy tables. The access and visibility values of an
-element are strings (`"public"`), and the forms and views compare them on the `Metadata` scale (ints), so they are mapped here.
+The structure views and forms read here, and not the legacy tables. The access and visibility values of an
+element are strings (`"public"`), and the forms and views compare them on the integer scale (spec 4.0), so they are mapped here.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from vitrina.structure.models import (
     VersionElement,
 )
 
-# The scales of the `Metadata` values the forms compare (spec 4.0). Plain values, so the reads need no `Metadata` row.
+# The integer scales the forms compare (spec 4.0). Plain values, so the reads need no legacy row.
 ACCESS_PUBLIC = 2
 VISIBILITY_PRIVATE = 0
 VISIBILITY_PROTECTED = 1
@@ -44,12 +44,12 @@ VISIBILITY_LEVELS = {
 
 
 def access_level(value: str | None) -> int | None:
-    """The `Metadata` scale of an element `access` value, None when there is none."""
+    """The integer scale of an element `access` value, None when there is none."""
     return ACCESS_LEVELS.get(value or "")
 
 
 def visibility_level(value: str | None) -> int | None:
-    """The `Metadata` scale of an element `visibility` value, None when there is none."""
+    """The integer scale of an element `visibility` value, None when there is none."""
     return VISIBILITY_LEVELS.get(value or "")
 
 
@@ -270,7 +270,7 @@ def props_excluding_base(version: Version, model_uuid: str) -> models.QuerySet:
 
 
 def model_access(version: Version, model_uuid: str) -> int | None:
-    """The highest access of the properties of `model_uuid`, on the `Metadata` scale; None without an access value."""
+    """The highest access of the properties of `model_uuid`, on the integer scale; None without an access value."""
     levels = [access_level(p.access) for p in property_elements(version, model_uuid)]
     levels = [level for level in levels if level is not None]
     return max(levels) if levels else None

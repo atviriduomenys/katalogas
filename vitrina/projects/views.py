@@ -761,7 +761,7 @@ class ClientCreateView(LoginRequiredMixin, ProjectViewBaseMixin, PermissionRequi
         self.object.user = self.request.user
         self.object.use_case = self.project
         self.object.save()
-        self.object.client_id, secret = OAuthClientManagement.create_oauth_client()
+        self.object.client_id, secret = OAuthClientManagement.create_oauth_client(client_name=self.object.name)
         self.object.save(update_fields=["client_id"])
 
         success_message = _('Klientas "{0}" sukurtas sėkmingai.').format(self.object.name)

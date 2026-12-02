@@ -548,11 +548,11 @@ def test_client_create(app: DjangoTestApp, oauth_settings):
             for req in m.request_history
             if req.method == "POST" and req.url == oauth_settings.OAUTH_SERVER_CLIENTS_URL
         ]
-        assert client_requests, "No client creation request made"
+        assert len(client_requests) == 1, "Expected exactly one client creation request"
         client_json = client_requests[0].json()
-        assert "secret" in client_json
-        assert "client_name" in client_json
-        assert "scopes" in client_json
+        assert client_json["client_name"] == "Client"
+        assert client_json["scopes"] == []
+        assert client_json["secret"]
 
 
 def test_client_update_without_permission(app: DjangoTestApp):

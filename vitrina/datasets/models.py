@@ -1843,6 +1843,7 @@ class DCATResourceSubclass(TranslatableModel, UUIDBaseModel):
     INFORMATION_SYSTEM = "information_system"
     CATALOG = "catalog"
     IS_PUBLIC_SERVICE = "is_public_service"
+    APROF = "aprof"
 
     name = models.CharField(_("Kodinis pavadinimas"), max_length=255, unique=True)
     uri = models.CharField(_("Nuoroda į kontroliuojamą žodyną"), max_length=255, blank=True)
@@ -1878,6 +1879,10 @@ class DCATResourceSubclass(TranslatableModel, UUIDBaseModel):
     @property
     def is_catalog(self) -> bool:
         return self.name == DCATResourceSubclass.CATALOG
+
+    @property
+    def is_aprof(self) -> bool:
+        return self.name == DCATResourceSubclass.APROF
 
 
 class Documentation(UUIDBaseModel):

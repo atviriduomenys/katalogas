@@ -454,6 +454,17 @@ class TestDCATResourceSubclass:
         subclass = DCATResourceSubclassFactory(name=name)
         assert subclass.is_catalog is result
 
+    @pytest.mark.parametrize(
+        "name, result",
+        [
+            (DCATResourceSubclass.DATASET, False),
+            (DCATResourceSubclass.APROF, True),
+        ],
+    )
+    def test_is_aprof(self, name: str, result: bool) -> None:
+        subclass = DCATResourceSubclassFactory(name=name)
+        assert subclass.is_aprof is result
+
 
 class TestContact:
     def test_str_individual(self):

@@ -5,6 +5,8 @@ from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 
+from vitrina.datasets.factories import DatasetFactory, DCATResourceSubclassFactory
+from vitrina.datasets.models import DCATResourceSubclass
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.orgs.models import Representative
 from vitrina.users.factories import UserFactory
@@ -194,3 +196,19 @@ class TestOrganizationDetailWizardButton:
 
         assert (response.html.find(id="open_organization_wizard") is not None) is sees_wizard
         assert (response.html.find(id="change_organization") is not None) is sees_edit
+
+
+def test_aprof_is_listed_as_a_dataset_node_of_the_organization(app: DjangoTestApp):
+    # The wizard tree has no node type of its own for an APROF: the existing mapping gives it the dataset node.
+    org = OrganizationFactory()
+    subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
+    dataset = DatasetFactory(organization=org, subclass=subclass, is_public=False)
+    app.set_user(_staff(org))
+
+    response = app.get(reverse("organization-wizard-nodes", kwargs={"pk": org.pk}))
+
+    node = response.json[f"dataset:{dataset.pk}"]
+    assert node["type"] == "dataset"
+    assert node["fragment_url"] == reverse(
+        "dcat-dataset-update", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk}
+    )

@@ -776,6 +776,24 @@ class ISPublicServiceUpdateForm(ISPublicServiceResourceForm):
             self.fields["identifier"].initial = pasis_identifier.notation if pasis_identifier else ""
 
 
+class AprofResourceForm(DatasetNameMixin, BaseResourceForm):
+    class Meta:
+        model = Dataset
+        fields = (
+            "codename_preview",
+            "name",
+            "description",
+            "title",
+            "category",
+        )
+
+
+class AprofUpdateForm(AprofResourceForm):
+    class Meta:
+        model = Dataset
+        fields = AprofResourceForm.Meta.fields
+
+
 class InformationSystemRelationshipForm(forms.Form):
     has_part = forms.ModelMultipleChoiceField(
         queryset=Dataset.objects.filter(

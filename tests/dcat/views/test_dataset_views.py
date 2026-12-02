@@ -48,6 +48,8 @@ from vitrina.datasets.models import (
     Relation,
 )
 from vitrina.dcat.forms.dataset_forms import (
+    AprofResourceForm,
+    AprofUpdateForm,
     DatasetResourceForm,
     InformationSystemResourceForm,
     ISPublicServiceResourceForm,
@@ -166,6 +168,7 @@ class TestDcatDatasetCreateView:
             (DCATResourceSubclass.SERVICE, ServiceResourceForm),
             (DCATResourceSubclass.DATASET, DatasetResourceForm),
             (DCATResourceSubclass.IS_PUBLIC_SERVICE, ISPublicServiceResourceForm),
+            (DCATResourceSubclass.APROF, AprofResourceForm),
         ],
     )
     def test_get_uses_correct_form_per_subclass(self, app: DjangoTestApp, subclass_name: str, expected_form_class):
@@ -266,6 +269,28 @@ class TestDcatDatasetCreateView:
         assert header is not None
         assert header.title == "No Metadata Header"
         assert header.description == "No metadata header description"
+
+    def test_post_aprof_creates_an_aprof_with_a_root_draft(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
+        user = UserFactory(is_staff=True)
+        app.set_user(user)
+
+        url = reverse("dcat-dataset-create", kwargs={"organization_id": org.pk, "subclass_uuid": subclass.pk})
+        form = app.get(url).forms["wizard-fragment-form"]
+        form["title"] = "Test APROF"
+        form["description"] = "Test APROF description"
+        form["name"] = "aprof_test"
+        response = form.submit()
+
+        dataset = Dataset.objects.filter(translations__title="Test APROF").distinct().get()
+        assert response.status_code == 200
+        assert dataset.subclass == subclass
+        assert dataset.organization == org
+        assert dataset.name == f"{org.name.removesuffix('/')}/aprof_test"
+        draft = Version.objects.get(dataset=dataset, draft=True)
+        assert draft.parent_id is None
+        assert header_element(draft) is not None
 
     def test_post_information_system_saves_all_fields(self, app: DjangoTestApp):
         org = OrganizationFactory()
@@ -901,6 +926,7 @@ class TestDcatDatasetUpdateView:
             (DCATResourceSubclass.INFORMATION_SYSTEM, InformationSystemUpdateForm),
             (DCATResourceSubclass.SERVICE, ServiceUpdateForm),
             (DCATResourceSubclass.DATASET, DatasetUpdateForm),
+            (DCATResourceSubclass.APROF, AprofUpdateForm),
         ],
     )
     def test_get_uses_correct_form_per_subclass(self, app: DjangoTestApp, subclass_name: str, expected_form_class):
@@ -1596,6 +1622,25 @@ class TestDcatDatasetUpdateView:
             relation=produces_relation, dataset=dataset, part_of=produced_dataset
         ).exists()
 
+    def test_post_aprof_updates_title_and_name(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
+        dataset = DatasetFactory(organization=org, subclass=subclass, is_public=False, metadata=f"{org.name}/old_aprof")
+        user = UserFactory(is_staff=True)
+        app.set_user(user)
+
+        url = reverse("dcat-dataset-update", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk})
+        form = app.get(url).forms["wizard-fragment-form"]
+        form["title"] = "Updated APROF"
+        form["description"] = "Updated APROF description"
+        form["name"] = "new_aprof"
+        response = form.submit()
+
+        dataset.refresh_from_db()
+        assert response.status_code == 200
+        assert dataset.title == "Updated APROF"
+        assert dataset.name == f"{org.name.removesuffix('/')}/new_aprof"
+
     def test_post_invalid_rel_form_does_not_save_dataset(self, app: DjangoTestApp):
         org = OrganizationFactory()
         subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.INFORMATION_SYSTEM)
@@ -1737,6 +1782,19 @@ class TestDcatDatasetDeleteView:
         app.get(url).forms["delete-form"].submit()
 
         assert not Dataset.objects.filter(pk=child.pk).exists()
+
+    def test_post_deletes_aprof(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
+        dataset = DatasetFactory(organization=org, subclass=subclass, is_public=False)
+        user = UserFactory(is_staff=True)
+        app.set_user(user)
+
+        url = reverse("dcat-dataset-delete", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk})
+        response = app.get(url).forms["delete-form"].submit()
+
+        assert response.status_code == 200
+        assert not Dataset.objects.filter(pk=dataset.pk).exists()
 
     def test_post_redirects_to_parent_after_delete(self, app: DjangoTestApp):
         org = OrganizationFactory()

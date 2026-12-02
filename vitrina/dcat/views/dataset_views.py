@@ -40,6 +40,8 @@ from vitrina.dcat.forms.dataset_forms import (
     ServiceResourceForm,
     DatasetResourceForm,
     ISPublicServiceResourceForm,
+    AprofResourceForm,
+    AprofUpdateForm,
     InformationSystemUpdateForm,
     ServiceUpdateForm,
     DatasetUpdateForm,
@@ -60,6 +62,7 @@ DCAT_SUBCLASS_FORM_MAP = {
     DCATResourceSubclass.SERVICE: ServiceResourceForm,
     DCATResourceSubclass.DATASET: DatasetResourceForm,
     DCATResourceSubclass.IS_PUBLIC_SERVICE: ISPublicServiceResourceForm,
+    DCATResourceSubclass.APROF: AprofResourceForm,
 }
 
 DCAT_SUBCLASS_UPDATE_FORM_MAP = {
@@ -67,6 +70,7 @@ DCAT_SUBCLASS_UPDATE_FORM_MAP = {
     DCATResourceSubclass.SERVICE: ServiceUpdateForm,
     DCATResourceSubclass.DATASET: DatasetUpdateForm,
     DCATResourceSubclass.IS_PUBLIC_SERVICE: ISPublicServiceUpdateForm,
+    DCATResourceSubclass.APROF: AprofUpdateForm,
 }
 
 DCAT_SUBCLASS_RELATIONSHIP_FORM_MAP = {
@@ -82,6 +86,7 @@ DCAT_SUBCLASS_NEW_WORD = {
     DCATResourceSubclass.SERVICE: _("Nauja"),
     DCATResourceSubclass.DATASET: _("Naujas"),
     DCATResourceSubclass.IS_PUBLIC_SERVICE: _("Nauja"),
+    DCATResourceSubclass.APROF: _("Naujas"),
 }
 
 DCAT_SUBCLASS_CREATE_SUCCESS_MAP = {
@@ -89,6 +94,7 @@ DCAT_SUBCLASS_CREATE_SUCCESS_MAP = {
     DCATResourceSubclass.SERVICE: _("Duomenų paslauga sukurta sėkmingai! Kodinis pavadinimas: {0}"),
     DCATResourceSubclass.DATASET: _("Duomenų rinkinys sukurtas sėkmingai! Kodinis pavadinimas: {0}"),
     DCATResourceSubclass.IS_PUBLIC_SERVICE: _("E. paslauga sukurta sėkmingai!"),
+    DCATResourceSubclass.APROF: _("Taikomasis profilis sukurtas sėkmingai! Kodinis pavadinimas: {0}"),
 }
 
 DCAT_SUBCLASS_UPDATE_SUCCESS_MAP = {
@@ -96,6 +102,7 @@ DCAT_SUBCLASS_UPDATE_SUCCESS_MAP = {
     DCATResourceSubclass.SERVICE: _("Duomenų paslauga atnaujinta sėkmingai! Kodinis pavadinimas: {0}"),
     DCATResourceSubclass.DATASET: _("Duomenų rinkinys atnaujintas sėkmingai! Kodinis pavadinimas: {0}"),
     DCATResourceSubclass.IS_PUBLIC_SERVICE: _("E. paslauga atnaujinta sėkmingai!"),
+    DCATResourceSubclass.APROF: _("Taikomasis profilis atnaujintas sėkmingai! Kodinis pavadinimas: {0}"),
 }
 
 DCAT_SUBCLASS_DELETE_SUCCESS_MAP = {
@@ -103,6 +110,7 @@ DCAT_SUBCLASS_DELETE_SUCCESS_MAP = {
     DCATResourceSubclass.SERVICE: _("Duomenų paslauga ištrinta sėkmingai!"),
     DCATResourceSubclass.DATASET: _("Duomenų rinkinys ištrintas sėkmingai!"),
     DCATResourceSubclass.IS_PUBLIC_SERVICE: _("E. paslauga ištrinta sėkmingai!"),
+    DCATResourceSubclass.APROF: _("Taikomasis profilis ištrintas sėkmingai!"),
 }
 
 
@@ -181,6 +189,7 @@ class DcatDatasetCreateView(
             DCATResourceSubclass.SERVICE,
             DCATResourceSubclass.DATASET,
             DCATResourceSubclass.IS_PUBLIC_SERVICE,
+            DCATResourceSubclass.APROF,
         ]
 
         if not is_valid_subclass:
@@ -257,7 +266,7 @@ class DcatDatasetCreateView(
                 self.object.access_rights = Dataset.CONFIDENTIAL
                 self.object.frequency = Frequency.objects.filter(code=Frequency.CODE_UNKNOWN).first()
 
-            if self.subclass.name == DCATResourceSubclass.IS_PUBLIC_SERVICE:
+            if self.subclass.name in (DCATResourceSubclass.IS_PUBLIC_SERVICE, DCATResourceSubclass.APROF):
                 self.object.organization = self.organization
 
             if self.subclass.name == DCATResourceSubclass.SERVICE:
@@ -384,6 +393,7 @@ class DcatDatasetUpdateView(
             DCATResourceSubclass.SERVICE,
             DCATResourceSubclass.DATASET,
             DCATResourceSubclass.IS_PUBLIC_SERVICE,
+            DCATResourceSubclass.APROF,
         ):
             return self._wizard_notice(str(_("Vedlio negalima naudoti su šiuo duomenų ištekliaus poklasiu.")))
         return super().dispatch(request, *args, **kwargs)

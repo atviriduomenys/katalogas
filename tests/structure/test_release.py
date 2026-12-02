@@ -14,7 +14,8 @@ from django_webtest import DjangoTestApp
 from tests.structure.helpers import add_header_element
 from tests.structure.test_manifest import _version
 from tests.structure.test_release_checks import _row_of_kind
-from vitrina.datasets.factories import DatasetFactory
+from vitrina.datasets.factories import DatasetFactory, DCATResourceSubclassFactory
+from vitrina.datasets.models import DCATResourceSubclass
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.release_checks import ReleaseBlocked
@@ -163,6 +164,28 @@ def test_publish_form_has_number_release_date_and_note_only(app: DjangoTestApp):
     assert "version_type" not in form.fields
     assert "related_version" not in form.fields
     assert "metadata" not in form.fields
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("subclass_name", [DCATResourceSubclass.INFORMATION_SYSTEM, DCATResourceSubclass.APROF])
+def test_publish_releases_an_application_profile_draft_like_an_information_system(
+    app: DjangoTestApp, subclass_name: str
+):
+    app.set_user(UserFactory(is_staff=True))
+    dataset = DatasetFactory(subclass=DCATResourceSubclassFactory(name=subclass_name))
+    draft = create_draft(dataset)
+    add_header_element(draft, dataset.name)
+    _row_of_kind(draft, ChangeKind.PATCH, uuid="draft")
+
+    form = app.get(reverse("version-create", args=[dataset.pk, draft.pk])).forms["version-form"]
+    form["number"] = "1.0.0"
+    form["released"] = datetime.date.today() + datetime.timedelta(days=14)
+    resp = form.submit()
+
+    assert resp.status_code == 302
+    draft.refresh_from_db()
+    assert draft.draft is False
+    assert draft.external_version == "1.0.0"
 
 
 @pytest.mark.django_db

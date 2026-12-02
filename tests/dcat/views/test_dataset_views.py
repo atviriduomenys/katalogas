@@ -35,8 +35,8 @@ from vitrina.datasets.factories import (
     DCATResourceSubclassFactory,
     RelationFactory,
 )
-from vitrina.structure.factories import MetadataFactory, VersionFactory, get_or_create_root_draft
-from tests.structure.helpers import add_model_element
+from vitrina.structure.factories import VersionFactory, get_or_create_root_draft
+from tests.structure.helpers import add_header_element, add_model_element
 from tests.structure.test_element_rows import add_model, add_property
 from vitrina.datasets.models import (
     Attribution,
@@ -1789,12 +1789,7 @@ class TestDcatDatasetDeleteView:
         draft = get_or_create_root_draft(dataset)
         add_model(draft, "draft-model", "DraftModel")
         add_property(draft, "draft-prop", "draft-model", "field")
-        metadata = MetadataFactory(
-            dataset=dataset,
-            content_type=ContentType.objects.get_for_model(dataset),
-            object_id=dataset.pk,
-            metadata_version=draft,
-        )
+        add_header_element(draft, dataset.name)
         version_ids = [released.pk, draft.pk]
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -1807,18 +1802,13 @@ class TestDcatDatasetDeleteView:
         assert not Dataset.objects.filter(pk=dataset.pk).exists()
         assert not Version.objects.filter(pk__in=version_ids).exists()
         assert not VersionElement.objects.filter(version_id__in=version_ids).exists()
-        assert not Metadata.objects.filter(pk=metadata.pk).exists()
 
     def test_post_deletes_related_objects(self, app: DjangoTestApp):
         org = OrganizationFactory()
         subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.DATASET)
         dataset = DatasetFactory(organization=org, subclass=subclass, is_public=False)
         attribution = DatasetAttributionFactory(dataset=dataset)
-        metadata = MetadataFactory(
-            dataset=dataset,
-            content_type=ContentType.objects.get_for_model(dataset),
-            object_id=dataset.pk,
-        )
+        add_header_element(get_or_create_root_draft(dataset), dataset.name)
         dataset_relation = DatasetRelationFactory(dataset=dataset)
         qualified_relation = DatasetQualifiedRelationFactory(dataset=dataset)
         user = UserFactory(is_staff=True)
@@ -1828,7 +1818,6 @@ class TestDcatDatasetDeleteView:
         app.get(url).forms["delete-form"].submit()
 
         assert not DatasetAttribution.objects.filter(pk=attribution.pk).exists()
-        assert not Metadata.objects.filter(pk=metadata.pk).exists()
         assert not DatasetRelation.objects.filter(pk=dataset_relation.pk).exists()
         assert not DatasetQualifiedRelation.objects.filter(pk=qualified_relation.pk).exists()
 

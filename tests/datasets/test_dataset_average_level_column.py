@@ -8,10 +8,10 @@ import pytest
 from django.apps import apps as django_apps
 from django.contrib.contenttypes.models import ContentType
 
-from tests.structure.helpers import add_model_element
+from tests.structure.helpers import add_model_element, legacy_metadata_row
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset
-from vitrina.structure.factories import MetadataFactory, VersionFactory
+from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import Metadata, Model
 
 pytestmark = pytest.mark.django_db
@@ -68,10 +68,12 @@ def test_backfill_copies_the_first_catalogue_row_average_of_each_dataset():
     other = DatasetFactory()
     # The factory's catalogue row is the lowest pk, so its value is the maturity; the later row and the model row are not.
     Metadata.objects.filter(pk=_catalogue_rows(named).order_by("pk").first().pk).update(average_level=3)
-    MetadataFactory(
+    legacy_metadata_row(
         dataset=named, content_type=ContentType.objects.get_for_model(Dataset), object_id=named.pk, average_level=5
     )
-    MetadataFactory(content_type=ContentType.objects.get_for_model(Model), object_id=named.pk, average_level=9)
+    legacy_metadata_row(
+        dataset=named, content_type=ContentType.objects.get_for_model(Model), object_id=named.pk, average_level=9
+    )
     _catalogue_rows(other).update(average_level=2)
     Dataset.objects.filter(pk__in=[named.pk, other.pk]).update(average_level=None)
 

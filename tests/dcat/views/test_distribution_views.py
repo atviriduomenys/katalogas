@@ -26,10 +26,10 @@ from vitrina.resources.models import (
     DISTRIBUTION_AVAILABILITY_SCHEMA_URI,
     DISTRIBUTION_STANDARD_URI,
 )
-from vitrina.structure.factories import MetadataFactory, VersionFactory, get_or_create_root_draft
+from vitrina.structure.factories import VersionFactory, get_or_create_root_draft
 from vitrina.structure.element_reads import element_child
 from vitrina.structure.models import DistributionElement, Metadata, VersionElement
-from tests.structure.helpers import add_distribution_element
+from tests.structure.helpers import add_distribution_element, legacy_metadata_row
 from vitrina.users.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -693,7 +693,8 @@ class TestDcatDistributionDeleteView:
         org = OrganizationFactory()
         dataset = DatasetFactory(organization=org, is_public=False)
         distribution = DatasetDistributionFactory(dataset=dataset)
-        metadata = MetadataFactory(
+        metadata = legacy_metadata_row(
+            dataset=dataset,
             content_type=ContentType.objects.get_for_model(distribution),
             object_id=distribution.pk,
         )

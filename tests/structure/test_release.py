@@ -6,17 +6,17 @@ import datetime
 from unittest.mock import patch
 
 import pytest
-from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 from django.utils import timezone
 from django_webtest import DjangoTestApp
 
+from tests.structure.helpers import add_header_element
 from tests.structure.test_manifest import _version
 from tests.structure.test_release_checks import _row_of_kind
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import ChangeKind, VersionStatus
-from vitrina.structure.factories import MetadataFactory, VersionFactory
+from vitrina.structure.factories import VersionFactory
 from vitrina.structure.release_checks import ReleaseBlocked
 from vitrina.structure.models import Manifest, ManifestState, Metadata, Model, Property, Version
 from vitrina.structure.semver import VersionNumber
@@ -269,12 +269,7 @@ def test_publish_released_date_earlier_than_last_version(app: DjangoTestApp):
     previous.released = timezone.now() + datetime.timedelta(days=20)
     previous.save()
     draft = create_draft(dataset, parent=previous)
-    MetadataFactory(
-        dataset=dataset,
-        metadata_version=draft,
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-    )
+    add_header_element(draft, dataset.name)
     _row_of_kind(draft, ChangeKind.PATCH)
 
     form = app.get(reverse("version-create", args=[dataset.pk, draft.pk])).forms["version-form"]

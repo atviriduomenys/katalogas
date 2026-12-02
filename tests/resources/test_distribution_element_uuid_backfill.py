@@ -12,13 +12,14 @@ from vitrina.datasets.factories import DatasetFactory
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import MetadataFactory, VersionFactory
+from tests.structure.helpers import legacy_metadata_row
+from vitrina.structure.factories import VersionFactory
 
 backfill = importlib.import_module("vitrina.resources.migrations.0022_datasetdistribution_element_uuid_backfill")
 
 
 def _metadata_row(dataset, version, distribution, uuid_: str):
-    return MetadataFactory(
+    return legacy_metadata_row(
         dataset=dataset,
         content_type=ContentType.objects.get_for_model(DatasetDistribution),
         object_id=distribution.pk,

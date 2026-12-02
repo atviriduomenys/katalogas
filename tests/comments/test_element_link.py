@@ -10,6 +10,7 @@ from django.apps import apps as django_apps
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 
+from tests.structure.helpers import legacy_metadata_row
 from tests.structure.test_element_rows import add_element
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_dataset_header import _csv, _name
@@ -24,7 +25,7 @@ from tests.structure.test_structure_comment import (
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import BaseFactory, MetadataFactory, ModelFactory, VersionFactory
+from vitrina.structure.factories import BaseFactory, ModelFactory, VersionFactory
 from vitrina.structure.models import Base, BaseElement, Model, StructureComment, VersionElement
 from vitrina.structure.services import comment_uuid, create_draft
 from vitrina.templatetags import comment_tags
@@ -32,6 +33,7 @@ from vitrina.users.factories import UserFactory
 
 backfill = importlib.import_module("vitrina.comments.migrations.0006_comment_element_link")
 base_backfill = importlib.import_module("vitrina.comments.migrations.0007_comment_base_element_link")
+
 
 LINKED_UUID = "5c1e0a8e-5555-4a6b-8f7a-000000000001"
 UNMATCHED_UUID = "5c1e0a8e-5555-4a6b-8f7a-000000000002"
@@ -52,7 +54,7 @@ def _legacy_comment(dataset, version, uuid_: str) -> Comment:
         object_id=dataset.pk,
         body="",
     )
-    MetadataFactory(
+    legacy_metadata_row(
         dataset=dataset,
         uuid=uuid_,
         content_type=ContentType.objects.get_for_model(Comment),
@@ -113,7 +115,7 @@ def test_backfill_links_a_structure_comment_by_its_parent_model_uuid_and_positio
     dataset = DatasetFactory()
     version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
     model = ModelFactory(metadata_version=version, dataset=dataset)
-    MetadataFactory(
+    legacy_metadata_row(
         dataset=dataset,
         uuid=MODEL_UUID,
         content_type=ContentType.objects.get_for_model(Model),
@@ -127,7 +129,7 @@ def test_backfill_links_a_structure_comment_by_its_parent_model_uuid_and_positio
         object_id=model.pk,
         body="",
     )
-    MetadataFactory(
+    legacy_metadata_row(
         dataset=dataset,
         content_type=ContentType.objects.get_for_model(Comment),
         object_id=comment.pk,
@@ -152,7 +154,7 @@ def test_0006_backfill_links_a_base_comment_to_the_base_row_of_its_version():
     base = BaseFactory(model=model, metadata_version=version)
     model.base = base
     model.save(update_fields=["base"])
-    MetadataFactory(
+    legacy_metadata_row(
         dataset=dataset,
         uuid=MODEL_UUID,
         content_type=ContentType.objects.get_for_model(Model),
@@ -167,7 +169,7 @@ def test_0006_backfill_links_a_base_comment_to_the_base_row_of_its_version():
         object_id=base.pk,
         body="",
     )
-    MetadataFactory(
+    legacy_metadata_row(
         dataset=dataset,
         content_type=ContentType.objects.get_for_model(Comment),
         object_id=comment.pk,
@@ -188,7 +190,7 @@ def _legacy_base(dataset, version) -> Base:
     base = BaseFactory(model=model, metadata_version=version)
     model.base = base
     model.save(update_fields=["base"])
-    MetadataFactory(
+    legacy_metadata_row(
         dataset=dataset,
         uuid=MODEL_UUID,
         content_type=ContentType.objects.get_for_model(Model),
@@ -207,7 +209,7 @@ def _base_comment(dataset, version, base: Base) -> Comment:
         object_id=base.pk,
         body="",
     )
-    MetadataFactory(
+    legacy_metadata_row(
         dataset=dataset,
         content_type=ContentType.objects.get_for_model(Comment),
         object_id=comment.pk,

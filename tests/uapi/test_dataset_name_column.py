@@ -5,14 +5,14 @@ from django.contrib.contenttypes.models import ContentType
 from django_webtest import DjangoTestApp
 from rest_framework import status
 
-from tests.structure.helpers import add_header_element
+from tests.structure.helpers import add_header_element, add_model_element
 from tests.uapi.conftest import _build_reverse_uapi_url
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset, DCATResourceSubclass
 from vitrina.orgs.models import Organization
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import MetadataFactory, VersionFactory
-from vitrina.structure.models import Metadata, Model
+from vitrina.structure.factories import VersionFactory
+from vitrina.structure.models import Metadata
 
 pytestmark = pytest.mark.django_db
 
@@ -66,13 +66,9 @@ def test_name_filter_does_not_match_a_model_or_property_name(
     app: DjangoTestApp, organization: Organization, valid_token: str
 ):
     dataset = DatasetFactory(organization=organization, metadata="test/dataset")
-    add_header_element(VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT), "test/dataset")
-    MetadataFactory(
-        dataset=dataset,
-        content_type=ContentType.objects.get_for_model(Model),
-        object_id=dataset.pk,
-        name="test/model",
-    )
+    version = VersionFactory(dataset=dataset, draft=True, status=VersionStatus.DRAFT)
+    add_header_element(version, "test/dataset")
+    add_model_element(version, "test/model")
 
     response = app.get(
         _build_reverse_uapi_url("uapi-dataset"),

@@ -5,7 +5,7 @@ from django.urls import reverse, resolve
 from django_webtest import DjangoTestApp
 from vitrina.structure import VersionStatus
 from reversion.models import Version
-from vitrina.structure.models import Metadata, PrefixElement, VersionElement
+from vitrina.structure.models import PrefixElement, VersionElement
 
 from vitrina.classifiers.factories import FrequencyFactory
 from vitrina.comments.factories import CommentFactory
@@ -18,10 +18,11 @@ from vitrina.projects.factories import ProjectFactory
 from vitrina.projects.models import Project
 from vitrina.requests.factories import RequestFactory, RequestAssignmentFactory
 from vitrina.requests.models import Request
-from vitrina.structure.factories import PropertyFactory, ModelFactory, MetadataFactory, VersionFactory, BaseFactory
+from vitrina.structure.factories import PropertyFactory, ModelFactory, VersionFactory, BaseFactory
 from vitrina.users.factories import UserFactory
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.utils import RevisionComment, RevisionSource
+from tests.structure.helpers import add_header_element
 from tests.structure.test_element_rows import add_element, add_model, add_property
 
 
@@ -346,31 +347,15 @@ def test_object_data_comment_with_register_request(app: DjangoTestApp):
     user = UserFactory()
     app.set_user(user)
     metadata_version = VersionFactory()
-    model = ModelFactory(dataset=metadata_version.dataset, metadata_version=metadata_version)
+    model = ModelFactory(dataset=metadata_version.dataset, metadata_version=metadata_version, element_uuid="m-1")
     dataset = metadata_version.dataset
     add_model(metadata_version, "m-1", "test/dataset/TestModel")
     add_property(metadata_version, "p-1", "m-1", "prop", type="string", access="public")
-    model_metadata = MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        uuid="m-1",
-        metadata_version=metadata_version,
-    )
-    prop = PropertyFactory(model=model, metadata_version=metadata_version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        metadata_version=metadata_version,
-    )
+    PropertyFactory(model=model, metadata_version=metadata_version, element_uuid="p-1")
 
-    form = app.get(
-        reverse("object-data", args=[dataset.pk, model_metadata.metadata_version.pk, model.name, model_metadata.uuid])
-    ).forms["comment-form"]
+    form = app.get(reverse("object-data", args=[dataset.pk, metadata_version.pk, model.name, "m-1"])).forms[
+        "comment-form"
+    ]
     match = resolve(form.action)
     revision_comment = RevisionComment(
         source=RevisionSource.VIEW,
@@ -384,8 +369,8 @@ def test_object_data_comment_with_register_request(app: DjangoTestApp):
     form["register_request"] = True
     form["body"] = "Test comment"
     resp = form.submit().follow()
-    created_request = Request.objects.filter(requestobject__external_object_id=model_metadata.uuid)
-    created_comment = Comment.objects.filter(external_object_id=model_metadata.uuid)
+    created_request = Request.objects.filter(requestobject__external_object_id="m-1")
+    created_comment = Comment.objects.filter(external_object_id="m-1")
 
     assert created_comment.count() == 1
     assert created_comment.first() in list(resp.context["comments"])[0]
@@ -394,7 +379,7 @@ def test_object_data_comment_with_register_request(app: DjangoTestApp):
     assert created_comment.first().rel_object_id == created_request.first().pk
 
     assert created_request.count() == 1
-    assert created_request.first().title == str(model_metadata.uuid)
+    assert created_request.first().title == "m-1"
     assert created_request.first().description == created_comment.first().body
     assert Version.objects.get_for_object(created_request.first()).count() == 1
     assert (
@@ -434,27 +419,12 @@ def test_object_data_comment_on_non_public_dataset_without_permission(app: Djang
     user = UserFactory()
     app.set_user(user)
     dataset = DatasetFactory(is_public=False)
-    model = ModelFactory(dataset=dataset)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-    )
-    prop = PropertyFactory(model=model)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-    )
+    model = ModelFactory(dataset=dataset, element_uuid="m-1")
+    version = model.metadata_version
+    add_header_element(version, "test/dataset")
+    add_model(version, "m-1", "test/dataset/TestModel")
+    PropertyFactory(model=model, element_uuid="p-1")
+    add_property(version, "p-1", "m-1", "prop", type="string")
 
     resp = app.post(
         reverse("external-comment", args=[dataset.pk, model.name, "c7d66fa2-a880-443d-8ab5-2ab7f9c79886"]),
@@ -470,27 +440,12 @@ def test_object_data_reply_on_non_public_dataset_without_permission(app: DjangoT
     user = UserFactory()
     app.set_user(user)
     dataset = DatasetFactory(is_public=False)
-    model = ModelFactory(dataset=dataset)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-    )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-    )
-    prop = PropertyFactory(model=model)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-    )
+    model = ModelFactory(dataset=dataset, element_uuid="m-1")
+    version = model.metadata_version
+    add_header_element(version, "test/dataset")
+    add_model(version, "m-1", "test/dataset/TestModel")
+    PropertyFactory(model=model, element_uuid="p-1")
+    add_property(version, "p-1", "m-1", "prop", type="string")
     comment = CommentFactory(
         content_type=ContentType.objects.get_for_model(dataset),
         object_id=dataset.pk,
@@ -1182,23 +1137,12 @@ def test_comment_on_private_dataset_property(app: DjangoTestApp):
     dataset = DatasetFactory(organization=OrganizationFactory(), access_rights=Dataset.NON_PUBLIC)
     RepresentativeFactory(user=user2, content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk)
 
-    model = ModelFactory(dataset=dataset)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-    )
+    model = ModelFactory(dataset=dataset, element_uuid="m-1")
+    version = model.metadata_version
+    add_model(version, "m-1", "test/dataset/TestModel")
 
-    prop = PropertyFactory(model=model)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=dataset,
-        name="prop",
-        type="string",
-        title="Test prop",
-    )
+    prop = PropertyFactory(model=model, element_uuid="p-1")
+    add_property(version, "p-1", "m-1", "prop", type="string", title="Test prop")
 
     ct = ContentType.objects.get_for_model(prop)
 
@@ -1239,45 +1183,23 @@ def test_model_comments_exported_together_with_base_model_comments(app: DjangoTe
 
     dataset = DatasetFactory(is_public=True, access_rights=Dataset.PUBLIC)
     metadata_version = VersionFactory(dataset=dataset, status=VersionStatus.STABLE)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=metadata_version,
-    )
+    add_header_element(metadata_version, "test/dataset")
 
-    base_model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(base_model),
-        object_id=base_model.pk,
-        dataset=dataset,
-        name="test/dataset/BaseModel",
-        metadata_version=metadata_version,
-    )
+    base_model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-base")
+    add_model(metadata_version, "m-base", "test/dataset/BaseModel")
     base_object = BaseFactory(model=base_model, metadata_version=metadata_version)
 
-    inheriting_model = ModelFactory(dataset=dataset, base=base_object, metadata_version=metadata_version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(inheriting_model),
-        object_id=inheriting_model.pk,
-        dataset=dataset,
-        name="test/dataset/InheritingModel",
-        metadata_version=metadata_version,
+    inheriting_model = ModelFactory(
+        dataset=dataset, base=base_object, metadata_version=metadata_version, element_uuid="m-inheriting"
     )
+    add_model(metadata_version, "m-inheriting", "test/dataset/InheritingModel")
 
-    inheriting_property = PropertyFactory(
+    PropertyFactory(
         model=inheriting_model,
         metadata_version=metadata_version,
+        element_uuid="p-inheriting",
     )
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(inheriting_property),
-        object_id=inheriting_property.pk,
-        dataset=dataset,
-        name="InheritingProperty",
-        metadata_version=metadata_version,
-        access=Metadata.PUBLIC,
-    )
+    add_property(metadata_version, "p-inheriting", "m-inheriting", "InheritingProperty", access="public")
 
     comment_base = CommentFactory(
         content_type=ContentType.objects.get_for_model(base_object),

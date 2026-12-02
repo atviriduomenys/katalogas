@@ -5,10 +5,11 @@ from uuid import uuid4
 from django.contrib.contenttypes.models import ContentType
 
 from vitrina.structure import spinta as adapter
+from vitrina.structure.factories import get_or_create_root_draft
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import base_arguments, build_manifest, dependency_documents
 from vitrina.structure.services import create_structure_objects
-from vitrina.structure.models import DatasetHeader, DistributionElement, ModelElement, VersionElement
+from vitrina.structure.models import DatasetHeader, DistributionElement, Metadata, ModelElement, VersionElement
 from vitrina.structure.spinta import flatten, unflatten
 
 
@@ -71,6 +72,27 @@ def add_distribution_element(version, name: str, uuid_: str | None = None, **val
     element = DistributionElement.objects.create(uuid=uuid_, name=name, **values)
     add_element_row(version, element, uuid_, name)
     return element
+
+
+def legacy_metadata_row(**fields) -> Metadata:
+    """A legacy `Metadata` row, for a test whose subject is the old table: a backfill migration's input, or a row a write must leave alone."""
+    return Metadata.objects.create(**{"uuid": str(uuid4()), "version": 1, **fields})
+
+
+def link_distribution_element(distribution, name: str):
+    """Gives `distribution` the element key of a resource row named `name` in its dataset's root draft (no `Metadata` row)."""
+    version = get_or_create_root_draft(distribution.dataset)
+    element_uuid = str(uuid4())
+    add_distribution_element(version, name, uuid_=element_uuid)
+    distribution.element_uuid = element_uuid
+    distribution.metadata_version = version
+    distribution.save(update_fields=["element_uuid", "metadata_version"])
+    return distribution
+
+
+def distribution_element_name(distribution) -> str:
+    """The name of the resource row of `distribution` (its element key, see `link_distribution_element`)."""
+    return DistributionElement.objects.get(uuid=distribution.element_uuid).name
 
 
 def add_header_element(version, name: str):

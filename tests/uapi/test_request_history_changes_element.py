@@ -9,7 +9,7 @@ from django.db.migrations.executor import MigrationExecutor
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import MetadataFactory, VersionFactory
+from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import Metadata, Prefix, VersionElement
 from vitrina.uapi import ChangedBy, ChangeType
 from vitrina.uapi.factories import RequestHistoryFactory
@@ -34,12 +34,14 @@ def _migrate(targets):
 
 
 def _metadata(dataset, version, uuid: str) -> Metadata:
-    return MetadataFactory(
+    """The legacy `Metadata` row the 0011 to 0012 migrations read (migration input, so no element factory)."""
+    return Metadata.objects.create(
         dataset=dataset,
         metadata_version=version,
         uuid=uuid,
         content_type=ContentType.objects.get_for_model(Dataset),
         object_id=dataset.pk,
+        version=1,
     )
 
 

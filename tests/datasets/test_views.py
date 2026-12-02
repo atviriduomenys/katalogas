@@ -14,7 +14,7 @@ from reversion.models import Version
 from webtest import Upload
 from unittest.mock import patch
 
-from tests.structure.helpers import metadata_of
+from tests.structure.helpers import legacy_metadata_row, metadata_of
 from vitrina.catalogs.factories import CatalogFactory
 from vitrina.classifiers.factories import (
     CategoryFactory,
@@ -281,13 +281,13 @@ class TestDatasetDetailView:
         assert list(resp.context["resources"]) == [dataset_detail_data["dataset_distribution"]]
 
     def test_dataset_detail_maturity_uses_get_level(self, app: DjangoTestApp):
-        from vitrina.structure.factories import MetadataFactory, ModelFactory
+        from vitrina.structure.factories import ModelFactory
 
         dataset = DatasetFactory()
         Dataset.objects.filter(pk=dataset.pk).update(average_level=2)
         dataset.refresh_from_db()
         model = ModelFactory(dataset=dataset)
-        MetadataFactory(dataset=dataset, object=model, average_level=5)
+        legacy_metadata_row(dataset=dataset, object=model, average_level=5)
 
         resp = app.get(dataset.get_absolute_url()).follow()
 

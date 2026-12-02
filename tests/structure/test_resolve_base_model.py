@@ -5,7 +5,8 @@ from django.contrib.contenttypes.models import ContentType
 
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import MetadataFactory, ModelFactory, VersionFactory
+from tests.structure.helpers import legacy_metadata_row
+from vitrina.structure.factories import ModelFactory, VersionFactory
 from vitrina.structure.models import Metadata, Model, ModelElement, Version, VersionElement
 from vitrina.structure.services import create_draft, resolve_base_model
 
@@ -120,7 +121,7 @@ def test_released_model_resolves_after_its_metadata_rows_are_gone():
     released = _released(base_dataset, 1)
     released_model = _model(released)
     legacy = ModelFactory(dataset=base_dataset, metadata_version=released)
-    MetadataFactory(
+    legacy_metadata_row(
         content_type=ContentType.objects.get_for_model(Model),
         object_id=legacy.pk,
         dataset=base_dataset,

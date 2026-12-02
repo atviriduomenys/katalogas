@@ -4,21 +4,19 @@ from unittest.mock import patch, PropertyMock
 import pytest
 from zoneinfo import ZoneInfo
 from authlib.jose import RSAKey
-from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 from rest_framework import status
 from rest_framework.exceptions import ErrorDetail
 from reversion.models import Version
 
-from tests.structure.helpers import metadata_of
+from tests.structure.helpers import distribution_element_name, link_distribution_element
 from tests.uapi.conftest import _generate_test_token
 from vitrina import settings
 from vitrina.datasets.models import Dataset
 from vitrina.orgs.models import Organization
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.resources.models import DatasetDistribution
-from vitrina.structure.factories import MetadataFactory
 from vitrina.uapi.serializers.uapi_serializers import TYPE_PREFIX_TO_REMOVE
 
 
@@ -477,15 +475,11 @@ class TestList:
         distribution_2 = DatasetDistributionFactory(
             dataset=dataset, title="Title of the Distribution 2", description="Description of the Distribution 2."
         )
-        MetadataFactory(
-            content_type=ContentType.objects.get_for_model(DatasetDistribution),
-            object_id=distribution_2.pk,
-            name="test/dataset/TestModel/TestDistribution2",
-        )
+        link_distribution_element(distribution_2, "test/dataset/TestModel/TestDistribution2")
 
         response = app.get(
             url_distribution,
-            params={"dataset._id": dataset.id, "name": metadata_of(distribution).first().name},
+            params={"dataset._id": dataset.id, "name": distribution_element_name(distribution)},
             extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
         )  # w/ Query parameters, we should only get one.
 
@@ -581,7 +575,7 @@ class TestList:
             url_distribution,
             params={
                 "dataset._id": dataset.id,
-                "name": metadata_of(distribution).first().name,
+                "name": distribution_element_name(distribution),
             },
             extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
             expect_errors=True,
@@ -613,7 +607,7 @@ class TestList:
             url_distribution,
             params={
                 "dataset._id": dataset.id,
-                "name": metadata_of(distribution).first().name,
+                "name": distribution_element_name(distribution),
             },
             extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
             expect_errors=True,
@@ -647,7 +641,7 @@ class TestList:
                 url_distribution,
                 params={
                     "dataset._id": dataset.id,
-                    "name": metadata_of(distribution).first().name,
+                    "name": distribution_element_name(distribution),
                 },
                 extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
                 expect_errors=True,

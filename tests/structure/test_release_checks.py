@@ -11,13 +11,14 @@ from django.urls import reverse
 from django.utils import timezone
 from django_webtest import DjangoTestApp
 
+from tests.structure.helpers import add_header_element, legacy_metadata_row
 from tests.structure.test_base_pin import _child, _information_system
 from tests.structure.test_manifest import _version
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetFactory, RelationFactory
 from vitrina.datasets.models import Relation
 from vitrina.structure import ChangeKind, VersionStatus
-from vitrina.structure.factories import MetadataFactory, VersionFactory
+from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import Manifest, ManifestState, Metadata, Prefix, Version, VersionElement
 from vitrina.structure.release_checks import ReleaseBlocked, has_changes, release_problems
 from vitrina.structure.semver import VersionNumber, parse_version_number
@@ -48,12 +49,7 @@ def _released(dataset, major: int, minor: int = 0, patch: int = 0) -> Version:
 def _draft_with_rows(dataset, parent: Version | None = None) -> Version:
     """A draft that holds one own row of kind PATCH, so that only the checks under test can fail."""
     draft = create_draft(dataset, parent=parent)
-    MetadataFactory(
-        dataset=dataset,
-        metadata_version=draft,
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-    )
+    add_header_element(draft, dataset.name)
     _row_of_kind(draft, ChangeKind.PATCH, uuid="draft")
     return draft
 
@@ -308,7 +304,7 @@ def test_draft_without_own_rows_blocks_the_release():
 def test_draft_with_metadata_rows_and_no_element_rows_blocks_the_release():
     dataset = DatasetFactory()
     draft = create_draft(dataset, parent=_released(dataset, 1))
-    MetadataFactory(
+    legacy_metadata_row(
         dataset=dataset,
         metadata_version=draft,
         content_type=ContentType.objects.get_for_model(dataset),

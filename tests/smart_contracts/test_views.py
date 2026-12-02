@@ -25,7 +25,7 @@ from vitrina.smart_contracts.models import (
     SmartContractTemplate,
 )
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import MetadataFactory, VersionFactory
+from vitrina.structure.factories import VersionFactory
 from vitrina.users.factories import UserFactory
 from vitrina.users.models import User
 from tests.smart_contracts.constants import SIGNER1_FULL_NAME
@@ -251,12 +251,6 @@ class TestAgreementCreateView:
         app.set_user(user)
         organization2 = OrganizationFactory()
         dataset2 = DatasetFactory(organization=organization2)
-        MetadataFactory(
-            content_type=ContentType.objects.get_for_model(dataset2),
-            object_id=dataset2.pk,
-            dataset=dataset2,
-            name="test/dataset2",
-        )
         _dataset_with_header(dataset2, "test/dataset2")
         project = ProjectFactory(datasets=[dataset, dataset2], organization=organization)
         AgreementFactory(project=project, assigner=organization)

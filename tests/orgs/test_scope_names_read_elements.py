@@ -6,14 +6,14 @@ from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 
-from tests.structure.helpers import add_header_element
+from tests.structure.helpers import add_header_element, legacy_metadata_row
 from vitrina.api.models import ApiKey, ApiScope
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.orgs.forms import ApiScopeForm
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import MetadataFactory, VersionFactory
+from vitrina.structure.factories import VersionFactory
 from vitrina.users.factories import UserFactory
 
 
@@ -42,7 +42,7 @@ def test_scope_of_a_dataset_is_invalid_when_only_a_legacy_row_has_its_name():
     organization = OrganizationFactory()
     api_key = ApiKey.objects.create(enabled=True)
     dataset = DatasetFactory()
-    MetadataFactory(
+    legacy_metadata_row(
         content_type=ContentType.objects.get_for_model(Dataset),
         object_id=dataset.pk,
         dataset=dataset,

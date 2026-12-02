@@ -9,13 +9,13 @@ from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 
-from tests.structure.helpers import add_element_row, add_header_element
+from tests.structure.helpers import add_element_row, add_header_element, legacy_metadata_row
 from vitrina.api.models import ApiKey, ApiScope
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset
 from vitrina.projects.factories import ProjectFactory
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import MetadataFactory, VersionFactory
+from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import Metadata, Property, PropertyElement
 from vitrina.users.factories import UserFactory
 
@@ -33,7 +33,7 @@ def _add_property(version, name: str, access: str = "public") -> None:
 
 
 def _legacy_property(dataset: Dataset, version, name: str) -> None:
-    MetadataFactory(
+    legacy_metadata_row(
         content_type=ContentType.objects.get_for_model(Property),
         object_id=0,
         dataset=dataset,

@@ -12,7 +12,6 @@ from factory.django import FileField
 from rest_framework import status
 from rest_framework.exceptions import ErrorDetail
 
-from tests.structure.helpers import metadata_of
 from tests.conftest import _normalize_csv
 from tests.structure.helpers import add_header_element
 from tests.uapi.conftest import _generate_test_token, _build_reverse_uapi_url
@@ -23,7 +22,7 @@ from vitrina.datasets.models import Dataset, DatasetStructure, DCATResourceSubcl
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.orgs.models import Organization
 from vitrina.structure import VersionStatus
-from vitrina.structure.factories import MetadataFactory, get_or_create_root_draft
+from vitrina.structure.factories import get_or_create_root_draft
 from vitrina.structure.manifest_build import build_manifest
 from vitrina.structure.element_reads import header_element
 from vitrina.structure.models import DatasetHeader, Manifest, Metadata, Version, VersionElement
@@ -646,19 +645,16 @@ class TestList:
         domain: str,
         valid_token: str,
     ):
-        dataset_2 = DatasetFactory(
-            organization=organization, title="Title of the Dataset 2", description="Description of the Dataset 2."
-        )
-        MetadataFactory(
-            content_type=ContentType.objects.get_for_model(Dataset),
-            object_id=dataset_2.pk,
-            dataset=dataset_2,
-            name="test/dataset/TestModel2",
+        DatasetFactory(
+            organization=organization,
+            title="Title of the Dataset 2",
+            description="Description of the Dataset 2.",
+            metadata="test/dataset/TestModel2",
         )
 
         response = app.get(
             url_dataset,
-            params={"name": metadata_of(dataset).first().name},
+            params={"name": dataset.name},
             extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
         )  # w/ Query parameters, we should only get one.
 
@@ -760,17 +756,12 @@ class TestList:
         url_dataset: str,
         valid_token: str,
     ):
-        dataset = DatasetFactory(
+        DatasetFactory(
             organization=organization,
             title="Title of the Dataset",
             description="Description of the Dataset.",
             deleted=True,
-        )
-        MetadataFactory(
-            content_type=ContentType.objects.get_for_model(Dataset),
-            object_id=dataset.pk,
-            dataset=dataset,
-            name="test/dataset/TestModel",
+            metadata="test/dataset/TestModel",
         )
 
         response = app.get(
@@ -806,7 +797,7 @@ class TestList:
 
         response = app.get(
             url_dataset,
-            params={"name": metadata_of(dataset).first().name},
+            params={"name": dataset.name},
             extra_environ={"HTTP_AUTHORIZATION": f"Bearer {valid_token}"},
             expect_errors=True,
         )
@@ -819,7 +810,7 @@ class TestList:
             "template": "The requested Dataset could not be found.",
             "message": (
                 f"No dataset matched the provided query — "
-                f"http://testserver/uapi/datasets/gov/vssa/ror/dcat/Dataset/?name={quote(metadata_of(dataset).first().name, safe='')}."
+                f"http://testserver/uapi/datasets/gov/vssa/ror/dcat/Dataset/?name={quote(dataset.name, safe='')}."
             ),
             "additionalProperties": None,
         }

@@ -13,6 +13,7 @@ from django.urls import reverse
 from django_webtest import DjangoTestApp
 from rest_framework import status
 
+from tests.structure.helpers import legacy_metadata_row
 from tests.structure.test_dataset_header import _csv, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from vitrina.api.factories import APIKeyFactory
@@ -26,7 +27,6 @@ from vitrina.datasets.factories import (
 )
 from vitrina.datasets.models import Attribution, Dataset, DCATResourceSubclass
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
-from vitrina.structure.factories import MetadataFactory
 from vitrina.structure.models import Metadata, Model
 from vitrina.users.factories import UserFactory
 
@@ -166,13 +166,16 @@ def test_dcat_edit_sets_the_column(app: DjangoTestApp):
 
 
 def test_backfill_copies_the_first_metadata_name_of_each_dataset():
-    model_row = MetadataFactory(
-        content_type=ContentType.objects.get_for_model(Model), object_id=0, name="backfill/model"
+    model_row = legacy_metadata_row(
+        dataset=DatasetFactory(),
+        content_type=ContentType.objects.get_for_model(Model),
+        object_id=0,
+        name="backfill/model",
     )
     named = DatasetFactory(metadata="backfill/first")
     # A model row of the dataset's pk, older than its dataset row, must not be the catalogue name.
     Metadata.objects.filter(pk=model_row.pk).update(object_id=named.pk)
-    MetadataFactory(
+    legacy_metadata_row(
         dataset=named,
         content_type=ContentType.objects.get_for_model(Dataset),
         object_id=named.pk,

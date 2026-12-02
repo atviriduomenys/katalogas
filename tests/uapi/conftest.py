@@ -6,7 +6,6 @@ from typing import Any, Iterable
 
 import reversion
 from authlib.jose import RSAKey, jwt, JsonWebKey
-from django.contrib.contenttypes.models import ContentType
 from django.contrib.sites.models import Site
 from django.urls import reverse
 
@@ -20,8 +19,8 @@ from vitrina.resources.models import DatasetDistribution
 from vitrina.settings import OAUTH_AGENT_DEFAULT_SCOPES
 from vitrina.smart_contracts.factories import AgreementFactory
 from vitrina.smart_contracts.models import Agreement
-from tests.structure.helpers import add_distribution_element, add_header_element
-from vitrina.structure.factories import MetadataFactory, get_or_create_root_draft
+from tests.structure.helpers import add_header_element, link_distribution_element
+from vitrina.structure.factories import get_or_create_root_draft
 from vitrina.uapi.factories import AgentFactory, AgentEnvironmentFactory
 from vitrina.uapi.models import Agent, AgentEnvironment
 from vitrina.users.factories import UserFactory
@@ -155,17 +154,7 @@ def distribution(organization: Organization, dataset: Dataset) -> DatasetDistrib
         distribution = DatasetDistributionFactory(
             dataset=dataset, title="Title of the Distribution", description="Description of the Distribution."
         )
-    name = f"{organization.name}test/dataset/TestModel/TestDistribution"
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(DatasetDistribution),
-        object_id=distribution.pk,
-        name=name,
-    )
-    distribution.element_uuid = str(uuid.uuid4())
-    distribution.metadata_version = get_or_create_root_draft(dataset)
-    distribution.save(update_fields=["element_uuid", "metadata_version"])
-    add_distribution_element(distribution.metadata_version, name, uuid_=distribution.element_uuid)
-    return distribution
+    return link_distribution_element(distribution, f"{organization.name}test/dataset/TestModel/TestDistribution")
 
 
 @pytest.fixture

@@ -8,12 +8,11 @@ from django_webtest import DjangoTestApp
 from vitrina.structure.factories import (
     VersionFactory,
     ModelFactory,
-    MetadataFactory,
     PropertyFactory,
     EnumFactory,
     PrefixFactory,
 )
-from tests.structure.helpers import add_distribution_element
+from tests.structure.helpers import add_distribution_element, add_header_element
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_base_element import BASE as BASE_CELLS
 from tests.structure.test_element_rows import add_model, add_property
@@ -53,23 +52,8 @@ pytestmark = pytest.mark.django_db
 def model() -> Model:
     version = VersionFactory()
     model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-test")
-    dataset = version.dataset
-    MetadataFactory(
-        uuid="m-test",
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="test/dataset/TestModel",
-        metadata_version=version,
-    )
     add_model(version, "m-test", "test/dataset/TestModel")
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(dataset),
-        object_id=dataset.pk,
-        dataset=dataset,
-        name="test/dataset",
-        metadata_version=version,
-    )
+    add_header_element(version, "test/dataset")
 
     return model
 
@@ -77,15 +61,6 @@ def model() -> Model:
 @pytest.fixture
 def string_property(model: Model) -> Property:
     prop = PropertyFactory(model=model, metadata_version=model.metadata_version, element_uuid="p-string")
-    MetadataFactory(
-        uuid="p-string",
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=model.dataset,
-        name="prop",
-        type="string",
-        metadata_version=model.metadata_version,
-    )
     add_property(model.metadata_version, "p-string", model.element_uuid, "prop", type="string")
 
     return prop
@@ -94,15 +69,6 @@ def string_property(model: Model) -> Property:
 @pytest.fixture
 def integer_property(model: Model) -> Property:
     prop = PropertyFactory(model=model, metadata_version=model.metadata_version, element_uuid="p-integer")
-    MetadataFactory(
-        uuid="p-integer",
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=model.dataset,
-        name="prop",
-        type="integer",
-        metadata_version=model.metadata_version,
-    )
     add_property(model.metadata_version, "p-integer", model.element_uuid, "prop", type="integer")
 
     return prop
@@ -111,15 +77,6 @@ def integer_property(model: Model) -> Property:
 @pytest.fixture
 def boolean_property(model: Model) -> Property:
     prop = PropertyFactory(model=model, metadata_version=model.metadata_version, element_uuid="p-boolean")
-    MetadataFactory(
-        uuid="p-boolean",
-        content_type=ContentType.objects.get_for_model(prop),
-        object_id=prop.pk,
-        dataset=model.dataset,
-        name="prop",
-        type="boolean",
-        metadata_version=model.metadata_version,
-    )
     add_property(model.metadata_version, "p-boolean", model.element_uuid, "prop", type="boolean")
 
     return prop
@@ -247,15 +204,6 @@ class TestModelChoiceTypeFieldXSS:
 
         version = VersionFactory()
         model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-xss")
-        MetadataFactory(
-            uuid="m-xss",
-            content_type=ContentType.objects.get_for_model(model),
-            object_id=model.pk,
-            dataset=version.dataset,
-            name=xss_payload,
-            description=xss_payload,
-            metadata_version=version,
-        )
         add_model(version, "m-xss", "XssModel", description=xss_payload)
 
         field = ModelChoiceTypeField(queryset=Model.objects.all())

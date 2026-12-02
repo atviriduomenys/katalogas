@@ -23,10 +23,10 @@ from vitrina.statistics.factories import ModelDownloadStatsFactory
 from vitrina.statistics.services import _update_dataset_maturity_level_and_object_count_stats
 from vitrina.structure import VersionStatus
 from vitrina.structure.element_reads import element_child
-from vitrina.structure.factories import MetadataFactory, ModelFactory, VersionFactory
+from vitrina.structure.factories import ModelFactory, VersionFactory
 from vitrina.structure.models import Model, ModelElement
 from vitrina.users.factories import UserFactory
-from tests.structure.helpers import add_model_element
+from tests.structure.helpers import add_model_element, legacy_metadata_row
 
 
 def _draft(dataset):
@@ -55,14 +55,7 @@ def test_json_ld_names_the_model_of_the_element_rows():
 def test_json_ld_has_no_model_url_for_a_legacy_model_row_alone():
     dataset = DatasetFactory()
     version = _draft(dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
-    MetadataFactory(
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=model.pk,
-        dataset=dataset,
-        name="datasets/x/Person",
-        metadata_version=version,
-    )
+    ModelFactory(dataset=dataset, metadata_version=version)
 
     view = DatasetDetailView()
     view.get_data_url = lambda: "https://example.test/datasets/x/Person"
@@ -77,14 +70,7 @@ def test_dataset_history_lists_no_legacy_model_entries(app: DjangoTestApp):
     dataset = DatasetFactory(is_public=True, access_rights=Dataset.PUBLIC)
     version = _draft(dataset)
     with create_revision():
-        model = ModelFactory(dataset=dataset, metadata_version=version)
-        MetadataFactory(
-            content_type=ContentType.objects.get_for_model(model),
-            object_id=model.pk,
-            dataset=dataset,
-            name="datasets/x/LegacyOnly",
-            metadata_version=version,
-        )
+        ModelFactory(dataset=dataset, metadata_version=version)
     app.set_user(user)
 
     resp = app.get(reverse("dataset-history", args=[dataset.pk]), expect_errors=True)
@@ -144,7 +130,7 @@ def test_a_dataset_rename_renames_the_model_elements_of_the_drafts_and_not_a_rel
 def test_a_dataset_rename_does_not_rename_a_model_without_an_element_row(app: DjangoTestApp):
     dataset = DatasetFactory()
     version = _draft(dataset)
-    meta = MetadataFactory(
+    meta = legacy_metadata_row(
         content_type=ContentType.objects.get_for_model(Model),
         object_id=0,
         dataset=dataset,

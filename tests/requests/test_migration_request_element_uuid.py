@@ -10,7 +10,8 @@ from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset
 from vitrina.requests.factories import RequestFactory
 from vitrina.requests.models import RequestObject
-from vitrina.structure.factories import MetadataFactory, ModelFactory, PropertyFactory
+from tests.structure.helpers import legacy_metadata_row
+from vitrina.structure.factories import ModelFactory, PropertyFactory
 from vitrina.structure.models import Model, Property
 
 migration = importlib.import_module("vitrina.requests.migrations.0011_requestobject_element_uuid")
@@ -20,7 +21,7 @@ migration = importlib.import_module("vitrina.requests.migrations.0011_requestobj
 def test_backfill_sets_the_element_uuid_of_model_and_property_requests_only():
     dataset = DatasetFactory()
     model = ModelFactory(dataset=dataset)
-    MetadataFactory(
+    legacy_metadata_row(
         content_type=ContentType.objects.get_for_model(Model),
         object_id=model.pk,
         dataset=dataset,
@@ -28,7 +29,7 @@ def test_backfill_sets_the_element_uuid_of_model_and_property_requests_only():
         uuid="m-uuid",
     )
     prop = PropertyFactory(model=model)
-    MetadataFactory(
+    legacy_metadata_row(
         content_type=ContentType.objects.get_for_model(Property),
         object_id=prop.pk,
         dataset=dataset,

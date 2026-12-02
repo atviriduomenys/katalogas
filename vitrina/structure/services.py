@@ -276,6 +276,7 @@ def _new_draft(resource: Dataset, parent: Version | None) -> Version:
     )
     if parent is not None:
         _share_elements(parent, draft)
+        _copy_members(parent, draft)
     if parent is not None and (parent_manifest := Manifest.objects.filter(version=parent).first()):
         if parent_manifest.state == ManifestState.DONE:
             Manifest.objects.create(
@@ -287,6 +288,14 @@ def _new_draft(resource: Dataset, parent: Version | None) -> Version:
                 state=ManifestState.DONE,
             )
     return draft
+
+
+def _copy_members(parent: Version, draft: Version) -> None:
+    """Gives a new service draft a member for each member of its parent, with the same dataset version (spec 5.7)."""
+    ServiceMember.objects.bulk_create(
+        ServiceMember(service_version=draft, version_id=member.version_id, object_id=member.object_id)
+        for member in ServiceMember.objects.filter(service_version=parent)
+    )
 
 
 def _share_elements(parent: Version, draft: Version) -> None:
@@ -397,9 +406,19 @@ def join_service(version: Version, service_version: Version | None = None) -> Se
     return member
 
 
-def _leave_service_drafts(version: Version, keep: Version) -> None:
+def discard_draft(version: Version) -> None:
+    """Deletes the draft `version`. The service drafts it was a member of get back their parents' members (spec 5.7)."""
+    _ensure_draft(version)
+    with transaction.atomic():
+        _leave_service_drafts(version, keep=None)
+        version.delete()
+
+
+def _leave_service_drafts(version: Version, keep: Version | None) -> None:
     """Removes `version` from the service drafts other than `keep`. Each gets back its parent's member, if any (spec 5.7)."""
-    memberships = ServiceMember.objects.filter(version=version).exclude(service_version=keep)
+    memberships = ServiceMember.objects.filter(version=version)
+    if keep is not None:
+        memberships = memberships.exclude(service_version=keep)
     for membership in memberships.select_related("service_version__parent"):
         old_draft = membership.service_version
         membership.delete()

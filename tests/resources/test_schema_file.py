@@ -1,0 +1,163 @@
+import pytest
+from django.urls import reverse
+from django_webtest import DjangoTestApp
+from filer.models import File
+from webtest import Upload
+
+from vitrina.datasets.factories import DCATResourceSubclassFactory, DatasetServiceFactory
+from vitrina.datasets.models import DCATResourceSubclass
+from vitrina.orgs.factories import OrganizationFactory
+from vitrina.resources.factories import DatasetDistributionFactory
+from vitrina.resources.models import DatasetDistribution
+from vitrina.structure.factories import ModelFactory
+from vitrina.users.factories import UserFactory
+
+YAML_SCHEMA = b"openapi: 3.0.0\ninfo:\n  title: Test\n  version: 1.0.0\npaths: {}\n"
+WSDL_SCHEMA = b'<?xml version="1.0"?>\n<definitions xmlns="http://schemas.xmlsoap.org/wsdl/"/>\n'
+XSD_SCHEMA = b'<?xml version="1.0"?>\n<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>\n'
+HTML_BODY = b"<!DOCTYPE html><html><body><script>alert(1)</script></body></html>\n"
+
+
+def _distribution_change_url(resource, is_versioned: bool) -> str:
+    if is_versioned:
+        ModelFactory(dataset=resource.dataset, distribution=resource)
+        return reverse("resource-change", kwargs={"pk": resource.id, "version_id": resource.metadata_version.pk})
+    return reverse("resource-change-no-version", kwargs={"pk": resource.id})
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("is_versioned", [True, False])
+def test_distribution_schema_file_is_attached_downloaded_and_replaced(app: DjangoTestApp, is_versioned: bool):
+    resource = DatasetDistributionFactory(title="base title", description="base description")
+    change_url = _distribution_change_url(resource, is_versioned)
+    app.set_user(UserFactory(is_staff=True))
+
+    form = app.get(change_url).forms["resource-form"]
+    form["schema_file"] = Upload("service.wsdl", WSDL_SCHEMA, "application/xml")
+    assert form.submit().status_code == 302
+    resource.refresh_from_db()
+    first_file = resource.schema_file
+    assert first_file is not None
+    assert first_file.original_filename == "service.wsdl"
+
+    detail = app.get(
+        reverse("resource-detail-no-version", kwargs={"pk": resource.dataset.pk, "resource_id": resource.pk})
+    )
+    assert detail.html.find(id="schema-file") is not None
+    download = app.get(
+        reverse(
+            "dataset-distribution-schema-file-download",
+            kwargs={"pk": resource.dataset.pk, "distribution_id": resource.pk},
+        )
+    )
+    assert download.headers["Content-Disposition"].startswith("attachment")
+    assert b"".join(download.app_iter) == WSDL_SCHEMA
+
+    form = app.get(change_url).forms["resource-form"]
+    form["schema_file"] = Upload("schema.xsd", XSD_SCHEMA, "application/xml")
+    assert form.submit().status_code == 302
+    resource.refresh_from_db()
+    assert resource.schema_file.original_filename == "schema.xsd"
+    assert not File.objects.filter(pk=first_file.pk).exists()
+
+
+@pytest.mark.django_db
+def test_distribution_schema_file_rejected_type_changes_nothing(app: DjangoTestApp):
+    resource = DatasetDistributionFactory(title="base title", description="base description")
+    change_url = _distribution_change_url(resource, is_versioned=False)
+    app.set_user(UserFactory(is_staff=True))
+    files_before = File.objects.count()
+
+    form = app.get(change_url).forms["resource-form"]
+    form["schema_file"] = Upload("page.html", HTML_BODY, "text/html")
+    response = form.submit()
+
+    assert response.status_code == 200
+    resource.refresh_from_db()
+    assert resource.schema_file is None
+    assert File.objects.count() == files_before
+
+
+@pytest.mark.django_db
+def test_distribution_schema_file_not_changed_on_released_version(app: DjangoTestApp):
+    resource = DatasetDistributionFactory(title="base title", description="base description")
+    change_url = _distribution_change_url(resource, is_versioned=True)
+    app.set_user(UserFactory(is_staff=True))
+    form = app.get(change_url).forms["resource-form"]
+    version = resource.metadata_version
+    version.draft = False
+    version.save()
+
+    form["schema_file"] = Upload("openapi.yaml", YAML_SCHEMA, "application/yaml")
+    form.submit()
+
+    assert DatasetDistribution.objects.get(pk=resource.pk).schema_file is None
+
+
+def _fill_service_form(form) -> None:
+    form["title"] = "Service with schema"
+    form["name"] = "service_schema"
+    form["tags"] = "tag1"
+
+
+@pytest.mark.django_db
+def test_service_schema_file_is_attached_downloaded_and_replaced(app: DjangoTestApp):
+    org = OrganizationFactory()
+    subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.SERVICE)
+    dataset = DatasetServiceFactory(
+        organization=org,
+        subclass=subclass,
+        is_public=False,
+        endpoint_url="https://api.example.com",
+        endpoint_description="https://api.example.com/spec",
+    )
+    app.set_user(UserFactory(is_staff=True))
+    url = reverse("dcat-dataset-update", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk})
+
+    form = app.get(url).forms["wizard-fragment-form"]
+    _fill_service_form(form)
+    form["schema_file"] = Upload("openapi.yaml", YAML_SCHEMA, "application/yaml")
+    form.submit()
+    dataset.refresh_from_db()
+    first_file = dataset.schema_file
+    assert first_file is not None
+    assert first_file.original_filename == "openapi.yaml"
+
+    detail = app.get(reverse("dataset-detail", kwargs={"pk": dataset.pk})).follow()
+    assert detail.html.find(id="schema-file") is not None
+    download = app.get(reverse("dataset-schema-file-download", kwargs={"pk": dataset.pk}))
+    assert download.headers["Content-Disposition"].startswith("attachment")
+    assert b"".join(download.app_iter) == YAML_SCHEMA
+
+    form = app.get(url).forms["wizard-fragment-form"]
+    _fill_service_form(form)
+    form["schema_file"] = Upload("openapi.json", b'{"openapi": "3.0.0"}', "application/json")
+    form.submit()
+    dataset.refresh_from_db()
+    assert dataset.schema_file.original_filename == "openapi.json"
+    assert not File.objects.filter(pk=first_file.pk).exists()
+
+
+@pytest.mark.django_db
+def test_service_schema_file_rejected_type_changes_nothing(app: DjangoTestApp):
+    org = OrganizationFactory()
+    subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.SERVICE)
+    dataset = DatasetServiceFactory(
+        organization=org,
+        subclass=subclass,
+        is_public=False,
+        endpoint_url="https://api.example.com",
+        endpoint_description="https://api.example.com/spec",
+    )
+    app.set_user(UserFactory(is_staff=True))
+    url = reverse("dcat-dataset-update", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk})
+    files_before = File.objects.count()
+
+    form = app.get(url).forms["wizard-fragment-form"]
+    _fill_service_form(form)
+    form["schema_file"] = Upload("page.html", HTML_BODY, "text/html")
+    form.submit()
+
+    dataset.refresh_from_db()
+    assert dataset.schema_file is None
+    assert File.objects.count() == files_before

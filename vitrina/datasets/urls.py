@@ -59,7 +59,9 @@ from vitrina.datasets.views import (
     FilterGroupsView,
     DatasetRDFDownloadView,
     DatasetDistributionDownloadView,
+    DatasetDistributionSchemaFileDownloadView,
     DatasetDynamicResourceDownloadView,
+    DatasetSchemaFileDownloadView,
     DatasetChildResourceListView,
     ResourceSubclassCreateView,
     DatasetChildResourceCreateView,
@@ -201,6 +203,16 @@ urlpatterns = [
         "datasets/<int:pk>/distribution/<int:distribution_id>/download/",
         DatasetDistributionDownloadView.as_view(),
         name="dataset-distribution-download",
+    ),
+    path(
+        "datasets/<int:pk>/distribution/<int:distribution_id>/schema-file/download/",
+        DatasetDistributionSchemaFileDownloadView.as_view(),
+        name="dataset-distribution-schema-file-download",
+    ),
+    path(
+        "datasets/<int:pk>/schema-file/download/",
+        DatasetSchemaFileDownloadView.as_view(),
+        name="dataset-schema-file-download",
     ),
     path(
         "datasets/<int:pk>/versions/<int:version_id>/dynamic-resource/<str:distribution_name>/<str:format>/download/",

@@ -344,6 +344,14 @@
                 {% endfor %}
             </td>
         </tr>
+        {% if dataset.schema_file %}
+        <tr id="schema-file">
+            <th>{% translate "Schemos failas" %}</th>
+            <td>
+                <a href="{% url 'dataset-schema-file-download' pk=dataset.pk %}">{% translate "Atsisiųsti schemą" %}</a>
+            </td>
+        </tr>
+        {% endif %}
         <tr>
             <th>
                 {% translate "Atitinka" %}

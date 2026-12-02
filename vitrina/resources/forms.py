@@ -10,7 +10,7 @@ from parler.forms import TranslatedField, TranslatableModelForm
 from vitrina.classifiers.models import Licence, Concept
 from vitrina.datasets.form_helpers import validate_urls
 from vitrina.datasets.models import Dataset
-from vitrina.fields import FilerFileField, StringListField, URIFormField
+from vitrina.fields import FilerFileField, FilerSchemaFileField, StringListField, URIFormField
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.structure import AccessType
 from vitrina.structure.element_reads import access_level, resource_element
@@ -73,6 +73,8 @@ LEVEL_CHOICES = (
 
 
 class DatasetResourceForm(TranslatableModelForm):
+    schema_file = FilerSchemaFileField()
+
     title = TranslatedField(label=_("Pavadinimas"), required=False)
     description = TranslatedField(label=_("Aprašymas"), required=False)
     name = forms.CharField(label=_("Kodinis pavadinimas"), required=False)
@@ -142,6 +144,7 @@ class DatasetResourceForm(TranslatableModelForm):
             "data_service",
             "download_url",
             "file",
+            "schema_file",
             "name",
             "access",
             "level",
@@ -201,6 +204,7 @@ class DatasetResourceForm(TranslatableModelForm):
             Field("packaging_format"),
             Field("status"),
             Field("file", placeholder=_("Pateikties failas")),
+            Field("schema_file"),
             Field("download_url"),
             Field("imported"),
             Field("data_service"),

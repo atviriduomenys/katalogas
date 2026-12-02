@@ -25,6 +25,7 @@ from django.db.models import QuerySet, Count, Q, Avg, Sum, F
 from django.db.models.functions import Coalesce
 from django.forms import BaseForm
 from django.http import (
+    FileResponse,
     JsonResponse,
     HttpResponseRedirect,
     HttpResponse,
@@ -753,6 +754,43 @@ class DatasetDistributionDownloadView(PermissionRequiredMixin, View):
         elif self.distribution.access_url:
             return HttpResponseRedirect(self.distribution.access_url)
         raise Http404
+
+
+def _schema_file_response(schema_file) -> FileResponse:
+    stored = schema_file.file if schema_file else None
+    if not stored or not stored.storage.exists(stored.name):
+        raise Http404("Schema file is not available.")
+    return FileResponse(stored.open("rb"), as_attachment=True, filename=schema_file.original_filename)
+
+
+class DatasetSchemaFileDownloadView(PermissionRequiredMixin, View):
+    dataset = None
+
+    def dispatch(self, request: HttpRequest, *args, **kwargs) -> HttpResponseBase:
+        self.dataset = get_object_or_404(Dataset, pk=kwargs["pk"])
+        return super().dispatch(request, *args, **kwargs)
+
+    def has_permission(self) -> bool:
+        return has_perm(self.request.user, Action.VIEW, self.dataset)
+
+    def get(self, request: HttpRequest, **kwargs) -> HttpResponseBase:
+        return _schema_file_response(self.dataset.schema_file)
+
+
+class DatasetDistributionSchemaFileDownloadView(PermissionRequiredMixin, View):
+    distribution = None
+
+    def dispatch(self, request: HttpRequest, *args, **kwargs) -> HttpResponseBase:
+        self.distribution = get_object_or_404(
+            DatasetDistribution, dataset__pk=kwargs["pk"], pk=kwargs["distribution_id"]
+        )
+        return super().dispatch(request, *args, **kwargs)
+
+    def has_permission(self) -> bool:
+        return has_perm(self.request.user, Action.VIEW, self.distribution.dataset)
+
+    def get(self, request: HttpRequest, **kwargs) -> HttpResponseBase:
+        return _schema_file_response(self.distribution.schema_file)
 
 
 class DatasetDynamicResourceDownloadView(PermissionRequiredMixin, View):

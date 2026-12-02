@@ -270,6 +270,15 @@ class DatasetDistribution(TranslatableModel):
         ),
     )
 
+    # Schema file of the distribution (sl-04, D-067). Plain file on the row, outside versioning.
+    schema_file = FilerFileField(
+        blank=True,
+        null=True,
+        related_name="schema_file_distribution",
+        on_delete=models.SET_NULL,
+        verbose_name=_("Schemos failas"),
+    )
+
     geo_location = models.CharField(
         max_length=255,
         blank=True,

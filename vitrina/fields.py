@@ -18,7 +18,7 @@ from django.forms.widgets import FILE_INPUT_CONTRADICTION
 from django.utils.translation import gettext_lazy as _
 from filer.models import Image, File, Folder
 
-from vitrina.helpers import validate_file
+from vitrina.helpers import validate_file, validate_schema_file
 from vitrina.validators import validate_absolute_uri
 
 
@@ -69,6 +69,7 @@ class FilerClearableFileInput(ClearableFileInput):
 
 class FilerFieldMixin:
     filer_model = None
+    upload_validator = staticmethod(validate_file)
 
     def __init__(self, *, upload_to=None, **kwargs):
         self.upload_to = upload_to
@@ -87,10 +88,10 @@ class FilerFieldMixin:
         # and it points to filer's object id
         elif isinstance(file, int):
             file = self.filer_model.objects.get(pk=file)
-            validate_file(file.file)
+            self.upload_validator(file.file)
 
         elif isinstance(file, UploadedFile):
-            validate_file(file)
+            self.upload_validator(file)
 
             # if file was changed, clear the previous one
             if initial and isinstance(initial, int):
@@ -108,6 +109,22 @@ class FilerFieldMixin:
 class FilerFileField(FilerFieldMixin, FileField):
     widget = FilerClearableFileInput
     filer_model = File
+
+
+class FilerSchemaFileField(FilerFieldMixin, FileField):
+    widget = FilerClearableFileInput
+    filer_model = File
+    upload_validator = staticmethod(validate_schema_file)
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("upload_to", "data/schemas")
+        kwargs.setdefault("label", _("Schemos failas"))
+        kwargs.setdefault(
+            "help_text",
+            _("Schemos failas: OpenAPI (.yaml, .yml, .json), JSON Schema (.json), XSD (.xsd) arba WSDL (.wsdl)."),
+        )
+        kwargs.setdefault("required", False)
+        super().__init__(**kwargs)
 
 
 class FilerImageField(FilerFieldMixin, ImageField):

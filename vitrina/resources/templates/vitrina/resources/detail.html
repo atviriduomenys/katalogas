@@ -89,6 +89,14 @@
                                     <th>{% translate "Formatas" %}</th>
                                     <td>{{ resource.get_format|default:"" }}</td>
                                 </tr>
+                                {% if resource.schema_file %}
+                                <tr id="schema-file">
+                                    <th>{% translate "Schemos failas" %}</th>
+                                    <td>
+                                        <a href="{% url 'dataset-distribution-schema-file-download' pk=resource.dataset.pk distribution_id=resource.id %}">{% translate "Atsisiųsti schemą" %}</a>
+                                    </td>
+                                </tr>
+                                {% endif %}
 
                                 {% if resource.temporal_resolution %}
                                 <tr>

@@ -858,6 +858,31 @@ def validate_file(file: File) -> None:
         mime_type=declared_mime,
     )
 
+    _check_sniffed_content(file, declared_mime)
+
+
+# Schema file types accepted by validate_schema_file: suffix -> declared MIME. XSD and WSDL are declared as
+# application/xml so the XML stylesheet deny rule applies to them.
+SCHEMA_FILE_MIME_TYPES = {
+    ".yaml": "application/yaml",
+    ".yml": "application/yaml",
+    ".json": "application/json",
+    ".xsd": "application/xml",
+    ".wsdl": "application/xml",
+}
+
+
+def validate_schema_file(file: File) -> None:
+    """Accept only the schema types in SCHEMA_FILE_MIME_TYPES; the global MIME whitelist is not used."""
+    suffix = Path(file.name).suffix.lower()
+    declared_mime = SCHEMA_FILE_MIME_TYPES.get(suffix)
+    if declared_mime is None:
+        raise FileValidationError(_("Neleistinas schemos failo tipas."))
+    _run_deny_validators(file.name, file.file, declared_mime)
+    _check_sniffed_content(file, declared_mime)
+
+
+def _check_sniffed_content(file: File, declared_mime: str) -> None:
     # Defense in depth: sniff the actual content type and re-run the deny
     # validators against it. This catches active content (HTML/PHP/shell/SVG/
     # executables) smuggled past the extension gate under a benign extension.

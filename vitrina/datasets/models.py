@@ -493,6 +493,14 @@ class Dataset(Resource):
         related_name="format_endpoint_types",
         help_text=_("Struktūra, grąžinama kviečiant paslaugos URL. Atitinka dct:format."),
     )
+    # Data Service schema file (sl-04, D-067). Plain file on the row, outside versioning.
+    schema_file = FilerFileField(
+        blank=True,
+        null=True,
+        related_name="schema_file_dataset",
+        on_delete=models.SET_NULL,
+        verbose_name=_("Schemos failas"),
+    )
     # Issue #2771: deprecated physical column. Preserved as storage-only for the
     # legacy single-value scalar. It is excluded from forms, validation, exports,
     # detail pages and administration. New multi-value URLs are stored in the

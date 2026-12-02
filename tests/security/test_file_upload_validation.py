@@ -4,8 +4,8 @@ from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from filer.validation import FileValidationError
 
-from vitrina.fields import FilerFileField
-from vitrina.helpers import validate_file
+from vitrina.fields import FilerFileField, FilerSchemaFileField
+from vitrina.helpers import validate_file, validate_schema_file
 
 XHTML_XSS = (
     b'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN"\n'
@@ -268,3 +268,75 @@ def test_filer_file_field_rejects_xhtml():
     # Deny happens before any DB write, so no database access is required here.
     with pytest.raises(ValidationError):
         field.clean(upload)
+
+
+# --- schema files (sl-04, D-068): only the five named types, checked by validate_schema_file ---
+
+XSD_SCHEMA = b'<?xml version="1.0"?>\n<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>\n'
+WSDL_SCHEMA = b'<?xml version="1.0"?>\n<definitions xmlns="http://schemas.xmlsoap.org/wsdl/"/>\n'
+YAML_SCHEMA = b"openapi: 3.0.0\ninfo:\n  title: Test\n  version: 1.0.0\npaths: {}\n"
+
+
+@pytest.mark.parametrize(
+    "file_name, content",
+    [
+        ("schema.xsd", XSD_SCHEMA),
+        ("service.wsdl", WSDL_SCHEMA),
+        ("openapi.yaml", YAML_SCHEMA),
+        ("openapi.yml", YAML_SCHEMA),
+        ("schema.json", b'{"$schema": "https://json-schema.org/draft/2020-12/schema"}'),
+        ("OPENAPI.YAML", YAML_SCHEMA),
+    ],
+)
+def test_schema_file_types_are_allowed(file_name, content):
+    validate_schema_file(ContentFile(content, name=file_name))
+
+
+@pytest.mark.parametrize(
+    "file_name, content",
+    [
+        ("page.html", HTML_XSS),
+        ("table.csv", b"a,b,c\n1,2,3\n"),
+        ("data.xml", b"<root/>"),
+        ("schema.rng", b"<grammar/>"),
+        ("notes.txt", b"hello world"),
+        ("macro.exe", PE_BINARY),
+    ],
+)
+def test_schema_file_outside_the_list_is_denied(file_name, content):
+    with pytest.raises(FileValidationError):
+        validate_schema_file(ContentFile(content, name=file_name))
+
+
+def test_schema_file_yaml_holding_html_is_denied():
+    # Sniffed content is HTML: the deny rule applies even under a schema extension.
+    with pytest.raises(FileValidationError):
+        validate_schema_file(ContentFile(HTML_XSS, name="openapi.yaml"))
+
+
+@pytest.mark.parametrize("file_name", ["schema.xsd", "service.wsdl"])
+def test_schema_file_with_stylesheet_pi_is_denied(file_name):
+    with pytest.raises(FileValidationError):
+        validate_schema_file(ContentFile(XML_STYLESHEET, name=file_name))
+
+
+@pytest.mark.parametrize("file_name", ["openapi.yaml", "service.wsdl"])
+def test_global_whitelist_still_denies_yaml_and_wsdl_for_other_uploads(file_name):
+    # The schema types are accepted only by the schema field; other uploads keep their rules.
+    with pytest.raises(FileValidationError):
+        validate_file(ContentFile(YAML_SCHEMA, name=file_name))
+
+
+def test_filer_schema_file_field_rejects_html():
+    field = FilerSchemaFileField()
+    upload = SimpleUploadedFile("page.html", HTML_XSS, content_type="text/html")
+    with pytest.raises(ValidationError):
+        field.clean(upload)
+
+
+@pytest.mark.django_db
+def test_filer_schema_file_field_accepts_yaml():
+    field = FilerSchemaFileField()
+    upload = SimpleUploadedFile("openapi.yaml", YAML_SCHEMA, content_type="application/yaml")
+    stored = field.clean(upload)
+    assert stored.original_filename == "openapi.yaml"

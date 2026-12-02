@@ -369,7 +369,8 @@ def test_write_back_writes_the_implied_value_of_a_model_row_by_its_index():
 
     record_implied(version, {row.index: {"visibility": "protected"}})
 
-    assert _rows(version).get().implied == {"visibility": "protected"}
+    # The model has no given level and a `ref` (its key), so its implied level is the legacy default 4 (D-085).
+    assert _rows(version).get().implied == {"visibility": "protected", "level": 4}
 
 
 @pytest.mark.django_db

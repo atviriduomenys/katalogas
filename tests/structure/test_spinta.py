@@ -46,6 +46,47 @@ def test_copy_include_keeps_only_what_the_references_need():
     assert f"{PROVIDER}/Region/name" not in linked["property"]
 
 
+SHACL = Path(__file__).parent / "shacl" / "dcat-ap-3.0.1"
+
+
+def test_rdf_to_csv_gives_the_csv_of_the_shacl_shapes():
+    doc = adapter.copy(adapter.rdf_to_csv((SHACL / "shapes.ttl").read_bytes()), "csv")
+
+    assert "dcat/Catalog" in doc["model"]
+    assert "dcat/Catalog/applicable_legislation" in doc["property"]
+
+
+def test_rdf_to_csv_does_not_use_the_network(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("network call")
+
+    monkeypatch.setattr("socket.socket.connect", refuse)
+
+    assert adapter.rdf_to_csv((SHACL / "shapes.ttl").read_bytes())
+
+
+def test_rdf_to_csv_raises_on_bad_turtle():
+    with pytest.raises(Exception, match="Bad syntax"):
+        adapter.rdf_to_csv(b"@prefix ex: <http://x/> .\nex:a ex:b \n")
+
+
+def test_rdf_to_csv_removes_its_temporary_folder(monkeypatch):
+    folders: list[Path] = []
+    real = adapter.tempfile.TemporaryDirectory
+
+    def remember(*args, **kwargs):
+        folder = real(*args, **kwargs)
+        folders.append(Path(folder.name))
+        return folder
+
+    monkeypatch.setattr(adapter.tempfile, "TemporaryDirectory", remember)
+
+    with pytest.raises(Exception):
+        adapter.rdf_to_csv(b"not turtle at all {")
+
+    assert folders and not folders[0].exists()
+
+
 def test_copy_passes_a_read_error_to_on_error():
     broken = _read("provider.csv") + b"x,y\n"
     errors: list[tuple[str, bool]] = []

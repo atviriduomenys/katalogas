@@ -259,7 +259,14 @@ def test_task__runs_the_job_under_its_task_id(draft, broker):
 
 @pytest.mark.parametrize(
     ("file_name", "format_"),
-    [("structure.csv", "csv"), ("structure.xlsx", "xlsx"), ("structure.txt", "ascii"), ("STRUCTURE.XLSX", "xlsx")],
+    [
+        ("structure.csv", "csv"),
+        ("structure.xlsx", "xlsx"),
+        ("structure.txt", "ascii"),
+        ("STRUCTURE.XLSX", "xlsx"),
+        ("structure.ttl", "rdf"),
+        ("STRUCTURE.TTL", "rdf"),
+    ],
 )
 def test_format_of_file_name__maps_the_accepted_suffixes(file_name, format_):
     assert format_of_file_name(file_name) == format_

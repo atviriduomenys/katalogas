@@ -15,6 +15,8 @@ from typing import Callable
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from rdflib import Graph
+from rdflib.namespace import SH
 
 from vitrina.datasets.factories import DatasetFactory, RelationFactory
 from vitrina.orgs.factories import OrganizationFactory
@@ -42,6 +44,7 @@ from vitrina.structure.models import (
 from vitrina.structure.services import FrozenVersionError, create_draft
 
 GOLDEN = Path(__file__).parent / "golden"
+SHAPES = Path(__file__).parent / "shacl" / "dcat-ap-3.0.1" / "shapes.ttl"
 NAME = "datasets/gov/golden/basic"
 HEADER = [
     "id",
@@ -120,6 +123,17 @@ def _draft_on_release(name: str = NAME) -> Version:
 
 def _import(version: Version, rows: list[dict[str, str]]) -> None:
     import_structure_file(version, _csv(rows), language="lt", format="csv")
+
+
+def _current_rows(version: Version, model) -> list[VersionElement]:
+    """The current rows of the draft of kind `model`, in the order of the draft."""
+    return list(
+        VersionElement.objects.filter(
+            version=version, element_type=ContentType.objects.get_for_model(model), current_id__isnull=False
+        )
+        .prefetch_related("current")
+        .order_by("pk")
+    )
 
 
 def _current(version: Version, model) -> dict[str, VersionElement]:
@@ -539,3 +553,65 @@ def test_job__reads_an_upload_in_the_format_of_its_file_name(
     stored = StructureImport.objects.get(pk=record.pk)
     assert stored.state == StructureImportState.DONE, stored.error
     assert set(_current(version, ModelElement)) == {f"{NAME}/Person", f"{NAME}/Organization"}
+
+
+def _expand(curie: str, namespaces: dict[str, str]) -> str:
+    prefix, _, local = curie.partition(":")
+    return namespaces[prefix] + local if prefix in namespaces else curie
+
+
+@pytest.mark.django_db
+def test_import__a_ttl_upload_gives_the_models_and_properties_the_shapes_use():
+    """The DCAT-AP shapes give the `dcat` block: its models are shape targets and its properties are shape paths (4.7)."""
+    version = _draft("dcat")
+    graph = Graph().parse(SHAPES, format="turtle")
+    namespaces = {str(prefix): str(ns) for prefix, ns in graph.namespaces()}
+    paths = {str(path) for path in graph.objects(None, SH.path)}
+    targets = {str(cls) for predicate in (SH.targetClass, SH["class"]) for cls in graph.objects(None, predicate)}
+
+    import_structure_file(version, SHAPES.read_bytes(), language="lt", format="rdf")
+
+    models = [row.current for row in _current_rows(version, ModelElement)]
+    properties = [row.current for row in _current_rows(version, PropertyElement)]
+    assert {"dcat/Catalog", "dcat/Dataset"} <= {model.name for model in models}
+    assert all(model.name.startswith("dcat/") for model in models)
+    assert {_expand(model.uri, namespaces) for model in models} <= targets
+    assert {_expand(prop.uri, namespaces) for prop in properties} <= paths
+    catalog = next(model for model in models if model.name == "dcat/Catalog")
+    assert "applicable_legislation[]" in {prop.name for prop in properties if prop.model_uuid == catalog.uuid}
+
+
+@pytest.mark.django_db
+def test_import__reimport_of_the_same_ttl_makes_no_variation():
+    version = _draft("dcat")
+    import_structure_file(version, SHAPES.read_bytes(), language="lt", format="rdf")
+    before = _variations(version)
+
+    import_structure_file(version, SHAPES.read_bytes(), language="lt", format="rdf")
+
+    assert _variations(version) == before
+
+
+@pytest.mark.django_db
+def test_job__reads_an_uploaded_ttl_into_the_draft(broker, django_capture_on_commit_callbacks):
+    version = _draft("dcat")
+    with django_capture_on_commit_callbacks(execute=True):
+        record = upload_structure_import(version, SHAPES.read_bytes(), "shapes.ttl")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        run_structure_import(record.pk, record.task_id)
+
+    assert StructureImport.objects.get(pk=record.pk).state == StructureImportState.DONE
+    assert "dcat/Catalog" in _current(version, ModelElement)
+
+
+@pytest.mark.django_db
+def test_import__an_array_property_gives_its_own_row_only():
+    """Spinta also reads an implied row for `languages` from `languages[]`. The file has no such row, so it is not imported."""
+    version = _draft("datasets/gov/golden/array_property")
+
+    import_structure_file(version, (GOLDEN / "array_property.csv").read_bytes(), language="lt", format="csv")
+
+    names = {row.current.name for row in _current_rows(version, PropertyElement)}
+    assert "languages" not in names
+    assert "languages[]" in names

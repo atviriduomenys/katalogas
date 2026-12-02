@@ -23,8 +23,8 @@ from vitrina.structure.services import _ensure_draft
 
 logger = logging.getLogger(__name__)
 
-# The suffix of a file name and the Spinta format of its bytes (D-087, D-088). Any other suffix is refused.
-FORMATS = {".csv": "csv", ".xlsx": "xlsx", ".txt": "ascii"}
+# The suffix of a file name and the Spinta format of its bytes (D-087, D-088, D-095). Any other suffix is refused.
+FORMATS = {".csv": "csv", ".xlsx": "xlsx", ".txt": "ascii", ".ttl": "rdf"}
 
 
 class UnsupportedFileFormat(ValueError):

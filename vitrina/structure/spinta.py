@@ -6,13 +6,17 @@ The Spinta version is pinned and tested here. Only the public API of `spinta.lib
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Mapping
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 import lark
 import spinta.spyna as spyna
 from django.conf import settings
+from spinta.cli.manifest import copy_manifest
+from spinta.core.context import create_context
 from spinta.lib import ManifestError, Manifests, RawSource, ReadFormat, SimpleManifest, Spinta, WriteFormat
 
 # One per process. Its calls take its own lock, so they run one after another (exchange 3.4).
@@ -117,6 +121,27 @@ def copy(
 ) -> SimpleManifest | str | bytes | None:
     """`Spinta.copy`: read a raw source to `simple`, or write a `simple` document in `format`."""
     return _spinta.copy(manifest, format, **options)
+
+
+class RdfReadError(Exception):
+    """The RDF file cannot be read by Spinta."""
+
+
+def rdf_to_csv(content: bytes) -> bytes:
+    """The DSA rows of a Turtle document, as CSV bytes (spec 6.6, D-095).
+
+    `Spinta.copy` does not read RDF, so the CLI function behind `spinta copy` writes the CSV into a temporary folder, which
+    is removed after the call. Remote imports stay off (`rdf_fetch_remote`). A read error raises.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder, "input.ttl")
+        target = Path(folder, "manifest.csv")
+        source.write_bytes(content)
+        try:
+            copy_manifest(create_context("cli"), manifests=[str(source)], output=str(target), source=False)
+        except SystemExit as exc:
+            raise RdfReadError("The RDF file cannot be read.") from exc
+        return target.read_bytes()
 
 
 def export(manifest: Manifests, format: WriteFormat) -> bytes | str | None:

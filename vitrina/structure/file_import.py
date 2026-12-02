@@ -86,6 +86,7 @@ class FileElement:
     index: int
     resource: str | None = None
     base: str | None = None
+    in_file: bool = True
 
     @property
     def id(self) -> str | None:
@@ -110,6 +111,9 @@ def read_elements(content: bytes, dataset_name: str, format: str) -> tuple[list[
     """The rows of the dataset `dataset_name` in `content` read as `format`, in index order, and the messages of the rows
     Spinta ignored."""
     messages: list[str] = []
+    if format == "rdf":
+        # Spinta writes the RDF as CSV first, and the CSV is read as any other (D-095).
+        content, format = spinta_adapter.rdf_to_csv(content), "csv"
     doc = spinta_adapter.copy(content, format, on_error=lambda error, _raised: messages.append(error["message"]))
     if doc is None:
         raise FileImportError("; ".join(messages) or "The file cannot be read.")
@@ -135,6 +139,8 @@ def read_elements(content: bytes, dataset_name: str, format: str) -> tuple[list[
                         index=row.get("index") or 0,
                         resource=row.get("resource"),
                         base=row.get("base"),
+                        # A row with no `given` is implied only (`x` of `x[]`): the file has no such row.
+                        in_file=row.get("given") is not None,
                     )
                 )
     if not any(element.type == "dataset" for element in elements):
@@ -229,12 +235,19 @@ class _Writer:
         self.uuid_of[("dataset", self.dataset.name)] = header.uuid
         self.bases = {element.path: element for element in elements if element.type == "base"}
         for element in elements:
-            if handler := self._handlers.get(element.type):
+            if not element.in_file:
+                self._implied(element)
+            elif handler := self._handlers.get(element.type):
                 handler(element)
         self._sweep()
         self._relations()
 
     # Kinds
+
+    def _implied(self, element: FileElement) -> None:
+        """An implied row is not written. A property's children (`x[]` under `x`) belong to the model of `x`."""
+        if element.type == "property" and (owner := self.model_of.get(element.parent_path)) is not None:
+            self.model_of[element.path] = owner
 
     def _dataset(self, element: FileElement) -> None:
         edit_element(

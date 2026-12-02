@@ -17,7 +17,6 @@ from vitrina.structure.models import (
     EnumItem,
     EnumItemElement,
     Manifest,
-    Metadata,
     Model,
     ModelElement,
     ModelScopeElement,
@@ -34,14 +33,6 @@ from vitrina.structure.models import (
     UMLDiagram,
     VersionElement,
 )
-
-METADATA_STRUCTURE_FIELDS = {
-    "name",
-    "type",
-    "ref",
-    "visibility",
-    "required",
-}
 
 # The concrete element tables (spec 6.2). A save or delete of one of their rows changes the versions that hold it.
 ELEMENT_MODELS = (
@@ -60,7 +51,6 @@ ELEMENT_MODELS = (
 )
 
 STRUCTURE_MODELS = (
-    Metadata,
     Model,
     Property,
     Base,
@@ -96,14 +86,7 @@ def _bump_uml_version(instance: DjangoModel) -> None:
             pass
 
 
-def _on_save(
-    sender: type[DjangoModel],
-    instance: DjangoModel,
-    update_fields: frozenset[str] | None = None,
-    **kwargs: Any,
-) -> None:
-    if sender is Metadata and update_fields is not None and not METADATA_STRUCTURE_FIELDS.intersection(update_fields):
-        return
+def _on_save(sender: type[DjangoModel], instance: DjangoModel, **kwargs: Any) -> None:
     _bump_uml_version(instance)
 
 

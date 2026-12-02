@@ -1628,25 +1628,11 @@ class DatasetStructureExportOpenAPIView(DatasetStructureMixin, PermissionRequire
         return meta.name
 
 
-def _legacy_metadata(version: _Version, model_cls: type, element_uuid: str) -> Metadata | None:
-    """The legacy `Metadata` row of an element in `version`: the form instance and the writes that stay legacy (D-008)."""
-    return Metadata.objects.filter(
-        metadata_version=version,
-        content_type=ContentType.objects.get_for_model(model_cls),
-        uuid=element_uuid,
-    ).first()
-
-
 def _legacy_object(version: _Version, model_cls: type, element_uuid: str):
-    """The legacy object of an element in `version`, None when the draft has no legacy row (a copy, D-044).
-
-    A model, a property, an enum item and a scope are found by their element key (D-065, D-072, D-076), the other kinds
-    by their `Metadata` row (D-008).
+    """The legacy row of a model, property, enum item or scope in `version`, found by its element key (D-065, D-072,
+    D-076); None when the draft has no such row (a copy, D-044). The form instance and the write handles (D-008) use it.
     """
-    if model_cls in (Model, Property, EnumItem, ModelScope):
-        return model_cls.objects.filter(metadata_version=version, element_uuid=element_uuid).first()
-    row = _legacy_metadata(version, model_cls, element_uuid)
-    return row.object if row is not None else None
+    return model_cls.objects.filter(metadata_version=version, element_uuid=element_uuid).first()
 
 
 # The element access text of a row, on the access scale (`services._get_access`).

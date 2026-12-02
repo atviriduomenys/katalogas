@@ -3804,7 +3804,7 @@ class ModelScopeUpdateView(_ModelScopeMixin, FormView):
                 "ref": values["ref"],
                 "prepare": values["prepare"],
                 "eli": values.get("eli") or "",
-                "title": {language: values.get("title") or values["ref"]},
+                "title": {language: values.get("title") or ""},
                 "description": {language: values.get("description") or ""},
             },
         )

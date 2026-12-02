@@ -5394,8 +5394,8 @@ msgstr ""
 
 msgid ""
 "Duomenų lauko pavadinimas. Šis pavadinimas yra skirtas skaityti žmonėms ir "
-"bus rodomas duomenų laukų sąrašuose ir antraštėse. Jei nenurodyta, bus "
-"naudojamas scope kodinis pavadinimas. DSA: `title`"
+"bus rodomas duomenų laukų sąrašuose ir antraštėse. Jei nenurodyta, "
+"pavadinimas lieka tuščias. DSA: `title`"
 msgstr ""
 
 msgid "Duomenų lauko aprašymas. DSA: `description`"

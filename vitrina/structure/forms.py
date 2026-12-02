@@ -1578,7 +1578,7 @@ class ModelScopeForm(forms.Form):
         help_text=_(
             "Duomenų lauko pavadinimas. "
             "Šis pavadinimas yra skirtas skaityti žmonėms ir bus rodomas duomenų laukų sąrašuose ir antraštėse. "
-            "Jei nenurodyta, bus naudojamas scope kodinis pavadinimas. DSA: `title`"
+            "Jei nenurodyta, pavadinimas lieka tuščias. DSA: `title`"
         ),
     )
     description = forms.CharField(

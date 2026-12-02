@@ -436,6 +436,25 @@ def test_scope_update_writes_the_scope_row_and_no_metadata_row_and_forks_only_th
 
 
 @pytest.mark.django_db
+def test_scope_update_with_an_empty_title_stores_no_title_and_not_the_code_name(app: DjangoTestApp):
+    """Saving an empty title stores no value (spec 5.9, D-101): the code name is not stored as the title."""
+    app.set_user(UserFactory(is_staff=True))
+    slug = _name("ui-scope-empty-title")
+    dataset = _dataset(slug)
+    rows = _csv(slug, rows=_scoped("Country", _scope("ids", title="Identifikatoriai")))
+    released = _released(_import(dataset, rows))
+    draft = create_draft(dataset, released)
+    _import(dataset, rows, draft)
+    [scope] = _rows(draft)
+
+    form = app.get(reverse("model-scope-update", args=[dataset.pk, draft.pk, "Country", "ids"])).forms["property-form"]
+    form["title"] = ""
+    form.submit()
+
+    assert _translations(_rows(draft).get(uuid=scope.uuid).current)["title"] == {}
+
+
+@pytest.mark.django_db
 def test_scope_delete_removes_the_scope_row_and_the_legacy_row(app: DjangoTestApp):
     """The UI delete finds the legacy row by its key and deletes it with the element row (D-013, D-076)."""
     app.set_user(UserFactory(is_staff=True))

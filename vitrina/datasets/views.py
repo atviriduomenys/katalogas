@@ -67,6 +67,7 @@ from vitrina.api.helpers import render_rdf_response
 from vitrina.api.models import ApiKey
 from vitrina.comments.models import Comment
 from vitrina.datasets.forms import (
+    AprofTranslationForm,
     DatasetStructureImportForm,
     ResourceForm,
     DatasetSearchForm,
@@ -1258,6 +1259,8 @@ class DatasetUpdateView(
     def get_form_class(self):
         subclass = self.get_object().subclass
 
+        if subclass.is_aprof:
+            return AprofTranslationForm
         if subclass.name == DCATResourceSubclass.SERVICE:
             return ServiceResourceForm
         if subclass.name == DCATResourceSubclass.INFORMATION_SYSTEM:
@@ -1280,7 +1283,17 @@ class DatasetUpdateView(
         obj.set_current_language(lang)
         return obj
 
+    def _form_valid_read_only(self, form):
+        # An APROF takes only its translated title and description (semantic-layer-aprof 4.1).
+        self.object = form.save()
+        create_tasks_and_notify_subscribers_about_dataset_update(self.request, self.object)
+        sync_draft_headers(self.object, self.object.name)
+        return HttpResponseRedirect(self.get_success_url())
+
     def form_valid(self, form):
+        if self.object.is_read_only:
+            return self._form_valid_read_only(form)
+
         previous_name = form.initial.get("name")  # form.save() puts the new name on the instance
         self.object: Dataset = form.save(commit=False)
         tags = form.cleaned_data["tags"]

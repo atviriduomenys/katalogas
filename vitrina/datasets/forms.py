@@ -694,6 +694,24 @@ class ResourceForm(BaseResourceForm):
         )
 
 
+class AprofTranslationForm(TranslatableModelForm):
+    """The only edit of an APROF in the legacy edit view: its translated title and description (semantic-layer-aprof 4.1)."""
+
+    title = TranslatedField(label=_("Pavadinimas"), required=True)
+    description = TranslatedField(label=_("Aprašymas"), required=True)
+
+    class Meta:
+        model = Dataset
+        fields = ("title", "description")
+
+    def __init__(self, *args, request=None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.helper = FormHelper()
+        self.helper.attrs["novalidate"] = ""
+        self.helper.form_tag = False
+        self.helper.layout = Layout(Field("title"), Field("description"))
+
+
 class DatasetAdminForm(forms.ModelForm):
     organization = forms.ModelChoiceField(
         queryset=Organization.public.all(),

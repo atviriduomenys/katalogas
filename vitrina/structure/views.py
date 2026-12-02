@@ -155,6 +155,11 @@ FORMATS = {
 logger = logging.getLogger(__name__)
 
 
+def _can_edit_structure(user, dataset: Dataset) -> bool:
+    """An APROF structure is read-only (semantic-layer-aprof 4.1); publishing and import are not edits."""
+    return not dataset.is_read_only and has_perm(user, Action.STRUCTURE, Dataset, dataset)
+
+
 class StructureMixin:
     structure_url = None
     data_url = None
@@ -222,7 +227,7 @@ class DatasetStructureMixin(StructureMixin):
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         subclass = self.dataset.subclass
-        self.can_manage_structure = has_perm(
+        self.can_manage_structure = not self.dataset.is_read_only and has_perm(
             self.request.user,
             Action.INFORMATION_SYSTEM_UPDATE if subclass.is_information_system else Action.STRUCTURE,
             Dataset,
@@ -289,7 +294,7 @@ class DatasetStructureView(
     def dispatch(self, request, *args, **kwargs):
         self.object = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         subclass = self.object.subclass
-        self.can_manage_structure = has_perm(
+        self.can_manage_structure = not self.object.is_read_only and has_perm(
             self.request.user,
             Action.INFORMATION_SYSTEM_UPDATE if subclass.is_information_system else Action.STRUCTURE,
             Dataset,
@@ -421,7 +426,7 @@ class ModelStructureView(
         allowed_structure_visibilities = get_allowed_visibilities(
             self.request.user, self.object, Action.STRUCTURE, model_class=Model
         )
-        self.can_manage_structure = has_perm(self.request.user, Action.STRUCTURE, Dataset, self.object) and (
+        self.can_manage_structure = _can_edit_structure(self.request.user, self.object) and (
             self.model.visibility in allowed_structure_visibilities
         )
         self.models = _structure_models(
@@ -554,7 +559,7 @@ class PropertyGraphView(PermissionRequiredMixin, View):
             self.request.user, self.object, Action.STRUCTURE
         )
         self.can_manage_structure = (
-            has_perm(self.request.user, Action.STRUCTURE, Dataset, self.object)
+            _can_edit_structure(self.request.user, self.object)
             and self.model.visibility in allowed_visibilities_structure_model
         )
         self.models = _structure_models(
@@ -644,7 +649,7 @@ class PropertyStructureView(
             raise Http404("No Property matches the given query.")
         allowed_structure_visibilities = get_allowed_visibilities(self.request.user, self.object, Action.STRUCTURE)
         self.can_manage_structure = (
-            has_perm(self.request.user, Action.STRUCTURE, Dataset, self.object)
+            _can_edit_structure(self.request.user, self.object)
             and self.model.visibility in allowed_structure_visibilities
         )
         self.models = _structure_models(
@@ -1707,7 +1712,7 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return _can_edit_structure(self.request.user, self.dataset)
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -1832,7 +1837,7 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
         return _legacy_object(self.metadata_version, EnumItem, self.item.uuid)  # None on a copy (D-044)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset) and _is_visible(
+        return _can_edit_structure(self.request.user, self.dataset) and _is_visible(
             self.item.visibility,
             get_allowed_visibilities(self.request.user, self.dataset, Action.VIEW, model_class=Enum),
         )
@@ -1949,7 +1954,7 @@ class EnumDeleteView(PermissionRequiredMixin, DeleteView):
         return _legacy_object(self.metadata_version, EnumItem, self.item.uuid)  # None on a copy (D-044)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset) and _is_visible(
+        return _can_edit_structure(self.request.user, self.dataset) and _is_visible(
             self.item.visibility,
             get_allowed_visibilities(self.request.user, self.dataset, Action.VIEW, model_class=Enum),
         )
@@ -2043,7 +2048,7 @@ class _EnumNamedMixin(PermissionRequiredMixin):
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return _can_edit_structure(self.request.user, self.dataset)
 
     def _structure_url(self) -> str:
         return reverse("dataset-structure", args=[self.dataset.pk, self.metadata_version.pk])
@@ -2136,7 +2141,7 @@ class ModelCreateView(PermissionRequiredMixin, FormView):
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return _can_edit_structure(self.request.user, self.dataset)
 
     def form_valid(self, form):
         if not self.metadata_version:
@@ -2244,7 +2249,7 @@ class ModelDeleteView(LoginRequiredMixin, View):
     def post(self, request, pk, version_id, model):
         dataset = get_object_or_404(Dataset, pk=pk)
         metadata_version = get_object_or_404(_Version, pk=version_id, dataset=dataset)
-        if not has_perm(request.user, Action.STRUCTURE, Dataset, dataset):
+        if not _can_edit_structure(request.user, dataset):
             return JsonResponse({"error": "Permission denied"}, status=403)
         if metadata_version and not metadata_version.is_draft():
             return JsonResponse({"error": "Permission denied"}, status=403)
@@ -2293,7 +2298,7 @@ class ModelUpdateView(_LoadsElementMixin, DatasetBreadcrumbsMixin, PermissionReq
         self.legacy = _legacy_object(self.metadata_version, Model, self.model_obj.uuid)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return _can_edit_structure(self.request.user, self.dataset)
 
     @transaction.atomic
     def form_valid(self, form):
@@ -2489,7 +2494,7 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, FormV
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return _can_edit_structure(self.request.user, self.dataset)
 
     def form_valid(self, form):
         ensure_dataset_header(self.metadata_version)
@@ -2605,7 +2610,7 @@ class PropertyUpdateView(_LoadsElementMixin, DatasetBreadcrumbsMixin, Permission
         self.legacy = _legacy_object(self.metadata_version, Property, self.prop_row.uuid)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return _can_edit_structure(self.request.user, self.dataset)
 
     def form_valid(self, form):
         prop = self.legacy
@@ -2769,7 +2774,7 @@ class CreateBasePropertyView(PermissionRequiredMixin, View):
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return _can_edit_structure(self.request.user, self.dataset)
 
     def get(self, request, *args, **kwargs):
         prop_name = kwargs.get("prop")
@@ -2826,7 +2831,7 @@ class DeleteBasePropertyView(PermissionRequiredMixin, View):
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return _can_edit_structure(self.request.user, self.dataset)
 
     def get(self, request, *args, **kwargs):
         prop_name = kwargs.get("prop")
@@ -2878,7 +2883,7 @@ class _ParamMixin(PermissionRequiredMixin):
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self):
-        return has_perm(self.request.user, Action.UPDATE, self.dataset)
+        return not self.dataset.is_read_only and has_perm(self.request.user, Action.UPDATE, self.dataset)
 
     def _resource_url(self) -> str:
         distribution = DatasetDistribution.objects.filter(
@@ -3664,7 +3669,7 @@ class ModelScopeCreateView(PermissionRequiredMixin, FormView):
         return super().dispatch(request, *args, **kwargs)
 
     def has_permission(self) -> bool:
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return _can_edit_structure(self.request.user, self.dataset)
 
     def form_valid(self, form) -> HttpResponse:
         ensure_dataset_header(self.metadata_version)
@@ -3753,7 +3758,7 @@ class _ModelScopeMixin(PermissionRequiredMixin):
             raise Http404("No Scope matches the given query.")
 
     def has_permission(self) -> bool:
-        return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
+        return _can_edit_structure(self.request.user, self.dataset)
 
     def _model_url(self) -> str:
         return _model_url(self.metadata_version, self.model_obj.name)

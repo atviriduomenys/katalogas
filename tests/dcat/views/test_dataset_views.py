@@ -60,7 +60,7 @@ from vitrina.dcat.forms.dataset_forms import (
 )
 from vitrina.identifiers.factories import IdentifierFactory
 from vitrina.identifiers.models import Identifier, Agency
-from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
+from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory, WhitelistedCodeNameFactory
 from vitrina.orgs.models import Representative
 from vitrina.structure.element_reads import element_child, header_element
 from vitrina.structure.services import create_draft, ensure_dataset_header
@@ -272,6 +272,8 @@ class TestDcatDatasetCreateView:
 
     def test_post_aprof_creates_an_aprof_with_a_root_draft(self, app: DjangoTestApp):
         org = OrganizationFactory()
+        org.whitelisted_code_names.all().delete()
+        WhitelistedCodeNameFactory(organization=org, code_name="locn", allowed_where=["vocab"])
         subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
         user = UserFactory(is_staff=True)
         app.set_user(user)
@@ -280,14 +282,14 @@ class TestDcatDatasetCreateView:
         form = app.get(url).forms["wizard-fragment-form"]
         form["title"] = "Test APROF"
         form["description"] = "Test APROF description"
-        form["name"] = "aprof_test"
+        form["name"] = "locn"
         response = form.submit()
 
         dataset = Dataset.objects.filter(translations__title="Test APROF").distinct().get()
         assert response.status_code == 200
         assert dataset.subclass == subclass
         assert dataset.organization == org
-        assert dataset.name == f"{org.name.removesuffix('/')}/aprof_test"
+        assert dataset.name == "locn"
         draft = Version.objects.get(dataset=dataset, draft=True)
         assert draft.parent_id is None
         assert header_element(draft) is not None
@@ -1622,24 +1624,37 @@ class TestDcatDatasetUpdateView:
             relation=produces_relation, dataset=dataset, part_of=produced_dataset
         ).exists()
 
-    def test_post_aprof_updates_title_and_name(self, app: DjangoTestApp):
+    def test_post_aprof_updates_only_the_translated_title_and_description(self, app: DjangoTestApp):
         org = OrganizationFactory()
         subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
         dataset = DatasetFactory(organization=org, subclass=subclass, is_public=False, metadata=f"{org.name}/old_aprof")
+        name = dataset.name
         user = UserFactory(is_staff=True)
         app.set_user(user)
 
         url = reverse("dcat-dataset-update", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk})
         form = app.get(url).forms["wizard-fragment-form"]
+        assert "name" not in form.fields
+        assert "category" not in form.fields
         form["title"] = "Updated APROF"
         form["description"] = "Updated APROF description"
-        form["name"] = "new_aprof"
         response = form.submit()
 
         dataset.refresh_from_db()
         assert response.status_code == 200
         assert dataset.title == "Updated APROF"
-        assert dataset.name == f"{org.name.removesuffix('/')}/new_aprof"
+        assert dataset.name == name
+
+    def test_aprof_update_by_a_user_without_rights_is_refused(self, app: DjangoTestApp):
+        org = OrganizationFactory()
+        subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.APROF)
+        dataset = DatasetFactory(organization=org, subclass=subclass, is_public=False)
+        app.set_user(UserFactory())
+
+        url = reverse("dcat-dataset-update", kwargs={"organization_id": org.pk, "dataset_id": dataset.pk})
+        response = app.get(url, expect_errors=True)
+
+        assert response.status_code == 403
 
     def test_post_invalid_rel_form_does_not_save_dataset(self, app: DjangoTestApp):
         org = OrganizationFactory()

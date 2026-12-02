@@ -1210,6 +1210,11 @@ class Dataset(Resource):
         return self._cached_open_data_managers
 
     @property
+    def is_read_only(self) -> bool:
+        """An APROF takes no edits, except re-import and its translated title and description (semantic-layer-aprof 4.1)."""
+        return self.subclass.is_aprof
+
+    @property
     def language_array(self):
         if self.language:
             return [lang.replace(",", "") for lang in self.language.split(" ")]

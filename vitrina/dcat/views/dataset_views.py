@@ -444,7 +444,22 @@ class DcatDatasetUpdateView(
 
         return kwargs
 
+    def _form_valid_read_only(self, form: BaseResourceForm) -> HttpResponseBase:
+        # An APROF takes only its translated title and description (semantic-layer-aprof 4.1).
+        self.object = form.save()
+        create_tasks_and_notify_subscribers_about_dataset_update(self.request, self.object)
+        sync_draft_headers(self.object, self.object.name)
+        messages.success(
+            self.request, DCAT_SUBCLASS_UPDATE_SUCCESS_MAP.get(self.subclass.name).format(self.object.name)
+        )
+        response = _render_dataset_fragment(self.request, self.object, self.organization)
+        response["HX-Trigger"] = "treeRefresh"
+        return response
+
     def form_valid(self, form: BaseResourceForm) -> HttpResponseBase:
+        if form.instance.is_read_only:
+            return self._form_valid_read_only(form)
+
         self.object = form.save(commit=False)
 
         rel_form_class = DCAT_SUBCLASS_RELATIONSHIP_FORM_MAP.get(self.subclass.name)

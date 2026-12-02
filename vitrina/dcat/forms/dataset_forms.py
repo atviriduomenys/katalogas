@@ -12,6 +12,7 @@ from django.utils.translation import gettext_lazy as _
 
 from vitrina.classifiers.models import Category, Concept, LANGUAGE_CONCEPT_SCHEMA_URI
 from vitrina.datasets.form_helpers import (
+    validate_dataset_name,
     validate_urls,
     validate_identifier,
     get_contact_form_choices,
@@ -36,7 +37,7 @@ from vitrina.dcat.widgets import (
 )
 from vitrina.fields import FilerSchemaFileField, SchemaFileFormMixin, StringListField
 from vitrina.helpers import inline_fields
-from vitrina.orgs.models import Organization
+from vitrina.orgs.models import Organization, WhitelistedCodeName
 
 
 def access_rights_field_layout(form: forms.Form) -> Field:
@@ -776,22 +777,50 @@ class ISPublicServiceUpdateForm(ISPublicServiceResourceForm):
             self.fields["identifier"].initial = pasis_identifier.notation if pasis_identifier else ""
 
 
-class AprofResourceForm(DatasetNameMixin, BaseResourceForm):
+class AprofResourceForm(BaseResourceForm):
+    name = forms.CharField(
+        label=_("Kodinis pavadinimas"),
+        help_text=_("Žodyno kodinis pavadinimas, kurį organizacija valdo, pvz., „locn“."),
+        required=True,
+        validators=[
+            RegexValidator(
+                r"^([a-z_]+\/?)+$",
+                message=_(
+                    "Kodinis pavadinimas turi būti sudarytas iš mažųjų lotyniškų raidžių ir (arba) apatinių brūkšnių, žodžius atskiriant apatiniais brūkšniais"
+                ),
+            )
+        ],
+    )
+
     class Meta:
         model = Dataset
         fields = (
-            "codename_preview",
             "name",
             "description",
             "title",
             "category",
         )
 
+    def clean_name(self) -> str:
+        name = self.cleaned_data["name"]
+        validate_dataset_name(name, self.instance, self.organization, kind=WhitelistedCodeName.VOCAB)
+        return name
+
+    def get_dataset_name(self) -> str:
+        return self.cleaned_data["name"]
+
 
 class AprofUpdateForm(AprofResourceForm):
+    # Read-only after creation, except the translated title and description (semantic-layer-aprof 4.1).
+    name = None
+    category = None
+
     class Meta:
         model = Dataset
-        fields = AprofResourceForm.Meta.fields
+        fields = ("description", "title")
+
+    def get_dataset_name(self) -> str:
+        return self.instance.name
 
 
 class InformationSystemRelationshipForm(forms.Form):

@@ -18,9 +18,11 @@ from vitrina.datasets.forms import (
     ResourceSubclassTypeField,
     PlanChoiceField,
     DatasetStructureImportForm,
+    AprofTranslationForm,
 )
 from vitrina.datasets.models import Dataset, DCATResourceSubclass
-from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
+from vitrina.dcat.forms.dataset_forms import AprofResourceForm, AprofUpdateForm
+from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory, WhitelistedCodeNameFactory
 from vitrina.orgs.models import Organization, Representative
 from vitrina.plans.factories import PlanFactory
 from vitrina.users.factories import UserFactory
@@ -517,3 +519,54 @@ def test_structure_import_with_other_error_creates_no_file():
 
     assert not form.is_valid()
     assert File.objects.count() == 0
+
+
+def _aprof_subclass() -> DCATResourceSubclass:
+    return DCATResourceSubclass.objects.get(name=DCATResourceSubclass.APROF)
+
+
+def _organization_with_vocab(code_name: str) -> Organization:
+    organization = OrganizationFactory()
+    organization.whitelisted_code_names.all().delete()
+    WhitelistedCodeNameFactory(organization=organization, code_name=code_name, allowed_where=["vocab"])
+    return organization
+
+
+@pytest.mark.django_db
+def test_aprof_update_form_has_only_the_translated_title_and_description():
+    dataset = DatasetFactory(subclass=_aprof_subclass())
+
+    form = AprofUpdateForm(OrganizationFactory(), None, instance=dataset)
+
+    assert set(form.fields) == {"title", "description"}
+
+
+@pytest.mark.django_db
+def test_aprof_translation_form_has_only_the_title_and_description():
+    dataset = DatasetFactory(subclass=_aprof_subclass())
+
+    form = AprofTranslationForm(instance=dataset)
+
+    assert set(form.fields) == {"title", "description"}
+
+
+@pytest.mark.django_db
+def test_aprof_create_form_refuses_a_name_that_is_not_a_vocab_row_of_the_organization():
+    organization = _organization_with_vocab("locn")
+    data = {"title": "Profilis", "description": "Aprašymas", "name": "dct"}
+
+    form = AprofResourceForm(organization, None, data=data)
+
+    assert not form.is_valid()
+    assert "name" in form.errors
+
+
+@pytest.mark.django_db
+def test_aprof_create_form_keeps_the_vocab_code_as_the_whole_name():
+    organization = _organization_with_vocab("locn")
+    data = {"title": "Profilis", "description": "Aprašymas", "name": "locn"}
+
+    form = AprofResourceForm(organization, None, data=data)
+
+    assert form.is_valid(), form.errors
+    assert form.get_dataset_name() == "locn"

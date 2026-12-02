@@ -1,15 +1,12 @@
 import factory
-import uuid
 
 from factory.django import DjangoModelFactory
 
 from vitrina.structure import VersionStatus
-from vitrina.structure import access as structure_access
 from vitrina.structure.services import open_root_draft
 from vitrina.structure.models import (
     Model,
     ModelScope,
-    Metadata,
     Property,
     Prefix,
     Enum,
@@ -42,28 +39,6 @@ class VersionFactory(DjangoModelFactory):
 def get_or_create_root_draft(dataset) -> Version:
     """The open root draft of `dataset`, created if there is none."""
     return open_root_draft(dataset) or VersionFactory(dataset=dataset, status=VersionStatus.DRAFT)
-
-
-class MetadataFactory(DjangoModelFactory):
-    class Meta:
-        model = Metadata
-
-    uuid = factory.LazyFunction(lambda: uuid.uuid4())  # looked up at call time, so tests can seed it
-    dataset = factory.SubFactory("vitrina.datasets.factories.DatasetFactory")
-    name = factory.Faker("word")
-    title = factory.Faker("catch_phrase")
-    description = factory.Faker("catch_phrase")
-    version = 1
-    access = structure_access.OPEN
-    visibility = structure_access.UNDEFINED
-
-    metadata_version = factory.LazyAttribute(lambda o: get_or_create_root_draft(o.dataset))
-    type = ""
-    ref = ""
-    source = ""
-    prepare = ""
-    prepare_ast = ""
-    uri = ""
 
 
 class ModelFactory(DjangoModelFactory):

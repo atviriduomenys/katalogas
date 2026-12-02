@@ -1,4 +1,5 @@
 from typing import Union
+import uuid
 
 import factory
 import faker
@@ -30,7 +31,9 @@ from vitrina.datasets.models import (
     QualityMeasurement,
 )
 from vitrina.orgs.models import Organization
-from vitrina.structure.factories import MetadataFactory
+from vitrina.structure.models import Metadata
+from vitrina.structure import access as structure_access
+from vitrina.structure.factories import get_or_create_root_draft
 
 
 MANIFEST = """\
@@ -72,6 +75,27 @@ class DCATResourceSubclassFactory(factory.django.DjangoModelFactory):
 class DatasetTranslationFactory(DjangoModelFactory):
     class Meta:
         model = Dataset.translations
+
+
+def _legacy_dataset_row(dataset: Dataset, name: str) -> None:
+    """The dataset's legacy `Metadata` row in its root draft, as the factory wrote it before 35-1-19b. Tests read it through
+    `metadata_of`; moving those tests to the element rows is a follow-up (35-1-19b notes)."""
+    Metadata.objects.create(
+        uuid=str(uuid.uuid4()),
+        dataset=dataset,
+        content_type=ContentType.objects.get_for_model(dataset),
+        object_id=dataset.pk,
+        name=name,
+        version=1,
+        access=structure_access.OPEN,
+        metadata_version=get_or_create_root_draft(dataset),
+        type="",
+        ref="",
+        source="",
+        prepare="",
+        prepare_ast="",
+        uri="",
+    )
 
 
 class DatasetFactory(DjangoModelFactory):
@@ -147,9 +171,7 @@ class DatasetFactory(DjangoModelFactory):
         if not create:
             return
         name = extracted if extracted is not None else "datasets/gov/ivpk/adp"
-        MetadataFactory.create(
-            dataset=self, content_type=ContentType.objects.get_for_model(self), object_id=self.pk, name=name
-        )
+        _legacy_dataset_row(self, name)
         Dataset.objects.filter(pk=self.pk).update(name=name)
         self.name = name
 
@@ -351,10 +373,7 @@ class DatasetServiceFactory(DjangoModelFactory):
         if extracted is False:
             return
         name = extracted if extracted is not None else ((self.organization.name or "test/dataset/") + "abcd")
-
-        MetadataFactory.create(
-            dataset=self, content_type=ContentType.objects.get_for_model(self), object_id=self.pk, name=name
-        )
+        _legacy_dataset_row(self, name)
 
     @factory.post_generation
     def endpoint_description(self, create, extracted, **kwargs) -> None:

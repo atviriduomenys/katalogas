@@ -2,6 +2,7 @@ import pytest
 from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
+from django.utils import translation
 from django.utils.html import escape
 from django_webtest import DjangoTestApp
 
@@ -384,6 +385,18 @@ class TestModelFormsReadElementRows:
         assert form.initial["level"] == "None"
         assert form.fields["level"].choices[0][0] == ""
 
+    def test_a_uri_that_is_only_implied_shows_its_concept_as_the_placeholder(self):
+        version = _model_import("model-implied-uri", {"uri": ""})
+        model_uuid = _model_uuid(version)
+        concept = "/def/datasets/gov/t41/Person"
+        implied = {"object": "/id/datasets/gov/t41/Person", "concept": concept}
+        VersionElement.objects.filter(version=version, uuid=model_uuid).update(implied={"uri": implied})
+
+        form = ModelUpdateForm(None, version.dataset, version, model_uuid=model_uuid)
+
+        assert form.initial["uri"] == ""
+        assert form.fields["uri"].widget.attrs["placeholder"] == concept
+
     def test_base_level_comes_from_the_base_row(self):
         version = _model_import(
             "model-base-level",
@@ -510,6 +523,33 @@ class TestPropertyFormReadsElementRows:
 
         assert form.initial["title"] == ""
         assert form.fields["title"].widget.attrs["placeholder"] == "Derived"
+
+    def test_an_implied_translation_with_no_text_is_no_placeholder(self):
+        version = _property_import("prop-implied-empty-title")
+        prop_uuid = _uuid_of(version, PropertyElement, name="size")
+        VersionElement.objects.filter(version=version, uuid=prop_uuid).update(
+            implied={"title": {"en": None, "lt": None}, "description": {"en": None, "lt": None}}
+        )
+
+        form = _property_form(version, _model_uuid(version), prop_uuid)
+
+        assert form.initial["title"] == ""
+        assert "placeholder" not in form.fields["title"].widget.attrs
+        assert "placeholder" not in form.fields["description"].widget.attrs
+
+    def test_an_implied_translation_with_text_is_the_placeholder_in_the_active_language(self):
+        version = _property_import("prop-implied-description")
+        prop_uuid = _uuid_of(version, PropertyElement, name="size")
+        implied = {"en": "Size in bytes", "lt": "Dydis baitais"}
+        VersionElement.objects.filter(version=version, uuid=prop_uuid).update(implied={"description": implied})
+
+        with translation.override("lt"):
+            form = _property_form(version, _model_uuid(version), prop_uuid)
+        assert form.fields["description"].widget.attrs["placeholder"] == "Dydis baitais"
+
+        with translation.override("en"):
+            form = _property_form(version, _model_uuid(version), prop_uuid)
+        assert form.fields["description"].widget.attrs["placeholder"] == "Size in bytes"
 
     def test_visibility_is_checked_against_the_model_row(self):
         version = _property_import("prop-vis", model_cells={"visibility": "protected"})

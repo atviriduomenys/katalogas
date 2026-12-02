@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import pytest
+from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_manifest import _version
 from tests.structure.helpers import expected_manifest
 from vitrina.comments.models import Comment
 from vitrina.structure import spinta as adapter
 from vitrina.structure.manifest_build import ManifestNotExportable, build_manifest, structure_csv
-from vitrina.structure.models import Manifest, Metadata
+from vitrina.structure.models import Manifest, PropertyElement, VersionElement
 from vitrina.structure.services import edit_element
 
 BASIC = ("models_properties_enums", "datasets/gov/golden/basic", "Basic", "Basic description")
@@ -22,11 +23,15 @@ def _structure_errors(version) -> list[str]:
 
 
 def _set_reference(version, ref: str) -> None:
-    """Sets the `ref` of the `ref` property `person`, in `Metadata` and in the element the manifest reads (spec 6.2)."""
-    meta = Metadata.objects.get(metadata_version=version, type="ref", name="person")
-    meta.ref = ref
-    meta.save()
-    edit_element(version, meta.uuid, {"ref": ref})
+    """Sets the `ref` of the `ref` property `person` in the element the manifest reads (spec 6.2)."""
+    row = next(
+        row
+        for row in VersionElement.objects.filter(
+            version=version, element_type=ContentType.objects.get_for_model(PropertyElement), current_id__isnull=False
+        )
+        if row.current.name == "person" and row.current.type == "ref"
+    )
+    edit_element(version, row.uuid, {"ref": ref})
 
 
 def _break_reference(version) -> None:
@@ -90,10 +95,14 @@ def test_build_manifest__error_becomes_one_structure_error_comment():
 @pytest.mark.django_db
 def test_build_manifest__error_seen_by_copy_and_check_is_stored_once():
     version = _version(*BASIC)
-    meta = Metadata.objects.filter(metadata_version=version, type="integer", name="id").order_by("pk").first()
-    meta.type = "integr"
-    meta.save()
-    edit_element(version, meta.uuid, {"type": "integr"})
+    row = next(
+        row
+        for row in VersionElement.objects.filter(
+            version=version, element_type=ContentType.objects.get_for_model(PropertyElement), current_id__isnull=False
+        ).order_by("index")
+        if row.current.name == "id" and row.current.type == "integer"
+    )
+    edit_element(version, row.uuid, {"type": "integr"})
 
     build_manifest(version)
 

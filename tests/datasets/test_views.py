@@ -73,7 +73,7 @@ from vitrina.settings import SPINTA_SERVER_URL
 from tests.structure.helpers import add_header_element, add_model_element
 from vitrina.structure.factories import ModelFactory, VersionFactory
 from vitrina.structure import VersionStatus
-from vitrina.structure.models import Metadata, Model
+from vitrina.structure.models import Metadata, Model, PropertyElement, VersionElement
 from vitrina.structure.models import Version as StructureVersion
 from vitrina.structure.services import create_draft, ensure_dataset_header
 from vitrina.testing.templates import strip_empty_lines
@@ -3901,7 +3901,8 @@ class TestDatasetStructureImport:
 
         assert dataset.current_structure == structure
         assert structure.file.original_filename == "manifest.csv"
-        assert Metadata.objects.get(dataset=dataset, uuid=5).ref == "/datasets/gov/ref/dataset/Continent"
+        element = VersionElement.objects.get(uuid="5", element_type=ContentType.objects.get_for_model(PropertyElement))
+        assert element.current.ref == "/datasets/gov/ref/dataset/Continent"
 
 
 def _named_dataset() -> Dataset:

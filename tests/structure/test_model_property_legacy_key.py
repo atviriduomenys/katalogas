@@ -23,13 +23,12 @@ def _legacy_metadata(dataset, content_type: type, name: str) -> Metadata:
     )
 
 
-def _kinds(dataset) -> list:
-    """The `Metadata` rows of the dataset of the two kinds 35-1-16 stops writing, as values (for a before and after)."""
-    return list(Metadata.objects.filter(dataset=dataset, content_type__in=_kinds()).order_by("pk").values())
-
-
-def _kinds() -> list[ContentType]:
-    return [ContentType.objects.get_for_model(Model), ContentType.objects.get_for_model(Property)]
+def _kinds(dataset=None) -> list:
+    """The content types of the two kinds 35-1-16 stops writing; with a dataset, its `Metadata` rows of those kinds, as values."""
+    kinds = [ContentType.objects.get_for_model(Model), ContentType.objects.get_for_model(Property)]
+    if dataset is None:
+        return kinds
+    return list(Metadata.objects.filter(dataset=dataset, content_type__in=kinds).order_by("pk").values())
 
 
 def _legacy_pks(version) -> tuple[list[int], list[int]]:

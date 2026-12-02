@@ -156,20 +156,18 @@ def test_an_empty_cell_removes_only_the_texts_of_its_language():
 
 
 @pytest.mark.django_db
-def test_metadata_titles_follow_the_default_language_only():
+def test_model_titles_are_stored_per_language_and_no_metadata_row_is_written():
+    """The title of a model is kept per language on its element row, and the import writes no `Metadata` row (35-1-16)."""
     dataset = _dataset(GROUP + "metadata")
     version = _import(dataset, _file(GROUP + "metadata", lang_rows=False), "lt")
     model_type = ContentType.objects.get_for_model(Model)
 
     _import(dataset, _file(GROUP + "metadata", lang_rows=False, title="Person"), "en", version)
-    assert list(
-        Metadata.objects.filter(metadata_version=version, content_type=model_type).values_list("title", flat=True)
-    ) == ["Asmuo"]
+    assert _texts(_model_row(version))["title"] == {"lt": "Asmuo", "en": "Person"}
 
     _import(dataset, _file(GROUP + "metadata", lang_rows=False, title="Asmuo 2"), "lt", version)
-    assert list(
-        Metadata.objects.filter(metadata_version=version, content_type=model_type).values_list("title", flat=True)
-    ) == ["Asmuo 2"]
+    assert _texts(_model_row(version))["title"] == {"lt": "Asmuo 2", "en": "Person"}
+    assert not Metadata.objects.filter(metadata_version=version, content_type=model_type).exists()
 
 
 @pytest.mark.django_db

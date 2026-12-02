@@ -347,7 +347,7 @@ class ResourceModelCreateView(ModelCreateView):
 
     def form_valid(self, form):
         super().form_valid(form)
-        model = self.object.object
+        model = self.legacy
         model.distribution = self.resource
         model.metadata_version = self.metadata_version
         model.save()

@@ -59,6 +59,7 @@ from vitrina.structure.models import (
     ModelElement,
     ModelScopeElement,
     PrefixElement,
+    PropertyElement,
     Metadata,
     ModelScope,
     Enum,
@@ -1641,15 +1642,15 @@ def test_model_create(app: DjangoTestApp):
 
     new_model = dataset.model_set.exclude(pk=model.pk).first()
     assert resp.url == new_model.get_absolute_url()
-    assert new_model.metadata.count() == 1
-    assert new_model.metadata.first().name == "test/dataset/Model"
-    assert new_model.metadata.first().uri == "dcat:model"
-    assert new_model.metadata.first().source == "MODEL"
-    assert new_model.metadata.first().level == 5
-    assert new_model.metadata.first().level_given == 3
-    assert new_model.metadata.first().title == "Test model"
-    assert new_model.metadata.first().description == "Model for testing"
-    assert new_model.metadata.first().metadata_version == version
+    assert new_model.metadata.count() == 0  # no `Metadata` row for a model (35-1-16)
+    assert new_model.metadata_version == version
+    element = VersionElement.objects.get(version=version, uuid=new_model.element_uuid, current_id__isnull=False).current
+    assert element.name == "test/dataset/Model"
+    assert element.uri == "dcat:model"
+    assert element.source == "MODEL"
+    assert element.level_given == 3
+    assert element.safe_translation_getter("title", any_language=True) == "Test model"
+    assert element.safe_translation_getter("description", any_language=True) == "Model for testing"
 
     assert new_model.base.model == model
     assert new_model.base.property_list.count() == 1
@@ -1680,10 +1681,10 @@ def test_model_update(app: DjangoTestApp):
     ]
     dataset = _dataset("test/dataset")
     version = _import(dataset, _csv("test/dataset", rows=rows, prefixes=0))
-    model = Model.objects.get(metadata_version=version, metadata__name="test/dataset/TestModel")
-    base_model = Model.objects.get(metadata_version=version, metadata__name="test/dataset/BaseModel")
-    prop1 = Property.objects.get(model=model, metadata__name="prop1", metadata_version=version)
-    prop2 = Property.objects.get(model=model, metadata__name="prop2", metadata_version=version)
+    model = _legacy_model_named(version, "test/dataset/TestModel")
+    base_model = _legacy_model_named(version, "test/dataset/BaseModel")
+    prop1 = _legacy_prop_named(version, model, "prop1")
+    prop2 = _legacy_prop_named(version, model, "prop2")
     kwargs_dict = {"pk": dataset.pk, "version_id": version.pk, "model": model.name}
     url = reverse("model-update", kwargs=kwargs_dict)
     revision_comment = RevisionComment(
@@ -1698,10 +1699,10 @@ def test_model_update(app: DjangoTestApp):
     resp = form.submit()
     model.refresh_from_db()
     assert resp.url == model.get_absolute_url()
-    assert model.metadata.count() == 1
-    assert model.metadata.first().name == "test/dataset/UpdatedModel"
-    assert model.metadata.first().prepare == "sort(prop1)"
-    assert model.metadata.first().prepare_ast == {"args": [{"args": ["prop1"], "name": "bind"}], "name": "sort"}
+    assert model.metadata.count() == 0  # no `Metadata` row for a model (35-1-16)
+    element = VersionElement.objects.get(version=version, uuid=model.element_uuid, current_id__isnull=False).current
+    assert element.name == "test/dataset/UpdatedModel"
+    assert element.prepare == "sort(prop1)"
 
     assert model.base.model == base_model
     assert model.base.metadata.first().name == "test/dataset/BaseModel"
@@ -1711,6 +1712,21 @@ def test_model_update(app: DjangoTestApp):
     version = Version.objects.get_for_object(model).select_related("revision").first()
     assert version.revision.comment == revision_comment.to_json()
     assert version.revision.user == user
+
+
+def _legacy_model_named(version, name: str) -> Model:
+    """The legacy model of `version` whose element row has the name `name`, found by its element key (D-065)."""
+    rows = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
+    )
+    key = next(row.uuid for row in rows if row.current.name == name)
+    return Model.objects.get(metadata_version=version, element_uuid=key)
+
+
+def _legacy_prop_named(version, model: Model, name: str) -> Property:
+    """The legacy property `name` of `model`, found by its element key (D-065)."""
+    key = _uuid_of(version, PropertyElement, name=name, model_uuid=model.element_uuid)
+    return Property.objects.get(model=model, metadata_version=version, element_uuid=key)
 
 
 def _param_resource_version(slug: str, *lines: dict):
@@ -2640,7 +2656,7 @@ def test_property_create__ref_with_composite_key(app: DjangoTestApp):
         name="test/dataset/TestModel",
         metadata_version=version,
     )
-    add_model(version, str(model.metadata.get().uuid), "test/dataset/TestModel")
+    add_model(version, model.element_uuid, "test/dataset/TestModel", uri="dcat:TestModel")
 
     # The model being referenced via `ref`
     ref_model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-2")
@@ -2673,6 +2689,10 @@ def test_property_create__ref_with_composite_key(app: DjangoTestApp):
         metadata_version=version,
     )
 
+    # The reference model and its keys, as element rows (spec 6.2).
+    add_model(version, "m-2", "test/dataset/RefModel")
+    add_property(version, "p-1", "m-2", "id")
+    add_property(version, "p-2", "m-2", "name")
     # Act
     form = app.get(reverse("property-create", args=[dataset.pk, version.pk, model.name])).forms["property-form"]
 
@@ -2840,7 +2860,7 @@ def test_property_create__higher_visibility_with_error(app: DjangoTestApp):
     app.set_user(user)
 
     version = _import(_dataset("test/dataset"), _csv("test/dataset", rows=_model("TestModel", visibility="private")))
-    model = Model.objects.get(metadata_version=version, metadata__name="test/dataset/TestModel")
+    model = _legacy_model_named(version, "test/dataset/TestModel")
     dataset = version.dataset
     form = app.get(reverse("property-create", args=[dataset.pk, version.pk, model.name])).forms["property-form"]
     form["name"] = "property"
@@ -3724,7 +3744,7 @@ def test_property_update__ref_with_composite_key(app: DjangoTestApp):
         name="test/dataset/TestModel",
         metadata_version=version,
     )
-    add_model(version, str(model.metadata.get().uuid), "test/dataset/TestModel")
+    add_model(version, model.element_uuid, "test/dataset/TestModel", uri="dcat:TestModel")
 
     # The model being referenced via ref
     ref_model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-2")
@@ -3768,12 +3788,16 @@ def test_property_update__ref_with_composite_key(app: DjangoTestApp):
         type="string",
         metadata_version=version,
     )
-    add_property(version, str(existing_metadata.uuid), str(model.metadata.get().uuid), "ref_field", type="string")
+    add_property(version, str(existing_metadata.uuid), model.element_uuid, "ref_field", type="string")
 
+    # The reference model and its keys, as element rows (spec 6.2).
+    add_model(version, "m-2", "test/dataset/RefModel")
+    add_property(version, "p-1", "m-2", "id")
+    add_property(version, "p-2", "m-2", "name")
     # Act
-    form = app.get(
-        reverse("property-update", args=[dataset.pk, version.pk, model.name, existing_prop.metadata.first().name])
-    ).forms["property-form"]
+    form = app.get(reverse("property-update", args=[dataset.pk, version.pk, model.name, "ref_field"])).forms[
+        "property-form"
+    ]
 
     form["type"] = "ref"
     # Select2 fields load options dynamically via AJAX, so webtest cannot see
@@ -4445,8 +4469,8 @@ class TestStructureExportDependentModels(BaseTestCreateManifest):
             whitelisted_names=["datasets/gov/main/"],
         )
 
-        country_model = Model.objects.get(dataset=main_dataset, metadata__name="datasets/gov/main/dataset/Country")
-        continent_model = Model.objects.get(dataset=ref_dataset, metadata__name="datasets/gov/ref/dataset/Continent")
+        country_model = _legacy_model_named(main_dataset.latest_version(), "datasets/gov/main/dataset/Country")
+        continent_model = _legacy_model_named(ref_dataset.latest_version(), "datasets/gov/ref/dataset/Continent")
         assert country_model is not None
         assert continent_model is not None
 

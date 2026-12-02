@@ -24,7 +24,7 @@ from vitrina.structure.models import (
     EnumItem,
     EnumItemElement,
     Metadata,
-    Property,
+    PropertyElement,
     Version,
     VersionElement,
 )
@@ -90,9 +90,11 @@ def _header_uuid(version: Version) -> str:
 
 
 def _property_uuid(version: Version, name: str) -> str:
-    return Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(Property), metadata_version=version, name=name
-    ).uuid
+    """The element uuid of the property `name` of `version` (its element row, spec 6.2)."""
+    rows = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(PropertyElement), current_id__isnull=False
+    )
+    return next(row.uuid for row in rows if row.current.name == name)
 
 
 def _translations(element: EnumItemElement) -> dict[str, dict[str, str]]:

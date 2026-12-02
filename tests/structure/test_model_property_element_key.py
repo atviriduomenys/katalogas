@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 
@@ -82,22 +83,29 @@ def test_a_re_import_keeps_the_legacy_pks_and_the_key():
 
 
 @pytest.mark.django_db
-def test_an_import_update_sets_the_key_of_a_legacy_row_with_an_empty_key():
-    slug = _name("element-key-update")
+def test_an_import_into_a_draft_with_a_keyless_legacy_row_is_refused():
+    """A keyless model or given property row refuses the import, which writes nothing (spec 6.2, D-071)."""
+    slug = _name("element-key-refused")
     dataset = _dataset(slug)
     text = _csv(slug, rows=[*_model("Person", title="Asmuo"), {"property": "code", "type": "string"}])
     version = _import(dataset, text)
     person_uuid = _element_rows(version, ModelElement)[_model_name(slug, "Person")].uuid
     code_uuid = _element_rows(version, PropertyElement)["code"].uuid
-    person_pk = Model.objects.get(metadata_version=version, element_uuid=person_uuid).pk
-    code_pk = Property.objects.get(metadata_version=version, element_uuid=code_uuid).pk
-    Model.objects.filter(pk=person_pk).update(element_uuid="")
-    Property.objects.filter(pk=code_pk).update(element_uuid="")
+    Model.objects.filter(metadata_version=version, element_uuid=person_uuid).update(element_uuid="")
+    Property.objects.filter(metadata_version=version, element_uuid=code_uuid).update(element_uuid="")
+    before = (
+        list(Model.objects.filter(metadata_version=version).values_list("pk", "element_uuid")),
+        list(Property.objects.filter(metadata_version=version).values_list("pk", "element_uuid")),
+    )
 
-    _import(dataset, text.replace("Asmuo", "Žmogus"), version)
+    with pytest.raises(ValidationError):
+        _import(dataset, text.replace("Asmuo", "Žmogus"), version)
 
-    assert Model.objects.get(metadata_version=version, element_uuid=person_uuid).pk == person_pk
-    assert Property.objects.get(metadata_version=version, element_uuid=code_uuid).pk == code_pk
+    after = (
+        list(Model.objects.filter(metadata_version=version).values_list("pk", "element_uuid")),
+        list(Property.objects.filter(metadata_version=version).values_list("pk", "element_uuid")),
+    )
+    assert after == before
 
 
 @pytest.mark.django_db

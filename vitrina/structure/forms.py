@@ -916,9 +916,16 @@ class ModelUpdateForm(ModelCreateForm):
             "comment",
         )
 
-    def __init__(self, user: User | AnonymousUser, dataset: Dataset, metadata_version: Version, *args, **kwargs):
+    def __init__(
+        self,
+        user: User | AnonymousUser,
+        dataset: Dataset,
+        metadata_version: Version,
+        *args,
+        legacy: Model | None = None,
+        **kwargs,
+    ):
         super().__init__(user, dataset, metadata_version, *args, **kwargs)
-        instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
         self.helper.layout = Layout(
             Field("name"),
@@ -970,7 +977,7 @@ class ModelUpdateForm(ModelCreateForm):
                 self.initial["base_level"] = base.level_given if base.level_given is not None else "None"
 
         # Deferred to 35-1-10: the key lists, the flags and the distribution have no element column (spec 6.9).
-        model = instance.object if instance else None
+        model = legacy
         if model is not None:
             self.initial["ref"] = model.property_list.order_by("order").values_list("property", flat=True)
             self.initial["is_parameterized"] = model.is_parameterized
@@ -1236,10 +1243,10 @@ class PropertyForm(forms.ModelForm):
         model_uuid: str,
         *args,
         property_uuid: str | None = None,
+        legacy: Property | None = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
-        instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
         self.metadata_version = metadata_version
         self.model_uuid = model_uuid
@@ -1268,7 +1275,7 @@ class PropertyForm(forms.ModelForm):
             Field("description"),
             Submit(
                 "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
+                _("Redaguoti") if property_uuid else _("Sukurti"),
                 css_class="button is-primary",
             ),
         )
@@ -1279,7 +1286,6 @@ class PropertyForm(forms.ModelForm):
         self.initial["status"] = Status.objects.filter(is_default=True).first()
         row = self.prop_row
         # Deferred to 35-1-10: the model link, the key list and the given flag have no element column (spec 6.9).
-        legacy = instance.object if instance else None
         if row is not None:
             level = row.level_given
             visibility = visibility_level(row.visibility)

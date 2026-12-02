@@ -12,6 +12,7 @@ from django.contrib.contenttypes.models import ContentType
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.helpers import as_lt
+from tests.structure.helpers import restore_legacy_metadata
 from vitrina.comments.models import Comment
 from vitrina.structure import ChangeKind
 from vitrina.structure.changes import kind_of
@@ -435,6 +436,7 @@ def test_backfill_gives_each_comment_its_row_with_its_content():
     )
     imported = {row.uuid: _content(row) for row in _rows(version)}
     assert len(imported) == 2
+    restore_legacy_metadata(version)
     _forget_comments()
 
     backfill.backfill_comments(django_apps, None)
@@ -451,6 +453,7 @@ def test_backfill_gives_each_comment_its_row_with_its_content():
 def test_backfill_gives_a_dataset_comment_no_index():
     dataset = _dataset(_name("comment-backfill-dataset"))
     version = _import(dataset, _csv(_name("comment-backfill-dataset"), rows=[_comment(ref="about", title="D")]))
+    restore_legacy_metadata(version)
     _forget_comments()
 
     backfill.backfill_comments(django_apps, None)
@@ -470,6 +473,8 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
     version = _released(_import(dataset, csv))
     second = create_draft(dataset, version)
     _import(dataset, csv, second)
+    restore_legacy_metadata(version)
+    restore_legacy_metadata(second)
     _forget_comments()
 
     backfill.backfill_comments(django_apps, None)
@@ -494,6 +499,7 @@ def test_backfill_gives_the_comments_of_a_base_to_each_base_row_sharing_it():
     )
     version = _import(dataset, csv)
     imported = {row.current.parent_uuid: _content(row) for row in _rows(version)}
+    restore_legacy_metadata(version)
     _forget_comments()
 
     backfill.backfill_comments(django_apps, None)

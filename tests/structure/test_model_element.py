@@ -23,7 +23,7 @@ from tests.structure.test_manifest_dependencies import (
     _import,
     _pin,
 )
-from tests.structure.helpers import as_lt, lt_arguments
+from tests.structure.helpers import as_lt, lt_arguments, restore_legacy_metadata
 from vitrina.datasets.models import DCATResourceSubclass
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import ChangeKind, VersionStatus
@@ -60,9 +60,15 @@ def _rows(version: Version):
 
 
 def _legacy(version: Version, uuid: str) -> Metadata:
+    """The `Metadata` row of the model `uuid` of `version`, as the backfills read it (restored by the test)."""
     return Metadata.objects.get(
         content_type=ContentType.objects.get_for_model(Model), metadata_version=version, uuid=uuid
     )
+
+
+def _legacy_row(version: Version, uuid: str) -> Model:
+    """The legacy `Model` row of the element `uuid` of `version`, found by its element key (D-065)."""
+    return Model.objects.get(metadata_version=version, element_uuid=uuid)
 
 
 def _translations(element: ModelElement) -> dict[str, dict[str, str]]:
@@ -91,7 +97,7 @@ def _two_models() -> list[dict]:
 
 
 @pytest.mark.django_db
-def test_import_writes_one_metadata_row_and_one_model_row_with_the_same_content():
+def test_import_writes_one_model_row_with_the_same_content_and_no_metadata_row():
     dataset = _dataset(_name("dual"))
     version = _import(
         dataset,
@@ -114,19 +120,14 @@ def test_import_writes_one_metadata_row_and_one_model_row_with_the_same_content(
         ),
     )
 
-    meta = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(Model), metadata_version=version, name=f"{_name('dual')}/Person"
-    )
     row = _rows(version).get()
     element = row.current
-    assert (
-        Metadata.objects.filter(content_type=ContentType.objects.get_for_model(Model), metadata_version=version).count()
-        == 1
-    )
-    assert (row.uuid, element.uuid) == (meta.uuid, meta.uuid)
-    assert element.name == meta.name == f"{_name('dual')}/Person"
-    assert element.uri == meta.uri == "dct:x"
-    assert element.level_given == meta.level_given == 3
+    legacy = _legacy_row(version, row.uuid)
+    assert not Metadata.objects.filter(content_type=ContentType.objects.get_for_model(Model), metadata_version=version)
+    assert legacy.element_uuid == row.uuid
+    assert element.name == f"{_name('dual')}/Person"
+    assert element.uri == "dct:x"
+    assert element.level_given == 3
     assert (element.access, element.visibility, element.status) == ("public", "public", "completed")
     assert (element.eli, element.source, element.ref, element.prepare) == (
         "https://a.example/law",
@@ -140,13 +141,12 @@ def test_import_writes_one_metadata_row_and_one_model_row_with_the_same_content(
 
 @pytest.mark.django_db
 def test_import_writes_the_status_the_export_writes_when_none_is_given():
-    """A model with no status cell has the default status in `Metadata`, and the export writes it (6.9)."""
+    """A model with no status cell has the default status in its element row, and the export writes it (6.9)."""
     dataset = _dataset(_name("default-status"))
     version = _import(dataset, _csv(_name("default-status"), rows=_model("Person")))
     row = _rows(version).get()
-    legacy = _legacy(version, row.uuid)
 
-    assert row.current.status == (legacy.status.codename if legacy.status else "")
+    assert row.current.status == "develop"
 
 
 @pytest.mark.django_db
@@ -183,7 +183,7 @@ def test_render_reads_the_model_content_from_the_model_row():
 
     path = f"{_header(version).name}/Person"
     assert doc["model"][path]["given"]["title"] == "Pakeistas"
-    assert _legacy(version, row.uuid).title == "Asmuo"
+    assert _legacy_row(version, row.uuid).title == "Pakeistas"
 
 
 @pytest.mark.django_db
@@ -219,6 +219,7 @@ def test_backfill_gives_a_root_model_row_with_its_content_and_a_unique_index():
         )
         for uuid, element in imported.items()
     }
+    restore_legacy_metadata(version)
     _forget_models(version)
 
     backfill.backfill_models(django_apps, None)
@@ -254,6 +255,7 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
         minor=version.minor,
         patch=version.patch,
     )
+    restore_legacy_metadata(version)
     meta = _legacy(version, _rows(version).get().uuid)
     meta.pk = None
     meta.metadata_version = second
@@ -283,6 +285,7 @@ def test_backfill_gives_no_row_to_a_version_without_model_metadata():
 def test_backfill_gives_no_translation_row_for_a_missing_title():
     dataset = _dataset(_name("no-title"))
     version = _import(dataset, _csv(_name("no-title"), rows=_model("Person")))
+    restore_legacy_metadata(version)
     _forget_models()
 
     backfill.backfill_models(django_apps, None)
@@ -398,7 +401,7 @@ def _named(version: Version, name: str) -> VersionElement:
 
 def _distribution_uuid(version: Version, model_uuid: str) -> str:
     """The uuid of the resource the legacy model `model_uuid` is linked to in `version`, or "" for none."""
-    model = Model.objects.get(pk=_legacy(version, model_uuid).object_id)
+    model = _legacy_row(version, model_uuid)
     if model.distribution_id is None:
         return ""
     resource = Metadata.objects.get(
@@ -446,7 +449,8 @@ def test_backfill_gives_the_model_row_its_resource_and_its_parameterized_flag():
     dataset = _dataset(_name("model-flags"))
     version = _import(dataset, _csv(_name("model-flags"), rows=[_resource("r1"), *_model("Person")]))
     row = _named(version, "Person")
-    Model.objects.filter(pk=_legacy(version, row.uuid).object_id).update(is_parameterized=True)
+    restore_legacy_metadata(version)
+    Model.objects.filter(pk=_legacy_row(version, row.uuid).pk).update(is_parameterized=True)
     ModelElement.objects.update(distribution_uuid="", is_parameterized=False)
 
     flags.backfill_element_flags(django_apps, None)
@@ -463,9 +467,26 @@ def _release(version: Version) -> Version:
 
 
 def _legacy_model(version: Version, short: str) -> Model:
-    return Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(Model), metadata_version=version, name__endswith=f"/{short}"
-    ).object
+    """The legacy model of `version` whose element row name ends with `short`, found by its element key."""
+    return _legacy_row(version, _named(version, short).uuid)
+
+
+def _legacy_property(version: Version, model: Model, name: str) -> Property:
+    """The legacy property `name` of `model`, found by its element key."""
+    key = next(
+        row.uuid
+        for row in _property_rows(version)
+        if row.current.name == name and row.current.model_uuid == model.element_uuid
+    )
+    return Property.objects.get(metadata_version=version, element_uuid=key)
+
+
+def _property_rows(version: Version) -> list[VersionElement]:
+    return list(
+        VersionElement.objects.filter(
+            version=version, element_type=ContentType.objects.get_for_model(PropertyElement), current_id__isnull=False
+        )
+    )
 
 
 def _element_row_of(version: Version, uuid: str) -> VersionElement:
@@ -473,7 +494,7 @@ def _element_row_of(version: Version, uuid: str) -> VersionElement:
 
 
 @pytest.mark.django_db
-def test_model_create_writes_the_model_row_beside_the_metadata_row(app: DjangoTestApp):
+def test_model_create_writes_the_model_row_and_no_metadata_row(app: DjangoTestApp):
     app.set_user(UserFactory(is_staff=True))
     slug = _name("ui-model-create")
     dataset = _dataset(slug)
@@ -488,17 +509,16 @@ def test_model_create_writes_the_model_row_beside_the_metadata_row(app: DjangoTe
     form["is_parameterized"] = True
     form.submit()
 
-    legacy = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(Model), metadata_version=version, name__endswith="/Place"
-    )
-    row = _element_row_of(version, legacy.uuid)
+    row = _named(version, "Place")
+    legacy = _legacy_row(version, row.uuid)
     element = row.current
     assert row.kind == ChangeKind.MINOR
-    assert element.name == legacy.name == f"{slug}/Place"
+    assert element.name == f"{slug}/Place"
+    assert legacy.element_uuid == row.uuid
     assert element.source == "PLACE"
-    assert element.type == legacy.type == ""
+    assert element.type == ""
     assert element.level_given == 3
-    assert element.status == legacy.status.codename
+    assert element.status == "develop"
     assert element.safe_translation_getter("title", any_language=True) == "Vieta"
     assert element.safe_translation_getter("description", any_language=True) == "Aprašymas"
     assert element.is_parameterized is True
@@ -524,8 +544,8 @@ def test_model_update_writes_the_values_key_list_and_resource_to_the_model_row(a
         ),
     )
     model = _legacy_model(version, "TestModel")
-    prop1 = Property.objects.get(model=model, metadata__name="prop1", metadata_version=version)
-    prop2 = Property.objects.get(model=model, metadata__name="prop2", metadata_version=version)
+    prop1 = _legacy_property(version, model, "prop1")
+    prop2 = _legacy_property(version, model, "prop2")
     resource_uuid = VersionElement.objects.get(
         version=version,
         element_type=ContentType.objects.get_for_model(DistributionElement),
@@ -542,12 +562,11 @@ def test_model_update_writes_the_values_key_list_and_resource_to_the_model_row(a
     form["is_parameterized"] = True
     form.submit()
 
-    legacy = model.metadata.get()
-    row = _element_row_of(version, legacy.uuid)
+    row = _element_row_of(version, _named(version, "UpdatedModel").uuid)
     element = row.current
-    assert element.name == legacy.name == f"{slug}/UpdatedModel"
+    assert element.name == f"{slug}/UpdatedModel"
     assert element.safe_translation_getter("title", any_language=True) == "Atnaujintas"
-    assert element.ref == legacy.ref == "prop2, prop1"
+    assert element.ref == "prop2, prop1"
     assert element.distribution_uuid == resource_uuid
     assert element.is_parameterized is True
 
@@ -561,8 +580,8 @@ def test_model_update_forks_only_the_edited_model(app: DjangoTestApp):
     released = _release(_import(dataset, rows))
     draft = create_draft(dataset)
     _import(dataset, rows, draft)  # the draft's legacy rows: the update view reads them
-    person_uuid = _legacy_model(draft, "Person").metadata.get().uuid
-    place_uuid = _legacy_model(draft, "Place").metadata.get().uuid
+    person_uuid = _named(draft, "Person").uuid
+    place_uuid = _named(draft, "Place").uuid
     person_before = _element_row_of(released, person_uuid).current_id
     place_before = _element_row_of(released, place_uuid).current_id
 
@@ -630,8 +649,5 @@ def test_renaming_a_base_renames_the_base_row_and_the_reference_of_a_draft_with_
     [base] = _current_of(version, BaseElement)
     [ref] = _current_of(version, PropertyElement, "rf1")
     legacy_base = Metadata.objects.get(content_type=ContentType.objects.get_for_model(Base), metadata_version=version)
-    legacy_ref = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(Property), metadata_version=version, name="rf1"
-    )
     assert base.name == legacy_base.name == f"{slug}/TBaseR"
-    assert ref.ref == legacy_ref.ref == f"{slug}/TBaseR"
+    assert ref.ref == f"{slug}/TBaseR"

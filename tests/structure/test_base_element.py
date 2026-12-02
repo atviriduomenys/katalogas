@@ -11,7 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
-from tests.structure.helpers import as_lt
+from tests.structure.helpers import as_lt, restore_legacy_metadata
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 from vitrina.users.factories import UserFactory
@@ -267,6 +267,7 @@ def test_backfill_gives_the_base_row_its_content_and_a_unique_index():
 
     imported = {row.uuid: content(row) for row in _rows(version)}
     assert len(imported) == 2
+    restore_legacy_metadata(version)
     _forget_bases()
 
     backfill.backfill_bases(django_apps, None)
@@ -285,6 +286,7 @@ def test_backfill_gives_the_base_of_each_model_sharing_it_its_own_row():
         dataset, _csv(_name("base-backfill-shared"), rows=[*_model("Person"), *_child("First"), *_model("Second")])
     )
     legacy_uuid = _legacy_base(version).uuid
+    restore_legacy_metadata(version)
     _forget_bases()
 
     backfill.backfill_bases(django_apps, None)
@@ -311,6 +313,8 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
     _released(version)
     second = create_draft(dataset, version)
     _import(dataset, csv, second)
+    restore_legacy_metadata(version)
+    restore_legacy_metadata(second)
     _forget_bases()
 
     backfill.backfill_bases(django_apps, None)
@@ -327,6 +331,7 @@ def test_backfill_gives_no_row_to_a_base_whose_model_has_no_row_in_the_version()
     VersionElement.objects.filter(
         version=version, element_type=ContentType.objects.get_for_model(ModelElement)
     ).delete()
+    restore_legacy_metadata(version)
     _forget_bases()
 
     backfill.backfill_bases(django_apps, None)
@@ -390,13 +395,21 @@ def test_a_re_import_keeps_the_model_and_base_uuids_parents_and_order_when_the_m
 
 
 def _ui_model(version: Version, short: str) -> Model:
-    return Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(Model), metadata_version=version, name__endswith=f"/{short}"
-    ).object
+    """The legacy model of `version` whose name ends with `short`, found by its element key (D-065)."""
+    row = next(row for row in _model_rows(version) if row.current.name.endswith(f"/{short}"))
+    return Model.objects.get(metadata_version=version, element_uuid=row.uuid)
 
 
 def _child_uuid(version: Version, short: str) -> str:
-    return _ui_model(version, short).metadata.get().uuid
+    return _ui_model(version, short).element_uuid
+
+
+def _prop_uuid(version: Version, model_uuid: str, name: str) -> str:
+    """The element uuid of the property `name` of the model `model_uuid` in `version`."""
+    rows = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(PropertyElement), current_id__isnull=False
+    )
+    return next(row.uuid for row in rows if row.current.model_uuid == model_uuid and row.current.name == name)
 
 
 @pytest.mark.django_db
@@ -406,7 +419,9 @@ def test_model_create_with_a_base_writes_the_base_row_with_the_model_uuid(app: D
     dataset = _dataset(slug)
     version = _import(dataset, _csv(slug, rows=[*_model("Person"), *_model("Place")]))
     person = _ui_model(version, "Person")
-    id_prop = Property.objects.get(model=person, metadata_version=version, metadata__name="id")
+    id_prop = Property.objects.get(
+        model=person, metadata_version=version, element_uuid=_prop_uuid(version, person.element_uuid, "id")
+    )
 
     form = app.get(reverse("model-create", args=[dataset.pk, version.pk])).forms["model-form"]
     form["name"] = "Child"
@@ -504,18 +519,15 @@ def test_base_property_create_writes_the_property_row_in_the_draft(app: DjangoTe
 
     app.get(_inherit_url(version, dataset.pk, "Child", "code"))
 
-    legacy = Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(Property),
-        metadata_version=version,
-        name="code",
-        object_id__in=Property.objects.filter(model=_ui_model(version, "Child")).values("pk"),
-    )
+    uuid_ = _prop_uuid(version, child, "code")
+    legacy = Property.objects.get(model=_ui_model(version, "Child"), metadata_version=version, element_uuid=uuid_)
     row = VersionElement.objects.get(
-        version=version, element_type=ContentType.objects.get_for_model(PropertyElement), uuid=legacy.uuid
+        version=version, element_type=ContentType.objects.get_for_model(PropertyElement), uuid=uuid_
     )
     assert (row.current.name, row.current.model_uuid) == ("code", child)
     assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
-    assert legacy.type == row.current.type == ""  # the type is blank in both rows: the base gives it (spec 5.8, D-045)
+    assert legacy.element_uuid == row.uuid
+    assert row.current.type == ""  # the type is blank: the base gives it (spec 5.8, D-045)
 
 
 @pytest.mark.django_db
@@ -534,5 +546,10 @@ def test_base_property_create_twice_is_refused_and_writes_one_property_row(app: 
     resp = app.get(_inherit_url(version, dataset.pk, "Child", "code"))
 
     assert resp.status_code == 302
-    assert Property.objects.filter(model=_ui_model(version, "Child"), metadata__name="code").count() == 1
+    assert (
+        Property.objects.filter(
+            model=_ui_model(version, "Child"), element_uuid=_prop_uuid(version, child, "code")
+        ).count()
+        == 1
+    )
     assert PropertyElement.objects.filter(model_uuid=child, name="code").count() == 1

@@ -78,3 +78,53 @@ def add_header_element(version, name: str):
     header = DatasetHeader.objects.create(uuid=str(uuid4()), name=name)
     add_element_row(version, header, header.uuid, name)
     return header
+
+
+def restore_legacy_metadata(version) -> None:
+    """Writes the `Metadata` rows of the legacy models and properties of `version`, as the import wrote them before 35-1-16.
+
+    The backfills of the element rows read these rows (D-065). The content is the element row's, so each backfill gets the
+    content the import had. The row's uuid is the element key.
+    """
+    from vitrina.classifiers.models import Status
+    from vitrina.structure.element_reads import access_level, visibility_level
+    from vitrina.structure.models import Metadata, Model, ModelElement, Property, PropertyElement
+
+    for model, element_model in ((Model, ModelElement), (Property, PropertyElement)):
+        for legacy in model.objects.filter(metadata_version=version).exclude(element_uuid=""):
+            row = VersionElement.objects.filter(
+                version=version,
+                element_type=ContentType.objects.get_for_model(element_model),
+                uuid=legacy.element_uuid,
+                current_id__isnull=False,
+            ).first()
+            if row is None:  # an implicit parent (D-024) has no element row, and no `Metadata` row to restore
+                continue
+            element = row.current
+            Metadata.objects.create(
+                uuid=legacy.element_uuid,
+                dataset=version.dataset,
+                content_type=ContentType.objects.get_for_model(model),
+                object_id=legacy.pk,
+                metadata_version=version,
+                name=element.name,
+                uri=element.uri,
+                type=element.type,
+                ref=element.ref,
+                source=element.source,
+                prepare=element.prepare,
+                level_given=element.level_given,
+                status=Status.objects.filter(codename=element.status).first(),
+                access=access_level(element.access),
+                visibility=visibility_level(element.visibility),
+                eli=element.eli,
+                title=element.safe_translation_getter("title", any_language=True) or "",
+                description=element.safe_translation_getter("description", any_language=True) or "",
+                version=1,
+                order=row.index,
+                **(
+                    {"required": element.required, "unique": element.unique, "type_args": element.type_args}
+                    if element_model is PropertyElement
+                    else {}
+                ),
+            )

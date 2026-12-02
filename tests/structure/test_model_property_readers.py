@@ -8,6 +8,7 @@ import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 
+from tests.structure.helpers import restore_legacy_metadata
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from vitrina.structure.services import create_draft
@@ -97,6 +98,7 @@ def test_model_accessors_give_the_values_of_the_metadata_row_they_replace():
     version = _import(
         dataset, _csv(slug, rows=_model("Person", title="Asmuo", description="Aprašymas", visibility="package"))
     )
+    restore_legacy_metadata(version)  # the row the import wrote before the stop (35-1-16)
     person = _person(version)
     meta = Metadata.objects.get(content_type=ContentType.objects.get_for_model(Model), metadata_version=version)
     Model.objects.filter(pk=person.pk).update(element_uuid=meta.uuid)

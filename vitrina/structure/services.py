@@ -48,7 +48,7 @@ from vitrina.structure.header import header_index, implied_header
 from vitrina.structure.helpers import get_type_repr, translation_map
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.element_reads import element_of  # noqa: F401 (re-exported)
-from vitrina.structure.element_reads import base_element, model_elements, param_line_rows
+from vitrina.structure.element_reads import model_elements, param_line_rows
 from vitrina.structure.models import (
     Metadata,
     Model,
@@ -1176,7 +1176,25 @@ def create_or_get_uapi_format():
     return format_obj
 
 
+def _refuse_keyless_rows(metadata_version: Version) -> None:
+    """Refuses the import into a draft with a keyless model or given property row, before any write (D-071).
+
+    Such a row has no element key, so no lookup finds it, and the stale rule would delete it with its children.
+    An implicit parent (`given` false, D-024) is not refused.
+    """
+    if (
+        Model.objects.filter(metadata_version=metadata_version, element_uuid="").exists()
+        or Property.objects.filter(metadata_version=metadata_version, element_uuid="", given=True).exists()
+    ):
+        raise ValidationError(
+            _(
+                "Juodraštyje yra modelio ar duomenų lauko įrašas be elemento id, todėl importas atšauktas. Ištaisykite juodraštį."
+            )
+        )
+
+
 def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Version) -> None:
+    _refuse_keyless_rows(metadata_version)
     ct = ContentType.objects.get_for_model(dataset)
     header_type = ContentType.objects.get_for_model(DatasetHeader)
     loaded_headers: set[str] = set()
@@ -1852,10 +1870,8 @@ def _load_models(
                 meta.id = uuid_
 
             model = Model(dataset=dataset, metadata_version=metadata_version)
-            model, metadata = _create_or_update_metadata(
-                dataset, meta, model, order, metadata_version=metadata_version, metadata_cache=local_cache
-            )
-            model_uuid = _load_model_element(metadata_version, meta, metadata.uuid, first_index + order)
+            model_uuid = _write_legacy_element(meta, model, metadata_version)
+            _load_model_element(metadata_version, meta, model_uuid, first_index + order)
             loaded_model_uuids.add(model_uuid)
             legacy_models[model_uuid] = model.pk
             _check_uri(meta, meta.uri, metadata_version, owner_uuid)
@@ -1866,7 +1882,7 @@ def _load_models(
                 model,
                 metadata_version,
                 metadata_cache=local_cache,
-                parent_uuid=metadata.uuid,
+                parent_uuid=model_uuid,
                 parent_model=ModelElement,
                 index=index,
             )
@@ -1876,7 +1892,7 @@ def _load_models(
                 model,
                 metadata_version,
                 metadata_cache=local_cache,
-                model_uuid=metadata.uuid,
+                model_uuid=model_uuid,
                 index=index,
             )
             loaded_props = _load_properties(
@@ -1885,7 +1901,7 @@ def _load_models(
                 model,
                 metadata_version,
                 metadata_cache=local_cache,
-                model_uuid=metadata.uuid,
+                model_uuid=model_uuid,
                 owner_uuid=owner_uuid,
                 first_index=properties_index,
                 index=index,
@@ -2082,10 +2098,8 @@ def _load_properties(
                 meta.id = uuid_
 
             prop = Property(model=model, metadata_version=metadata_version)
-            prop, metadata = _create_or_update_metadata(
-                dataset, meta, prop, order, metadata_version=metadata_version, metadata_cache=local_cache
-            )
-            _check_uri(meta, metadata.uri, metadata_version, owner_uuid)
+            property_uuid = _write_legacy_element(meta, prop, metadata_version)
+            _check_uri(meta, meta.uri, metadata_version, owner_uuid)
             _clean_errors(prop)
             _load_comments(
                 dataset,
@@ -2093,13 +2107,11 @@ def _load_properties(
                 prop,
                 metadata_version,
                 metadata_cache=local_cache,
-                parent_uuid=metadata.uuid,
+                parent_uuid=property_uuid,
                 parent_model=PropertyElement,
                 index=index,
             )
-            property_uuid = _load_property_element(
-                metadata_version, meta, metadata.uuid, model_uuid, first_index + order
-            )
+            _load_property_element(metadata_version, meta, property_uuid, model_uuid, first_index + order)
             loaded_uuids[property_uuid] = prop.pk
             _load_enums(
                 dataset,
@@ -2107,7 +2119,7 @@ def _load_properties(
                 prop,
                 metadata_version,
                 metadata_cache=local_cache,
-                owner_uuid=metadata.uuid,
+                owner_uuid=property_uuid,
                 index=index,
             )
             loaded_props.append(prop)
@@ -2563,43 +2575,35 @@ def _mirror_metadata(dataset: Dataset, version: Version, uuid_: str, obj: models
     ).first()
 
 
-def _changed_from(row: VersionElement, obj_meta: struct.Metadata, obj: models.Model, version: Version) -> bool:
+def _changed_from(row: VersionElement, obj_meta: struct.Metadata, obj: models.Model) -> bool:
     """True when the manifest row changes a value the element row holds (the `draft` flag of the mirror, spec 6.3).
 
     A deleted row counts as a change. The values are those the forms show, as `_get_access` and the codename give them.
     """
     if row.current_id is None:
         return True
-    child = row.current
-    status = _get_status(obj_meta.status)
-    status_code = status.codename if status else ""
-    access = _get_access(_parse_access(obj_meta.access))
-    if isinstance(obj, Model):
-        base = base_element(version, row.uuid)
-        base_name = obj_meta.base.name if getattr(obj_meta, "base", None) else ""
-        return (
-            child.name != obj_meta.name
-            or child.ref != (obj_meta.ref or "")
-            or child.level_given != obj_meta.level_given
-            or child.status != status_code
-            or (base.name if base else "") != base_name
-        )
-    if isinstance(obj, Property):
-        type_args = ", ".join(obj_meta.type_args) if getattr(obj_meta, "type_args", None) else ""
-        return (
-            child.name != obj_meta.name
-            or child.type != (getattr(obj_meta, "type", "") or "")
-            or child.status != status_code
-            or child.required != bool(obj_meta.required)
-            or child.unique != bool(obj_meta.unique)
-            or child.type_args != type_args
-            or child.ref != (obj_meta.ref or "")
-            or child.level_given != obj_meta.level_given
-            or child.access != access
-        )
     if isinstance(obj, EnumItem):
+        child = row.current
         return child.prepare != (obj_meta.prepare or "") or child.source != (obj_meta.source or "")
     return False
+
+
+def _write_legacy_element(obj_meta: struct.Metadata, obj: models.Model, metadata_version: Version) -> str:
+    """Writes the legacy `Model` or `Property` row `obj` of the import, with no `Metadata` row (spec 6.9, D-065, D-066).
+
+    The row is the one of `metadata_version` with the element key of `obj_meta` (`element_uuid`); a new row takes the key.
+    Returns the element uuid.
+    """
+    _ensure_draft(metadata_version)
+    if not obj_meta.id:
+        obj_meta.id = uuid.uuid4()
+    key = _metadata_uuid_key(obj_meta.id)
+    obj.element_uuid = key
+    if legacy := type(obj).objects.filter(metadata_version=metadata_version, element_uuid=key).first():
+        obj.pk = legacy.pk
+    else:
+        obj.save()
+    return key
 
 
 def _create_or_update_metadata(
@@ -2609,7 +2613,6 @@ def _create_or_update_metadata(
     order: int = None,
     metadata_version: Version = None,
     metadata_cache: MetadataCache | None = None,
-    element_key: bool = True,
 ) -> Tuple[models.Model, struct.Metadata]:
     if metadata_version is not None:
         _ensure_draft(metadata_version)
@@ -2620,7 +2623,7 @@ def _create_or_update_metadata(
         access = _parse_access(obj_meta.access)
         visibility = _parse_visibility(obj_meta.visibility)
         status = _get_status(obj_meta.status)
-        metadata.draft = _changed_from(row, obj_meta, obj, metadata_version)
+        metadata.draft = _changed_from(row, obj_meta, obj)
 
         metadata.uuid = _metadata_uuid_key(obj_meta.id) if obj_meta.id else metadata.uuid
         metadata.name = obj_meta.name if hasattr(obj_meta, "name") else ""
@@ -2650,14 +2653,10 @@ def _create_or_update_metadata(
 
         # Don't resolve GenericForeignKey target (would cause extra reads).
         obj.pk = metadata.object_id
-        if element_key and isinstance(obj, (Model, Property)):
-            type(obj).objects.filter(pk=obj.pk).exclude(element_uuid=metadata.uuid).update(element_uuid=metadata.uuid)
     else:
         ct = ContentType.objects.get_for_model(obj)
         if not obj_meta.id:
             obj_meta.id = uuid.uuid4()
-        if element_key and isinstance(obj, (Model, Property)):
-            obj.element_uuid = _metadata_uuid_key(obj_meta.id)
         if not obj.pk:
             obj.save()
 
@@ -3024,7 +3023,7 @@ def _link_models(
             continue
         model_uuid = _metadata_uuid_key(model_meta.id)
         if model_pk := legacy_models.get(model_uuid):
-            base_linked = _link_base(
+            _link_base(
                 dataset,
                 model_meta.base,
                 model_pk,
@@ -3060,7 +3059,6 @@ def _link_models(
                         )
 
             _link_properties(
-                dataset,
                 model_pk,
                 model_meta,
                 metadata_version,
@@ -3068,20 +3066,6 @@ def _link_models(
                 legacy_models=legacy_models,
                 legacy_props=legacy_props,
             )
-            # The average level of the model, from the levels the import wrote (spec 6.2, D-026).
-            levels = [model_meta.level]
-            levels += [
-                prop.level
-                for prop in model_meta.properties.values()
-                if prop.id and _metadata_uuid_key(prop.id) in legacy_props
-            ]
-            if base_linked:
-                levels.append(model_meta.base.level)
-            levels = [level for level in levels if level is not None]
-            if levels:
-                Metadata.objects.filter(
-                    content_type=model_ct, object_id=model_pk, metadata_version=metadata_version
-                ).update(average_level=round(sum(levels) / len(levels)))
 
     # The legacy bases of this version that no model uses any more (D-026): one delete, with no read.
     Base.objects.filter(metadata_version=metadata_version, base_models__isnull=True).delete()
@@ -3114,11 +3098,14 @@ def _legacy_pk(
 ) -> int | None:
     """The legacy pk of the element row `row` (D-022). None when there is none.
 
-    A row of `metadata_version` is the import's own handle (`handles`, by element uuid). A row of another version has only
-    its `Metadata` mirror (D-017), so that read stays until the owner picks a legacy key.
+    A row of `metadata_version` is the import's own handle (`handles`, by element uuid). A row of another version is found
+    by its element key for a model and a property (D-065), and by its `Metadata` mirror (D-017) for the other kinds.
     """
     if row.version_id == metadata_version.pk:
         return handles.get(row.uuid)
+    if obj in (Model, Property):
+        legacy = obj.objects.filter(metadata_version=row.version, element_uuid=row.uuid).first()
+        return legacy.pk if legacy else None
     mirror = _mirror_metadata(row.version.dataset, row.version, row.uuid, obj)
     return mirror.object_id if mirror else None
 
@@ -3344,7 +3331,6 @@ def _write_ref_props(version: Version, uuid_: str, names: list[str]) -> None:
 
 
 def _link_properties(
-    dataset: Dataset,
     model_pk: int,
     model_meta: struct.Model,
     metadata_version: Version,
@@ -3373,7 +3359,6 @@ def _link_properties(
         if prop_pk := prop_pks.get(_metadata_uuid_key(prop_meta.id)):
             if "." in prop_meta.name:
                 _link_denorm_props(
-                    dataset,
                     prop_meta,
                     model_pk,
                     prop_pk,
@@ -3444,7 +3429,6 @@ def _link_properties(
 
 
 def _link_denorm_props(
-    dataset: Dataset,
     prop_meta: struct.Property,
     model_pk: int,
     prop_pk: int,
@@ -3464,13 +3448,12 @@ def _link_denorm_props(
         return
 
     if parent_prop not in implicit:
+        # The implicit parent has no element row and no `Metadata` row; its element key stays "" (D-024).
         parent = Property.objects.create(model_id=model_pk, given=False, metadata_version=metadata_version)
         implicit[parent_prop] = parent.pk
-        meta = struct.Property(id=str(uuid.uuid4()), name=parent_prop)
-        _create_or_update_metadata(dataset, meta, parent, metadata_version=metadata_version, element_key=False)
+        meta = struct.Property(name=parent_prop)
         if "." in meta.name:
             _link_denorm_props(
-                dataset,
                 meta,
                 model_pk,
                 parent.pk,

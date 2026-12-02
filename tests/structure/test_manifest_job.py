@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
 from django.db import transaction
 from django.test import override_settings
@@ -20,7 +21,7 @@ from vitrina.structure import VersionStatus
 from vitrina.structure.factories import ModelFactory, VersionFactory
 from vitrina.structure import spinta as adapter
 from vitrina.structure.manifest_build import build_manifest, run_manifest_job, start_manifest_job
-from vitrina.structure.models import Manifest, ManifestState, Metadata, Version
+from vitrina.structure.models import Manifest, ManifestState, Metadata, PropertyElement, Version, VersionElement
 from vitrina.structure.services import edit_element
 
 BASIC = ("models_properties_enums", "datasets/gov/golden/basic", "Basic", "Basic description")
@@ -37,11 +38,15 @@ def _structure_errors(version) -> list[str]:
 
 
 def _break_reference(version) -> None:
-    """Sets the `ref` of the `ref` property `person` to a model that does not exist, in `Metadata` and in its element."""
-    meta = Metadata.objects.get(metadata_version=version, type="ref", name="person")
-    meta.ref = "Missing"
-    meta.save()
-    edit_element(version, meta.uuid, {"ref": "Missing"})
+    """Sets the `ref` of the `ref` property `person` to a model that does not exist, in its element."""
+    row = next(
+        row
+        for row in VersionElement.objects.filter(
+            version=version, element_type=ContentType.objects.get_for_model(PropertyElement), current_id__isnull=False
+        )
+        if row.current.name == "person" and row.current.type == "ref"
+    )
+    edit_element(version, row.uuid, {"ref": "Missing"})
 
 
 @pytest.fixture

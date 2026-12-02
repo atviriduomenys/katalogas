@@ -40,7 +40,7 @@ from flags.state import flag_enabled
 from vitrina.classifiers.models import Status
 from vitrina.datasets.models import Dataset
 from vitrina.datasets.mixins import Crumb, DatasetBreadcrumbsMixin
-from vitrina.helpers import get_current_domain, email, none_to_string, object_to_none, build_page_title_context
+from vitrina.helpers import get_current_domain, email, none_to_string, build_page_title_context
 from vitrina.orgs.models import Representative
 from vitrina.orgs.services import has_perm, Action
 from vitrina.projects.models import Project
@@ -81,6 +81,7 @@ from vitrina.structure.models import (
 from vitrina.structure import access as structure_access
 from vitrina.structure.models import Version as _Version
 from vitrina.structure.element_reads import (
+    element_child,
     enum_element,
     enum_item_element,
     enum_items,
@@ -1638,7 +1639,12 @@ def _legacy_metadata(version: _Version, model_cls: type, element_uuid: str) -> M
 
 
 def _legacy_object(version: _Version, model_cls: type, element_uuid: str):
-    """The legacy object of an element in `version`, None when the draft has no legacy row (a copy, D-044)."""
+    """The legacy object of an element in `version`, None when the draft has no legacy row (a copy, D-044).
+
+    A model and a property are found by their element key (D-065), the other kinds by their `Metadata` row (D-008).
+    """
+    if model_cls in (Model, Property):
+        return model_cls.objects.filter(metadata_version=version, element_uuid=element_uuid).first()
     row = _legacy_metadata(version, model_cls, element_uuid)
     return row.object if row is not None else None
 
@@ -1662,8 +1668,13 @@ def _property_url(version: _Version, model_name: str, prop_name: str) -> str:
 
 def _ref_prop_names(ref_props) -> str:
     """The keys of a reference as the element row holds them: the property names, comma list, in order (D-041)."""
-    metas = (prop.metadata.first() for prop in ref_props or ())
-    return ", ".join(meta.name for meta in metas if meta)
+    return ", ".join(prop.name for prop in ref_props or () if prop.name)
+
+
+def _model_uri(model: Model) -> str:
+    """The `uri` of the element row of a legacy model, "" when it has none (D-066)."""
+    element = element_child(model.metadata_version, ModelElement, model.element_uuid) if model.element_uuid else None
+    return element.uri if element else ""
 
 
 def _is_visible(visibility: str | None, allowed: set[int]) -> bool:
@@ -2160,6 +2171,7 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
 
     dataset: Dataset
     models: List[ModelRow]
+    legacy: Model
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
@@ -2207,7 +2219,7 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
             element_uuid=self.object.uuid,
         )
         self.object.metadata_version = self.metadata_version
-        self.object.object = model
+        self.legacy = model  # the legacy row the resource view links to its resource (D-044)
         self.object.dataset = self.dataset
         self.object.version = 1
         self.object.name = get_model_name(self.dataset, self.object.name)
@@ -2222,7 +2234,6 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
             self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         else:
             self.object.prepare_ast = ""
-        self.object.save()
         add_element(
             self.metadata_version,
             ModelElement,
@@ -2240,12 +2251,12 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
             model.base = base
             model.save()
 
-            if base_model.metadata.first() and base_model.metadata.first().uri:
+            if _model_uri(base_model):
                 base_level = 5
             else:
                 base_level = form.cleaned_data.get("base_level")
             base_ref = form.cleaned_data.get("base_ref")
-            base_ref_names = ", ".join(base_ref.values_list("metadata__name", flat=True)) if base_ref else ""
+            base_ref_names = ", ".join(prop.name for prop in base_ref) if base_ref else ""
             base_uuid = str(uuid.uuid4())
 
             Metadata.objects.create(
@@ -2282,7 +2293,6 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
                         metadata_version=self.metadata_version,
                     )
 
-        model.update_level()
         self.dataset.update_level()
 
         return redirect(_model_url(self.metadata_version, self.object.name.split("/")[-1]))
@@ -2343,6 +2353,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
 
     dataset: Dataset
     model_obj: ModelRow
+    legacy: Model | None  # None on a copy (D-044)
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
@@ -2357,15 +2368,15 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
         self.model_obj = model_row_named(self.metadata_version, self.kwargs.get("model"))
         if self.model_obj is None or not _is_visible(self.model_obj.element.visibility, allowed_vis):
             raise Http404("No Model matches the given query.")
-        return _legacy_metadata(self.metadata_version, Model, self.model_obj.uuid)  # None on a copy (D-044)
+        self.legacy = _legacy_object(self.metadata_version, Model, self.model_obj.uuid)
+        return None  # the form has no `Metadata` instance (D-066)
 
     def has_permission(self):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     @transaction.atomic
     def form_valid(self, form):
-        old_object = self.get_object()
-        model = old_object.object if old_object is not None else None
+        model = self.legacy
         self.object: Metadata = form.save(commit=False)
         distribution = form.cleaned_data.get("distribution")
         is_parameterized = form.cleaned_data.get("is_parameterized", False)
@@ -2380,8 +2391,6 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
 
         model_ref = form.cleaned_data.get("ref")
         self.object.status = form.cleaned_data.get("status") or form.initial.get("status")
-        if old_object is not None:
-            self.object.version += 1
         self.object.name = get_model_name(self.dataset, self.object.name)
         self.object.level_given = form.cleaned_data.get("level")
         if form.cleaned_data.get("uri"):
@@ -2392,9 +2401,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
             self.object.prepare_ast = spinta_adapter.parse_expression(self.object.prepare)
         else:
             self.object.prepare_ast = ""
-        self.object.ref = ", ".join(model_ref.values_list("metadata__name", flat=True)) if model_ref else ""
-        if old_object is not None:
-            self.object.save()
+        self.object.ref = ", ".join(prop.name for prop in model_ref) if model_ref else ""
 
         if model is not None:
             model.property_list.all().delete()
@@ -2410,12 +2417,12 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
 
         base_meta = None
         if base_model := form.cleaned_data.get("base"):
-            if base_model.metadata.first() and base_model.metadata.first().uri:
+            if _model_uri(base_model):
                 base_level = 5
             else:
                 base_level = form.cleaned_data.get("base_level")
             base_ref = form.cleaned_data.get("base_ref")
-            base_ref_names = ", ".join(base_ref.values_list("metadata__name", flat=True)) if base_ref else ""
+            base_ref_names = ", ".join(prop.name for prop in base_ref) if base_ref else ""
             if model is not None:
                 if model.base and model.base.model == base_model:
                     base = model.base
@@ -2473,7 +2480,8 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
                 model.base.delete()
             write_model_base(self.metadata_version, self.model_obj.uuid, None, None)
 
-        # if name was changed, need to change related object metadata where updated model is base or ref model
+        # if name was changed, need to change related object metadata where updated model is base (D-066: the ref
+        # rename is `rename_references`, the element rows)
         if "name" in form.changed_data:
             rename_references(self.metadata_version, self.model_obj.element.name, self.object.name)
         if model is not None and "name" in form.changed_data:
@@ -2483,49 +2491,20 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
                         metadata.name = self.object.name
                         metadata.save()
 
-            if ref_model_properties := model.ref_model_properties.all():
-                for item in ref_model_properties:
-                    if metadata := item.metadata.first():
-                        metadata.ref = self.object.name
-                        metadata.save()
-
-        if model is not None:
-            model.update_level()
         self.dataset.update_level()
 
-        if old_object is not None and (
-            latest_version := self.object.metadataversion_set.order_by("-version__created").first()
-        ):
-            latest_version_fields_changed = (
-                latest_version.name != self.object.name
-                or latest_version.base != object_to_none(model.base)
-                or none_to_string(latest_version.ref) != none_to_string(self.object.ref)
-                or latest_version.level_given != self.object.level_given
-            )
-
-            latest_version_status_changed = latest_version.status != self.object.status
-
-            if latest_version_fields_changed or latest_version_status_changed:
-                self.object.draft = True
-            else:
-                self.object.draft = False
-
-        if old_object is not None:
-            old = old_object
-        else:  # a copy: the element row is the old row, and the reset rule reads it (D-044)
-            element = self.model_obj.element
-            base_row = base_element(self.metadata_version, self.model_obj.uuid)
-            old = SimpleNamespace(
-                name=element.name,
-                ref=element.ref,
-                level_given=element.level_given,
-                status=Status.objects.filter(codename=element.status).first(),
-                object=SimpleNamespace(base=base_row),
-            )
+        # The reset rule compares with the element row, for every row (D-044, D-066).
+        element = self.model_obj.element
+        base_row = base_element(self.metadata_version, self.model_obj.uuid)
+        old = SimpleNamespace(
+            name=element.name,
+            ref=element.ref,
+            level_given=element.level_given,
+            status=Status.objects.filter(codename=element.status).first(),
+            object=SimpleNamespace(base=base_row),
+        )
         if self.should_reset_to_default_status(old, self.object, form):
             self.object.status = Status.objects.filter(is_default=True).first()
-        if old_object is not None:
-            self.object.save()
         edit_element(
             self.metadata_version,
             self.model_obj.uuid,
@@ -2575,6 +2554,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
         kwargs["metadata_version"] = self.metadata_version
         kwargs["user"] = self.request.user
         kwargs["model_uuid"] = self.model_obj.uuid
+        kwargs["legacy"] = self.legacy
         return kwargs
 
     @staticmethod
@@ -2634,13 +2614,12 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
             prop = Property.objects.create(
                 model=legacy_model, metadata_version=self.metadata_version, element_uuid=self.object.uuid
             )
-            self.object.object = prop
         ref_props_text = ""
         if self.object.type == "ref":
             ref = form.cleaned_data.get("ref")
             ref_props = form.cleaned_data.get("ref_props")
-            if ref and ref.metadata.first():
-                self.object.ref = ref.metadata.first().name
+            if ref and ref.full_name:
+                self.object.ref = ref.full_name
                 if prop is not None:
                     prop.ref_model = ref
                     prop.save()
@@ -2658,8 +2637,6 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
             self.object.ref = form.cleaned_data.get("ref_others")
         if not self.object.status:
             self.object.status = Status.objects.filter(is_default=True).first()
-        if prop is not None:
-            self.object.save()
         add_element(
             self.metadata_version,
             PropertyElement,
@@ -2667,8 +2644,6 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
             element_uuid=self.object.uuid,
         )
 
-        if legacy_model is not None:
-            legacy_model.update_level()
         self.dataset.update_level()
 
         return redirect(_property_url(self.metadata_version, self.model_obj.name, self.object.name))
@@ -2714,6 +2689,7 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
     dataset: Dataset
     model_obj: ModelRow
     prop_row: PropertyRow
+    legacy: Property | None  # None on a copy (D-044)
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
@@ -2736,17 +2712,17 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
         return super().dispatch(request, *args, **kwargs)
 
     def get_object(self, queryset=None):
-        return _legacy_metadata(self.metadata_version, Property, self.prop_row.uuid)  # None on a copy (D-044)
+        self.legacy = _legacy_object(self.metadata_version, Property, self.prop_row.uuid)
+        return None  # the form has no `Metadata` instance (D-066)
 
     def has_permission(self):
         return has_perm(self.request.user, Action.STRUCTURE, Dataset, self.dataset)
 
     def form_valid(self, form):
-        old_object = self.get_object()
         self.object: Metadata = form.save(commit=False)
-        prop = old_object.object if old_object is not None else None
-        if old_object is not None:
-            self.object.version += 1
+        prop = self.legacy
+        # The flags the form does not show keep the element's values (D-066).
+        self.object.required, self.object.unique = self.prop_row.element.required, self.prop_row.element.unique
         self.object.level_given = self.object.level
         self.object.status = form.cleaned_data.get("status") or form.initial.get("status")
         if self.object.prepare:
@@ -2757,8 +2733,8 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
         if self.object.type == "ref":
             ref = form.cleaned_data.get("ref")
             ref_props = form.cleaned_data.get("ref_props")
-            if ref and ref.metadata.first():
-                self.object.ref = ref.metadata.first().name
+            if ref and ref.full_name:
+                self.object.ref = ref.full_name
                 if prop is not None:
                     prop.ref_model = ref
                     prop.property_list.all().delete()
@@ -2779,49 +2755,27 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
                     prop.ref_model = None
                 prop.property_list.all().delete()
 
-        if old_object is not None and (
-            latest_version := self.object.metadataversion_set.order_by("-version__created").first()
-        ):
-            latest_version_fields_changed = (
-                latest_version.name != self.object.name
-                or latest_version.type_repr != self.object.type_repr
-                or none_to_string(latest_version.ref) != none_to_string(self.object.ref)
-                or latest_version.level_given != self.object.level_given
-                or latest_version.access != self.object.access
-            )
-            latest_version_status_unchanged = latest_version.status != self.object.status
-            if latest_version_status_unchanged or latest_version_fields_changed:
-                self.object.draft = True
-            else:
-                self.object.draft = False
-
-        if old_object is not None:
-            old = old_object
-        else:  # a copy: the element row is the old row, and the reset rule reads it (D-044)
-            element = self.prop_row.element
-            old = Metadata(
-                name=element.name,
-                type=element.type,
-                type_args=element.type_args,
-                required=element.required,
-                unique=element.unique,
-                ref=element.ref,
-                level_given=element.level_given,
-                access=_ACCESS_CODES.get(element.access),
-                status=Status.objects.filter(codename=element.status).first(),
-            )
+        # The reset rule compares with the element row, for every row (D-044, D-066).
+        element = self.prop_row.element
+        old = Metadata(
+            name=element.name,
+            type=element.type,
+            type_args=element.type_args,
+            required=element.required,
+            unique=element.unique,
+            ref=element.ref,
+            level_given=element.level_given,
+            access=_ACCESS_CODES.get(element.access),
+            status=Status.objects.filter(codename=element.status).first(),
+        )
         if self.should_reset_to_default_status(old, self.object, form):
             self.object.status = Status.objects.filter(is_default=True).first()
-        if old_object is not None:
-            self.object.save()
         edit_element(
             self.metadata_version,
             self.prop_row.uuid,
             property_element_values(self.object, model_uuid=self.model_obj.uuid, ref_props=ref_props_text),
         )
 
-        if prop is not None:
-            prop.model.update_level()
         self.dataset.update_level()
         if prop is not None:
             prop.save()
@@ -2880,6 +2834,7 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
         kwargs["model_uuid"] = self.model_obj.uuid
         kwargs["property_uuid"] = self.prop_row.uuid
         kwargs["user"] = self.request.user
+        kwargs["legacy"] = self.legacy
         return kwargs
 
     @staticmethod
@@ -2937,26 +2892,12 @@ class CreateBasePropertyView(PermissionRequiredMixin, View):
                 prop = Property.objects.create(
                     model=legacy_model, metadata_version=self.metadata_version, element_uuid=element_uuid
                 )
-                # The legacy row and the element row share the uuid, as the other legacy writes (D-008, D-012).
-                Metadata.objects.create(
-                    uuid=element_uuid,
-                    dataset=self.dataset,
-                    content_type=ContentType.objects.get_for_model(prop),
-                    object_id=prop.pk,
-                    version=1,
-                    type="",
-                    name=prop_name,
-                    prepare_ast="",
-                    metadata_version=self.metadata_version,
-                )
             add_element(
                 self.metadata_version,
                 PropertyElement,
                 {"name": prop_name, "model_uuid": self.model_obj.uuid},
                 element_uuid=element_uuid,
             )
-            if legacy_model is not None:
-                legacy_model.update_level()
 
         # Save history
         if prop is not None:
@@ -3000,11 +2941,8 @@ class DeleteBasePropertyView(PermissionRequiredMixin, View):
         legacy_prop = _legacy_object(self.metadata_version, Property, own.uuid)  # None on a copy (D-044)
         with transaction.atomic():
             if legacy_prop is not None:
-                legacy_model = legacy_prop.model
                 legacy_prop.delete()
             delete_element(self.metadata_version, own.uuid)
-            if legacy_prop is not None:
-                legacy_model.update_level()
 
         # Save history
         with create_revision():
@@ -3866,8 +3804,6 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
             element_uuid=self.object.uuid,
         )
 
-        if legacy_model is not None:
-            legacy_model.update_level()
         self.dataset.update_level()
 
         return redirect(self.model_obj.get_absolute_url())

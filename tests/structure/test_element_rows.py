@@ -178,7 +178,7 @@ def mirror_legacy_structure(version) -> None:
     for metadata in Metadata.objects.filter(
         metadata_version=version, content_type=ContentType.objects.get_for_model(Model)
     ):
-        add_model(version, str(metadata.uuid), metadata.name)
+        add_model(version, str(metadata.uuid), metadata.name, uri=metadata.uri)
     for metadata in Metadata.objects.filter(
         metadata_version=version, content_type=ContentType.objects.get_for_model(Property)
     ):

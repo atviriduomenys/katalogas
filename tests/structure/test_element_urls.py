@@ -710,12 +710,9 @@ def _current_prop_uuid(version: Version, model_uuid: str, name: str) -> str | No
     return None
 
 
-def _prop_legacy_rows(version: Version, uuid_: str) -> list[Metadata]:
-    return list(
-        Metadata.objects.filter(
-            metadata_version=version, content_type=ContentType.objects.get_for_model(Property), uuid=uuid_
-        )
-    )
+def _prop_legacy_rows(version: Version, uuid_: str) -> list[Property]:
+    """The legacy property rows of the element `uuid_` in `version`, by its element key (D-065)."""
+    return list(Property.objects.filter(metadata_version=version, element_uuid=uuid_))
 
 
 class TestBasePropertyRoutes:
@@ -760,7 +757,6 @@ class TestBasePropertyRoutes:
         assert VersionElement.objects.get(version=version, uuid=uuid_).current.type == ""
         [legacy] = _prop_legacy_rows(version, uuid_)
         assert legacy.name == "code"
-        assert legacy.type == ""  # blank, as the element (D-045)
 
     def test_inherit_resolves_the_base_property_with_no_legacy_row_of_the_base(self, app: DjangoTestApp):
         app.set_user(UserFactory(is_staff=True))

@@ -1188,7 +1188,12 @@ class TestActionGetDatasetStructure:
         assert response.status_code == status.HTTP_200_OK
         assert response.headers["Content-Type"] == "text/csv"
         name = dataset.organization.name
-        metadata_to_id_map = dict(Metadata.objects.filter(metadata_version=version).values_list("name", "uuid"))
+        # The element uuid of each row of the version, by its name (models and properties have no `Metadata` row, 35-1-16).
+        metadata_to_id_map = {
+            row.current.name: row.uuid
+            for row in VersionElement.objects.filter(version=version, current_id__isnull=False)
+            if row.current is not None
+        }
         header_uuid = VersionElement.objects.get(
             version=version, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
         ).uuid

@@ -15,6 +15,7 @@ from django_webtest import DjangoTestApp
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.helpers import as_lt
+from tests.structure.helpers import restore_legacy_metadata
 from vitrina.structure import ChangeKind, views
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import (
@@ -243,6 +244,7 @@ def test_backfill_gives_the_scope_row_its_content_and_a_unique_index(no_name_ind
 
     imported = {row.uuid: content(row) for row in _rows(version)}
     assert len(imported) == 3
+    restore_legacy_metadata(version)
     _forget_scopes()
 
     backfill.backfill_scopes(django_apps, None)
@@ -266,6 +268,8 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
     _released(version)
     second = create_draft(dataset, version)
     _import(dataset, csv, second)
+    restore_legacy_metadata(version)
+    restore_legacy_metadata(second)
     _forget_scopes()
 
     backfill.backfill_scopes(django_apps, None)

@@ -14,7 +14,7 @@ from django_webtest import DjangoTestApp
 
 from tests.structure.test_dataset_header import _csv, _header, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
-from tests.structure.helpers import as_lt
+from tests.structure.helpers import as_lt, restore_legacy_metadata
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.helpers import get_type_repr
@@ -53,13 +53,14 @@ def _rows(version: Version):
     return VersionElement.objects.filter(version=version, element_type=_property_type(), current_id__isnull=False)
 
 
-def _legacy(version: Version, name: str) -> Metadata:
-    """The `Metadata` row of the property `name` in `version`."""
-    return Metadata.objects.get(content_type=_legacy_type(), metadata_version=version, name=name)
-
-
 def _uuid(version: Version, name: str) -> str:
-    return _legacy(version, name).uuid
+    """The element uuid of the property `name` in `version`."""
+    return next(row.uuid for row in _rows(version) if row.current.name == name)
+
+
+def _legacy(version: Version, name: str) -> Property:
+    """The legacy `Property` row of the property `name` in `version`, found by its element key (D-065)."""
+    return Property.objects.get(metadata_version=version, element_uuid=_uuid(version, name))
 
 
 def _model_uuid(version: Version, name: str) -> str:
@@ -111,22 +112,20 @@ def _name_property(**cells) -> dict:
 
 
 @pytest.mark.django_db
-def test_import_writes_one_metadata_row_and_one_property_row_with_the_same_content():
+def test_import_writes_one_property_row_with_the_same_content_and_no_metadata_row():
     dataset = _dataset(_name("props"))
     version = _import(dataset, _csv(_name("props"), rows=_model_with_properties(_name_property())))
 
-    meta = _legacy(version, "name")
-    row = _rows(version).get(uuid=meta.uuid)
+    row = _rows(version).get(uuid=_uuid(version, "name"))
     element = row.current
-    assert Metadata.objects.filter(content_type=_legacy_type(), metadata_version=version).count() == 2
-    assert (row.uuid, element.uuid) == (meta.uuid, meta.uuid)
-    assert element.name == meta.name == "name"
+    assert not Metadata.objects.filter(content_type=_legacy_type(), metadata_version=version).exists()
+    assert _legacy(version, "name").element_uuid == row.uuid == element.uuid
+    assert element.name == "name"
     assert (element.uri, element.source, element.level_given) == ("dct:x", "src", 4)
-    assert (element.uri, element.source, element.level_given) == (meta.uri, meta.source, meta.level_given)
-    assert (element.type, element.type_args) == (meta.type, "") == ("string", "")
-    assert (element.required, element.unique) == (meta.required, meta.unique) == (True, True)
+    assert (element.type, element.type_args) == ("string", "")
+    assert (element.required, element.unique) == (True, True)
     assert (element.access, element.visibility, element.status) == ("public", "public", "completed")
-    assert (element.eli, element.model_uuid) == (meta.eli, _model_uuid(version, "Person"))
+    assert (element.eli, element.model_uuid) == ("https://a.example/law", _model_uuid(version, "Person"))
     assert _translations(element) == {"title": {"lt": "Vardas"}, "description": {"lt": "Aprašymas"}}
     assert (row.previous_id, row.kind, row.origin_id) == (None, "MINOR", version.pk)
 
@@ -151,7 +150,9 @@ def test_type_args_and_flags_are_stored_as_the_metadata_has_them_and_the_cell_is
     assert (plain.type, plain.type_args, plain.required, plain.unique) == ("string", "", False, False)
     doc = as_lt(render_manifest(version))
     path = f"{_header(version).name}/Person/amount"
-    assert doc["property"][path]["given"]["type"] == get_type_repr(_legacy(version, "amount"))
+    assert doc["property"][path]["given"]["type"] == get_type_repr(
+        _rows(version).get(uuid=_uuid(version, "amount")).current
+    )
 
 
 @pytest.mark.django_db
@@ -199,7 +200,7 @@ def test_render_reads_the_property_content_from_the_property_row():
 
     path = f"{_header(version).name}/Person/name"
     assert doc["property"][path]["given"]["title"] == "Pakeistas"
-    assert _legacy(version, "name").title == "Vardas"
+    assert _legacy(version, "name").title == "Pakeistas"
 
 
 @pytest.mark.django_db
@@ -275,6 +276,7 @@ def test_backfill_gives_a_root_property_row_with_its_content_and_a_unique_index(
         )
 
     imported = {row.uuid: content(row) for row in _rows(version)}
+    restore_legacy_metadata(version)
     _forget_properties()
 
     backfill.backfill_properties(django_apps, None)
@@ -306,6 +308,7 @@ def test_backfill_shares_one_variation_between_versions_with_the_same_content():
         patch=version.patch,
     )
     # The second version holds the same legacy rows, so the backfill reads the same content for it.
+    restore_legacy_metadata(version)
     for meta in Metadata.objects.filter(metadata_version=version):
         meta.pk = None
         meta.metadata_version = second
@@ -327,6 +330,7 @@ def test_backfill_gives_no_row_to_a_property_that_is_not_given():
         dataset,
         _csv(_name("not-given"), rows=_model_with_properties({"property": "contact.name", "type": "string"})),
     )
+    restore_legacy_metadata(version)
     _forget_properties()
 
     backfill.backfill_properties(django_apps, None)
@@ -338,6 +342,7 @@ def test_backfill_gives_no_row_to_a_property_that_is_not_given():
 def test_backfill_reads_a_null_flag_as_false_and_a_null_text_as_no_translation():
     dataset = _dataset(_name("nulls"))
     version = _import(dataset, _csv(_name("nulls"), rows=_model_with_properties(_name_property())))
+    restore_legacy_metadata(version)
     Metadata.objects.filter(metadata_version=version, content_type=_legacy_type(), name="name").update(
         required=None, unique=None, title=None
     )
@@ -395,6 +400,7 @@ def test_a_second_import_in_another_language_adds_that_language_and_keeps_the_ot
 def test_backfill_gives_no_row_to_a_property_whose_model_is_not_in_the_version():
     dataset = _dataset(_name("orphan"))
     version = _import(dataset, _csv(_name("orphan"), rows=_model_with_properties(_name_property())))
+    restore_legacy_metadata(version)
     Metadata.objects.filter(metadata_version=version, content_type=ContentType.objects.get_for_model(Model)).delete()
     _forget_properties()
 
@@ -435,6 +441,7 @@ def test_a_changed_reference_changes_the_keys_of_the_property_row():
 def test_backfill_gives_a_reference_row_the_keys_of_its_property_list():
     dataset = _dataset(_name("ref-backfill"))
     version = _import(dataset, _csv(_name("ref-backfill"), rows=_reference_rows("Continent[id, code]")))
+    restore_legacy_metadata(version)
     PropertyElement.objects.update(ref_props="")
 
     flags.backfill_element_flags(django_apps, None)
@@ -472,18 +479,18 @@ def test_a_re_import_keeps_the_property_uuids_links_order_and_references_when_th
     [place] = [row for row in before if row[3] == "place"]
     assert place[4].endswith("/Place") and place[5] == "id"
     assert place[1] == _model_uuid(version, "Person")
-    derived = _legacy(version, "place.id").object
+    derived = _legacy(version, "place.id")
     assert derived.property is not None
 
     Metadata.objects.filter(metadata_version=version).delete()
     _import(dataset, text, version)
 
     assert _property_rows(version) == before
-    assert _legacy(version, "place").object.ref_model is not None
-    assert _legacy(version, "place.id").object.property.metadata.first().name == "place"
+    assert _legacy(version, "place").ref_model is not None
+    assert _legacy(version, "place.id").property.name == "place"
     implicit = Property.objects.filter(metadata_version=version, given=False)
     assert implicit.count() == 1
-    assert _legacy(version, "contact.name").object.property_id == implicit.get().pk
+    assert _legacy(version, "contact.name").property_id == implicit.get().pk
 
 
 @pytest.mark.django_db
@@ -510,15 +517,27 @@ def test_a_re_import_keeps_one_implicit_parent_of_a_derived_property():
 
 
 def _legacy_model(version: Version, short: str) -> Model:
-    return Metadata.objects.get(
-        content_type=ContentType.objects.get_for_model(Model), metadata_version=version, name__endswith=f"/{short}"
-    ).object
+    """The legacy model whose element row name ends with `short`, found by its element key (D-065)."""
+    row = next(row for row in _model_rows(version) if row.current.name.endswith(f"/{short}"))
+    return Model.objects.get(metadata_version=version, element_uuid=row.uuid)
+
+
+def _model_rows(version: Version) -> list[VersionElement]:
+    return list(VersionElement.objects.filter(version=version, element_type=_model_type(), current_id__isnull=False))
 
 
 def _release(version: Version) -> Version:
     Version.objects.filter(pk=version.pk).update(draft=False, major=1, minor=0, patch=0)
     version.refresh_from_db()
     return version
+
+
+def _legacy_prop_of(version: Version, model: Model, name: str) -> Property:
+    """The legacy property `name` of the legacy `model`, found by its element key (D-065)."""
+    row = next(
+        row for row in _rows(version) if row.current.name == name and row.current.model_uuid == model.element_uuid
+    )
+    return Property.objects.get(model=model, metadata_version=version, element_uuid=row.uuid)
 
 
 def _element_of(version: Version, uuid: str) -> VersionElement:
@@ -528,7 +547,7 @@ def _element_of(version: Version, uuid: str) -> VersionElement:
 
 
 @pytest.mark.django_db
-def test_property_create_writes_the_property_row_beside_the_metadata_row(app: DjangoTestApp):
+def test_property_create_writes_the_property_row_and_no_metadata_row(app: DjangoTestApp):
     app.set_user(UserFactory(is_staff=True))
     slug = _name("ui-prop-create")
     dataset = _dataset(slug)
@@ -546,19 +565,21 @@ def test_property_create_writes_the_property_row_beside_the_metadata_row(app: Dj
     form.submit()
 
     legacy = _legacy(version, "code")
-    row = _element_of(version, legacy.uuid)
+    row = _element_of(version, _uuid(version, "code"))
     element = row.current
     assert row.kind == ChangeKind.MINOR
-    assert element.name == legacy.name == "code"
+    assert legacy.element_uuid == row.uuid
+    assert not Metadata.objects.filter(content_type=_legacy_type(), metadata_version=version, name="code").exists()
+    assert element.name == "code"
     assert element.model_uuid == _model_uuid(version, "Person")
-    assert element.type == legacy.type == "string"
+    assert element.type == "string"
     assert element.required is False and element.unique is False
-    assert element.source == legacy.source == "CODE"
-    assert element.level_given == legacy.level_given == 3
-    assert element.status == legacy.status.codename
+    assert element.source == "CODE"
+    assert element.level_given == 3
+    assert element.status == "develop"
     assert element.access == "open"
     assert element.visibility == "public"
-    assert element.ref == "" and not legacy.ref
+    assert element.ref == ""
     assert element.ref_props == ""
     assert _translations(element) == {"title": {"lt": "Kodas"}, "description": {"lt": "Aprašymas"}}
 
@@ -580,8 +601,8 @@ def test_property_create_with_a_reference_writes_the_ref_and_its_keys(app: Djang
         ),
     )
     continent = _legacy_model(version, "Continent")
-    id_prop = Property.objects.get(model=continent, metadata__name="id", metadata_version=version)
-    code_prop = Property.objects.get(model=continent, metadata__name="code", metadata_version=version)
+    id_prop = _legacy_prop_of(version, continent, "id")
+    code_prop = _legacy_prop_of(version, continent, "code")
 
     form = app.get(reverse("property-create", args=[dataset.pk, version.pk, "Country"])).forms["property-form"]
     form["name"] = "continent"
@@ -591,14 +612,10 @@ def test_property_create_with_a_reference_writes_the_ref_and_its_keys(app: Djang
     form.submit()
 
     legacy = _legacy(version, "continent")
-    element = _element_of(version, legacy.uuid).current
-    legacy_keys = list(
-        PropertyList.objects.filter(object_id=legacy.object.pk)
-        .order_by("order")
-        .values_list("property__metadata__name", flat=True)
-    )
+    element = _element_of(version, _uuid(version, "continent")).current
+    legacy_keys = [row.property.name for row in PropertyList.objects.filter(object_id=legacy.pk).order_by("order")]
     assert legacy_keys == ["id", "code"]
-    assert element.ref == legacy.ref != ""
+    assert element.ref != ""
     assert element.ref_props == ", ".join(legacy_keys) == "id, code"
 
 
@@ -616,13 +633,12 @@ def test_property_update_writes_the_values_and_the_flags_to_the_property_row(app
     form["level"] = 2
     form.submit()
 
-    legacy = _legacy(version, "name")
     element = _element_of(version, uuid).current
-    assert element.name == legacy.name == "name"
-    assert element.type == legacy.type == "string"
+    assert element.name == "name"
+    assert element.type == "string"
     assert element.required is True and element.unique is True
-    assert element.source == legacy.source == "NEW"
-    assert element.level_given == legacy.level_given == 2
+    assert element.source == "NEW"
+    assert element.level_given == 2
     assert _translations(element)["title"] == {"lt": "Vardas keičiamas"}
 
 
@@ -633,8 +649,8 @@ def test_property_update_writes_the_reference_and_its_keys_to_the_property_row(a
     dataset = _dataset(slug)
     version = _import(dataset, _csv(slug, rows=_reference_rows("Continent[id]")))
     continent = _legacy_model(version, "Continent")
-    id_prop = Property.objects.get(model=continent, metadata__name="id", metadata_version=version)
-    code_prop = Property.objects.get(model=continent, metadata__name="code", metadata_version=version)
+    id_prop = _legacy_prop_of(version, continent, "id")
+    code_prop = _legacy_prop_of(version, continent, "code")
 
     form = app.get(reverse("property-update", args=[dataset.pk, version.pk, "Country", "continent"])).forms[
         "property-form"
@@ -643,9 +659,8 @@ def test_property_update_writes_the_reference_and_its_keys_to_the_property_row(a
     form["ref_props"].force_value([code_prop.pk, id_prop.pk])
     form.submit()
 
-    legacy = _legacy(version, "continent")
     element = _element_of(version, _uuid(version, "continent")).current
-    assert element.ref == legacy.ref != ""
+    assert element.ref != ""
     assert element.ref_props == "code, id"
 
 

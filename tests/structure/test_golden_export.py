@@ -34,6 +34,7 @@ from vitrina.orgs.factories import OrganizationFactory
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import spinta as spinta_adapter
+from tests.structure.helpers import restore_legacy_metadata
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.models import (
     DatasetHeader,
@@ -730,7 +731,12 @@ def _drop_model_and_property_metadata() -> None:
 @pytest.mark.parametrize("name", list(ORACLE_CASES))
 def test_oracle_model_and_property_rows_equal_the_metadata_rows(name):
     dataset, version = ORACLE_CASES[name]()
-    assert _export(dataset, version) == _metadata_export(dataset, version)
+    export = _export(dataset, version)
+    for (
+        every_version
+    ) in Version.objects.all():  # the import no longer writes them (35-1-16); a reference reads another dataset's
+        restore_legacy_metadata(every_version)
+    assert export == _metadata_export(dataset, version)
 
 
 @pytest.mark.django_db

@@ -14,7 +14,7 @@ from vitrina.structure.factories import (
 from tests.structure.helpers import add_distribution_element
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_base_element import BASE as BASE_CELLS
-from tests.structure.test_element_rows import mirror_legacy_structure
+from tests.structure.test_element_rows import add_model, add_property
 from tests.structure.test_enum_element import ACTIVE, INACTIVE, _enum, _property
 from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_param_element import _resource_with_param
@@ -49,15 +49,17 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture
 def model() -> Model:
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-test")
     dataset = version.dataset
     MetadataFactory(
+        uuid="m-test",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
         name="test/dataset/TestModel",
         metadata_version=version,
     )
+    add_model(version, "m-test", "test/dataset/TestModel")
     MetadataFactory(
         content_type=ContentType.objects.get_for_model(dataset),
         object_id=dataset.pk,
@@ -71,8 +73,9 @@ def model() -> Model:
 
 @pytest.fixture
 def string_property(model: Model) -> Property:
-    prop = PropertyFactory(model=model, metadata_version=model.metadata_version)
+    prop = PropertyFactory(model=model, metadata_version=model.metadata_version, element_uuid="p-string")
     MetadataFactory(
+        uuid="p-string",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=model.dataset,
@@ -80,14 +83,16 @@ def string_property(model: Model) -> Property:
         type="string",
         metadata_version=model.metadata_version,
     )
+    add_property(model.metadata_version, "p-string", model.element_uuid, "prop", type="string")
 
     return prop
 
 
 @pytest.fixture
 def integer_property(model: Model) -> Property:
-    prop = PropertyFactory(model=model, metadata_version=model.metadata_version)
+    prop = PropertyFactory(model=model, metadata_version=model.metadata_version, element_uuid="p-integer")
     MetadataFactory(
+        uuid="p-integer",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=model.dataset,
@@ -95,14 +100,16 @@ def integer_property(model: Model) -> Property:
         type="integer",
         metadata_version=model.metadata_version,
     )
+    add_property(model.metadata_version, "p-integer", model.element_uuid, "prop", type="integer")
 
     return prop
 
 
 @pytest.fixture
 def boolean_property(model: Model) -> Property:
-    prop = PropertyFactory(model=model, metadata_version=model.metadata_version)
+    prop = PropertyFactory(model=model, metadata_version=model.metadata_version, element_uuid="p-boolean")
     MetadataFactory(
+        uuid="p-boolean",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=model.dataset,
@@ -110,6 +117,7 @@ def boolean_property(model: Model) -> Property:
         type="boolean",
         metadata_version=model.metadata_version,
     )
+    add_property(model.metadata_version, "p-boolean", model.element_uuid, "prop", type="boolean")
 
     return prop
 
@@ -138,7 +146,6 @@ class TestEnumForm:
             metadata_version=version,
         )
 
-        mirror_legacy_structure(version)
         form = app.get(reverse("enum-create", args=[dataset.pk, version.pk, model.name, string_property.name])).forms[
             "enum-form"
         ]
@@ -235,8 +242,9 @@ class TestModelChoiceTypeFieldXSS:
         xss_payload = "<script>alert('xss')</script>"
 
         version = VersionFactory()
-        model = ModelFactory(dataset=version.dataset, metadata_version=version)
+        model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-xss")
         MetadataFactory(
+            uuid="m-xss",
             content_type=ContentType.objects.get_for_model(model),
             object_id=model.pk,
             dataset=version.dataset,
@@ -244,6 +252,7 @@ class TestModelChoiceTypeFieldXSS:
             description=xss_payload,
             metadata_version=version,
         )
+        add_model(version, "m-xss", "XssModel", description=xss_payload)
 
         field = ModelChoiceTypeField(queryset=Model.objects.all())
         result = field.label_from_instance(model)
@@ -284,9 +293,10 @@ def _enum_import(
 
 
 def _routed(version):
-    """The legacy model and property of the imported `size`, which the views find by name."""
+    """The legacy model and property of the imported `size`, which the views find by its element key (D-065)."""
     model = Model.objects.get(dataset=version.dataset, metadata_version=version)
-    return model, Property.objects.get(model=model, metadata__name="size", metadata_version=version)
+    key = _uuid_of(version, PropertyElement, name="size", model_uuid=model.element_uuid)
+    return model, Property.objects.get(model=model, metadata_version=version, element_uuid=key)
 
 
 PLAIN_ITEM = {"prepare": '"OLD"', "title": "Senas"}

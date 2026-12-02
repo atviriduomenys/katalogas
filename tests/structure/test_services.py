@@ -41,6 +41,7 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.datasets import structure as struct
+from vitrina.structure.element_reads import model_average_level
 from vitrina.structure.manifest_build import build_manifest
 from vitrina.structure.services import (
     FrozenVersionError,
@@ -85,6 +86,36 @@ def setup_default_status_data():
 )
 def test_build_rql_query(query_string, kwargs, expected):
     assert build_rql_query(QueryDict(query_string), **kwargs) == expected
+
+
+def _model_named(full_name: str) -> Model:
+    """The legacy model whose element row has the full name `full_name` (spec 6.2, D-065)."""
+    rows = VersionElement.objects.filter(
+        element_type=ContentType.objects.get_for_model(ModelElement), name=full_name, current_id__isnull=False
+    )
+    return Model.objects.get(metadata_version=rows.get().version, element_uuid=rows.get().uuid)
+
+
+def _model_average(element_uuid: str) -> int | None:
+    """The average level of the model element `element_uuid` (spec 5.9), from its element rows and its implied level."""
+    row = VersionElement.objects.get(
+        element_type=ContentType.objects.get_for_model(ModelElement), uuid=element_uuid, current_id__isnull=False
+    )
+    return model_average_level(row.version, element_uuid)
+
+
+def _model_or_property_rows(version, element_model) -> list:
+    """The element rows of `element_model` in `version`, in their index order (spec 6.2)."""
+    rows = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(element_model), current_id__isnull=False
+    ).order_by("index")
+    return [row.current for row in rows]
+
+
+def _element_values(version, model: Model, names: tuple[str, ...]) -> list[tuple]:
+    """The values of `names` of the properties of the legacy `model`, in their index order."""
+    rows = [row for row in _model_or_property_rows(version, PropertyElement) if row.model_uuid == model.element_uuid]
+    return [tuple(getattr(row, name) for name in names) for row in rows]
 
 
 @pytest.mark.django_db
@@ -222,72 +253,27 @@ def test_structure_models_and_props(app: DjangoTestApp):
     assert list(metadata.values_list("name", flat=True)) == ["datasets/gov/ivpk/adp"]
 
     models = Model.objects.filter(metadata_version=metadata_version)
-    metadata = Metadata.objects.filter(
-        content_type=ContentType.objects.get_for_model(Model), metadata_version=metadata_version
-    ).order_by("order")
     assert models.count() == 2
     assert models[0].dataset == structure.dataset
-    assert metadata.count() == 2
-    assert list(
-        metadata.values_list(
-            "name",
-            "ref",
-            "prepare",
-            "prepare_ast",
-            "title",
-        )
-    ) == [
-        (
-            "datasets/gov/ivpk/adp/Licence",
-            "id",
-            "page(id)",
-            {"name": "page", "args": [{"name": "bind", "args": ["id"]}]},
-            "Licence",
-        ),
-        ("datasets/gov/ivpk/adp/Catalog", "id", "", {}, "Catalog"),
+    assert [
+        (row.name, row.ref, row.prepare, row.safe_translation_getter("title", any_language=True))
+        for row in _model_or_property_rows(metadata_version, ModelElement)
+    ] == [
+        ("datasets/gov/ivpk/adp/Licence", "id", "page(id)", "Licence"),
+        ("datasets/gov/ivpk/adp/Catalog", "id", "", "Catalog"),
     ]
 
     props = Property.objects.filter(model=models[0], metadata_version=metadata_version)
-    metadata = Metadata.objects.filter(
-        content_type=ContentType.objects.get_for_model(Property),
-        object_id__in=props.values_list("pk", flat=True),
-        metadata_version=metadata_version,
-    ).order_by("order")
     assert props.count() == 2
-    assert metadata.count() == 2
-    assert list(
-        metadata.values_list(
-            "name",
-            "type",
-            "level",
-            "access",
-            "uri",
-            "title",
-        )
-    ) == [
-        ("id", "integer", 5, Metadata.OPEN, "dct:identifier", "Identifikatorius"),
-        ("title", "string", 2, Metadata.OPEN, "dct:title", ""),
+    assert _element_values(metadata_version, models[0], ("name", "type", "level_given", "access", "uri")) == [
+        ("id", "integer", 5, "open", "dct:identifier"),
+        ("title", "string", 2, "open", "dct:title"),
     ]
 
     props = Property.objects.filter(model=models[1], metadata_version=metadata_version)
-    metadata = Metadata.objects.filter(
-        content_type=ContentType.objects.get_for_model(Property),
-        object_id__in=props.values_list("pk", flat=True),
-        metadata_version=metadata_version,
-    )
     assert props.count() == 1
-    assert metadata.count() == 1
-    assert list(
-        metadata.values_list(
-            "name",
-            "type",
-            "level",
-            "access",
-            "uri",
-            "title",
-        )
-    ) == [
-        ("id", "integer", 5, Metadata.OPEN, "dct:identifier", "Identifikatorius"),
+    assert _element_values(metadata_version, models[1], ("name", "type", "level_given", "access", "uri")) == [
+        ("id", "integer", 5, "open", "dct:identifier"),
     ]
 
 
@@ -394,9 +380,7 @@ def test_structure_with_property_ref(app: DjangoTestApp):
     assert props.count() == 3
     assert props.filter(ref_model__isnull=False).count() == 1
     assert props.filter(ref_model__isnull=False).first().ref_model == continent
-    assert list(
-        props.filter(ref_model__isnull=False).first().property_list.values_list("property__metadata__name", flat=True)
-    ) == ["id"]
+    assert [row.property.name for row in props.filter(ref_model__isnull=False).first().property_list.all()] == ["id"]
 
 
 @pytest.mark.django_db
@@ -471,11 +455,12 @@ def test_structure_with_model_ref(app: DjangoTestApp):
     structure.dataset.save()
     create_structure_objects(structure)
     country = Model.objects.filter(element_uuid="1").first()
-    assert list(
-        PropertyList.objects.filter(
+    assert [
+        row.property.name
+        for row in PropertyList.objects.filter(
             content_type=ContentType.objects.get_for_model(country), object_id=country.pk
-        ).values_list("property__metadata__name", flat=True)
-    ) == ["id", "title"]
+        )
+    ] == ["id", "title"]
 
 
 @pytest.mark.django_db
@@ -508,11 +493,14 @@ def test_structure_with_denorm_prop(app: DjangoTestApp):
     props = Property.objects.filter(model=city)
     assert props.count() == 6
     assert props.filter(given=True).count() == 5
-    assert props.filter(given=False).first().metadata.first().name == "country.continent"
-    assert props.filter(metadata__name="country.continent.id")[0].property.metadata.first().name == "country.continent"
-    assert props.filter(metadata__name="country.continent")[0].property.metadata.first().name == "country"
-    assert props.filter(metadata__name="country.id")[0].property.metadata.first().name == "country"
-    assert props.filter(metadata__name="country")[0].property is None
+    # The implicit parent `country.continent` has no element row, so no name and no `Metadata` row (D-024).
+    implicit = props.get(given=False)
+    by_name = {prop.name: prop for prop in props if prop.name}
+    assert implicit.element_uuid == ""
+    assert by_name["country.continent.id"].property_id == implicit.pk
+    assert implicit.property_id == by_name["country"].pk
+    assert by_name["country.id"].property_id == by_name["country"].pk
+    assert by_name["country"].property_id is None
 
 
 @pytest.mark.django_db
@@ -539,7 +527,7 @@ def test_structure_with_existing_structure(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 9
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 3
 
     new_manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -555,10 +543,10 @@ def test_structure_with_existing_structure(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure, metadata_version)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 7
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 3
     assert VersionElement.objects.get(version=metadata_version, uuid="2").current.name == "datasets/gov/ivpk/adp2"
-    assert Metadata.objects.get(uuid="3").name == "datasets/gov/ivpk/adp2/CountryUpdated"
-    assert Metadata.objects.get(uuid="4").type == "string"
+    assert Model.objects.get(element_uuid="3").full_name == "datasets/gov/ivpk/adp2/CountryUpdated"
+    assert VersionElement.objects.get(version=metadata_version, uuid="4").current.type == "string"
     assert Metadata.objects.filter(uuid="1").count() == 0
     assert Metadata.objects.filter(uuid="6").count() == 0
     assert Metadata.objects.filter(uuid="7").count() == 0
@@ -598,14 +586,12 @@ def test_structure_with_comments(app: DjangoTestApp):
         Comment.objects.filter(content_type=ContentType.objects.get_for_model(Dataset)).first().content_object
         == structure.dataset
     )
-    assert (
-        Comment.objects.filter(content_type=ContentType.objects.get_for_model(Model)).first().content_object
-        == Metadata.objects.get(uuid="3").object
-    )
-    assert (
-        Comment.objects.filter(content_type=ContentType.objects.get_for_model(Property)).first().content_object
-        == Metadata.objects.get(uuid="5").object
-    )
+    assert Comment.objects.filter(
+        content_type=ContentType.objects.get_for_model(Model)
+    ).first().content_object == Model.objects.get(element_uuid="3")
+    assert Comment.objects.filter(
+        content_type=ContentType.objects.get_for_model(Property)
+    ).first().content_object == Property.objects.get(element_uuid="5")
 
 
 @pytest.mark.django_db
@@ -1056,7 +1042,7 @@ def test_structure_with_deleted_enums(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 15
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 11
     assert list(Enum.objects.values_list("name", flat=True)) == ["Size", "Deprecated", ""]
     assert list(EnumItem.objects.filter(enum__name="Size").values_list("metadata__prepare", flat=True)) == [
         '"SMALL"',
@@ -1088,7 +1074,7 @@ def test_structure_with_deleted_enums(app: DjangoTestApp):
     )
     structure.file = FilerFileFactory(file=FileField(filename="file.csv", data=new_manifest))
     metadata_version = create_structure_objects(structure, metadata_version)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 10
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 6
     assert list(Enum.objects.values_list("name", flat=True)) == ["Size", ""]
     assert list(EnumItem.objects.filter(enum__name="Size").values_list("metadata__prepare", flat=True)) == [
         '"SMALL"',
@@ -1426,7 +1412,7 @@ def test_structure_with_existing_dataset(app: DjangoTestApp):
     structure.dataset.save()
     version = create_structure_objects(structure)
     assert Comment.objects.filter(type=Comment.STRUCTURE_ERROR).count() == 0
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=version).count() == 4
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=version).count() == 2
 
     manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -1642,9 +1628,12 @@ def test_average_level(app: DjangoTestApp):
     structure.dataset.save()
     create_structure_objects(structure)
     assert structure.dataset.metadata.first().average_level == 4
-    assert Model.objects.get(element_uuid="1").metadata.first().average_level == 4
-    assert Model.objects.get(element_uuid="2").metadata.first().average_level == 5
-    assert Model.objects.get(element_uuid="3").metadata.first().average_level == 3
+    build_manifest(
+        structure.dataset.metadata.first().metadata_version
+    )  # the implied level comes with the manifest (5.9)
+    assert _model_average("1") == 4
+    assert _model_average("2") == 5
+    assert _model_average("3") == 3
 
 
 @pytest.mark.django_db
@@ -1664,10 +1653,11 @@ def test_average_level_without_given_level(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    # Field levels 3, 3, 3, 3, 4, 5 average to 3.5, which rounds to 4 (matching Model.update_level).
+    # Field levels 3, 3, 3, 3, 4, 5 average to 3.5, which rounds to 4 (the average of each model, 5.9).
     assert structure.dataset.metadata.first().average_level == 4
-    assert Model.objects.get(element_uuid="1").metadata.first().average_level == 3
-    assert Model.objects.get(element_uuid="2").metadata.first().average_level == 4
+    build_manifest(structure.dataset.metadata.first().metadata_version)
+    assert _model_average("1") == 3
+    assert _model_average("2") == 4
 
 
 @pytest.mark.django_db
@@ -2989,27 +2979,22 @@ def test_structure_models_props_and_enums_with_visibility_status_eli(app: Django
     create_structure_objects(structure)
 
     models = Model.objects.all()
-    metadata = Metadata.objects.filter(content_type=ContentType.objects.get_for_model(Model))
-    completed_status_id = Status.objects.filter(codename="completed").values_list("id", flat=True).first()
-
     assert models.count() == 1
     assert models[0].dataset == structure.dataset
-    assert metadata.count() == 1
-    assert list(metadata.values_list("visibility", "status", "eli")) == [
-        (Metadata.PACKAGE, completed_status_id, "https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.1")
+    version = models[0].metadata_version
+    assert [(row.visibility, row.status, row.eli) for row in _model_or_property_rows(version, ModelElement)] == [
+        ("package", "completed", "https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.1")
     ]
 
     props = Property.objects.filter(model=models[0])
-    metadata = Metadata.objects.filter(
-        content_type=ContentType.objects.get_for_model(Property), object_id__in=props.values_list("pk", flat=True)
-    )
-    discont_status_id = Status.objects.filter(codename="discont").values_list("id", flat=True).first()
-
     assert props.count() == 2
-    assert metadata.count() == 2
-    assert set(metadata.values_list("visibility", "status", "eli")) == {
-        (Metadata.PACKAGE, completed_status_id, "https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.2"),
-        (Metadata.PROTECTED, discont_status_id, "https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.3"),
+    assert set(
+        (row.visibility, row.status, row.eli)
+        for row in _model_or_property_rows(version, PropertyElement)
+        if row.model_uuid == models[0].element_uuid
+    ) == {
+        ("package", "completed", "https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.2"),
+        ("protected", "discont", "https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.3"),
     }
 
     prop = Property.objects.get(element_uuid="5")
@@ -3164,8 +3149,8 @@ class TestStructureBaseModels:
         base_object = Base.objects.get(metadata__name="dataset/gov/test/example/Animal")
         assert Base.objects.first().model.name == "Animal"
         assert Model.objects.count() == 2
-        assert Model.objects.get(metadata__name="dataset/gov/test/example/Animal")
-        assert Model.objects.get(metadata__name="dataset/gov/test/example/Dog").base == base_object
+        assert _model_named("dataset/gov/test/example/Animal")
+        assert _model_named("dataset/gov/test/example/Dog").base == base_object
 
     @pytest.mark.django_db
     def test_structure_two_imports_first_model_secondly_reference_the_model_as_base(self, app: DjangoTestApp):
@@ -3214,8 +3199,8 @@ class TestStructureBaseModels:
         create_structure_objects(structure_base)
 
         assert Model.objects.count() == 2
-        animal_model = Model.objects.get(metadata__name="dataset/gov/test/example/Animal")
-        dog_model = Model.objects.get(metadata__name="dataset/org/test/example2/Dog")
+        animal_model = _model_named("dataset/gov/test/example/Animal")
+        dog_model = _model_named("dataset/org/test/example2/Dog")
 
         assert Base.objects.count() == 1
         base_object = Base.objects.get(metadata__name="dataset/gov/test/example/Animal")
@@ -3267,7 +3252,7 @@ class TestStructureBaseModels:
 
         assert Base.objects.count() == 0
         assert Model.objects.count() == 2
-        assert Model.objects.get(metadata__name="dataset/org/test/example2/Dog").base is None
+        assert _model_named("dataset/org/test/example2/Dog").base is None
 
         error_comment = Comment.objects.get(content_type=ContentType.objects.get_for_model(Model))
         assert error_comment.type == Comment.STRUCTURE_ERROR
@@ -3301,7 +3286,7 @@ class TestStructureBaseModels:
 
         assert Base.objects.count() == 0  # No model to link with - no base is created.
         assert Model.objects.count() == 1
-        assert Model.objects.get(metadata__name="dataset/gov/test/example/Dog").base is None
+        assert _model_named("dataset/gov/test/example/Dog").base is None
 
         error_comment = Comment.objects.get(content_type=ContentType.objects.get_for_model(Model))
         assert error_comment.type == Comment.STRUCTURE_ERROR

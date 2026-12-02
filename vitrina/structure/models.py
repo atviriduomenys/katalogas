@@ -256,14 +256,6 @@ class Model(ElementKeyed, models.Model):
     def __str__(self) -> str:
         return self.full_name
 
-    def update_level(self) -> None:
-        from vitrina.structure.element_reads import model_average_level
-
-        if metadata := self.metadata.first():
-            if (average := model_average_level(self.metadata_version, self.element_uuid)) is not None:
-                metadata.average_level = average
-                metadata.save()
-
     def get_absolute_url(self) -> str | None:
         if self.name:
             return reverse(

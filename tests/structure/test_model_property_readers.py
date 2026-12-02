@@ -10,6 +10,7 @@ from django.urls import reverse
 
 from tests.structure.test_dataset_header import _csv, _model, _name
 from tests.structure.test_manifest_dependencies import _dataset, _import
+from vitrina.structure.services import create_draft
 from vitrina.datasets.models import Dataset
 from vitrina.structure import AccessType
 from vitrina.structure.forms import BaseWidget, PropertyRefWidget, RefWidget
@@ -208,3 +209,56 @@ def test_choice_labels_and_searches_read_the_element_rows():
     assert list(BaseWidget().filter_queryset(None, "Person", Model.objects.all())) == [person]
     code = _prop(version, "code")
     assert list(RefWidget().filter_queryset(None, "cod", Property.objects.all())) == [code]
+
+
+def _release(version: Version) -> Version:
+    Version.objects.filter(pk=version.pk).update(draft=False, major=1, minor=0, patch=0)
+    version.refresh_from_db()
+    return version
+
+
+def _forget_level(dataset: Dataset) -> None:
+    """The import already averaged the dataset: the test averages it again, from nothing."""
+    Metadata.objects.filter(pk=dataset.metadata.first().pk).update(average_level=None)
+
+
+def _leveled(slug: str, level: str) -> list[dict]:
+    return [*_model("Person", level=level), {"property": "code", "type": "string", "level": level}]
+
+
+@pytest.mark.django_db
+def test_dataset_level_averages_the_element_rows_of_the_current_version_only():
+    slug = _name("dataset-level-current")
+    dataset = _dataset(slug)
+    released = _release(_import(dataset, _csv(slug, rows=_leveled(slug, "5"))))
+    draft = create_draft(dataset)
+    _import(dataset, _csv(slug, rows=_leveled(slug, "1")), draft)
+    assert dataset.latest_version().pk == draft.pk != released.pk
+    _forget_level(dataset)
+
+    dataset.update_level()
+
+    assert dataset.metadata.first().average_level == 1
+
+
+@pytest.mark.django_db
+def test_dataset_level_reads_no_metadata_row_of_a_model_or_a_property():
+    slug = _name("dataset-level-no-metadata")
+    dataset = _dataset(slug)
+    version = _import(dataset, _csv(slug, rows=_leveled(slug, "2")))
+    _keyed_without_metadata(version)
+    _forget_level(dataset)
+
+    dataset.update_level()
+
+    assert dataset.metadata.first().average_level == 2
+
+
+@pytest.mark.django_db
+def test_dataset_level_without_a_version_writes_nothing():
+    slug = _name("dataset-level-no-version")
+    dataset = _dataset(slug)
+
+    dataset.update_level()
+
+    assert dataset.metadata.first().average_level is None

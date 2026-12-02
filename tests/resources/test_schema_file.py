@@ -4,8 +4,8 @@ from django_webtest import DjangoTestApp
 from filer.models import File
 from webtest import Upload
 
-from vitrina.datasets.factories import DCATResourceSubclassFactory, DatasetServiceFactory
-from vitrina.datasets.models import DCATResourceSubclass
+from vitrina.datasets.factories import DCATResourceSubclassFactory, DatasetFactory, DatasetServiceFactory
+from vitrina.datasets.models import Dataset, DCATResourceSubclass
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.resources.models import DatasetDistribution
@@ -183,3 +183,77 @@ def test_service_schema_file_rejected_type_changes_nothing(app: DjangoTestApp):
     dataset.refresh_from_db()
     assert dataset.schema_file is None
     assert File.objects.count() == files_before
+
+
+def _legacy_service_dataset(org) -> Dataset:
+    subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.SERVICE)
+    return DatasetServiceFactory(
+        organization=org,
+        subclass=subclass,
+        is_public=False,
+        endpoint_url="https://api.example.com",
+        endpoint_description="https://api.example.com/spec",
+    )
+
+
+@pytest.mark.django_db
+def test_data_service_edit_page_attaches_and_replaces_schema_file(app: DjangoTestApp):
+    org = OrganizationFactory()
+    dataset = _legacy_service_dataset(org)
+    app.set_user(UserFactory(is_staff=True))
+    url = reverse("dataset-change", kwargs={"pk": dataset.pk})
+
+    form = app.get(url).forms["dataset-form"]
+    form["schema_file"] = Upload("openapi.yaml", YAML_SCHEMA, "application/yaml")
+    assert form.submit().status_code == 302
+    dataset.refresh_from_db()
+    first_file = dataset.schema_file
+    assert first_file is not None
+    assert first_file.original_filename == "openapi.yaml"
+
+    detail = app.get(reverse("dataset-detail", kwargs={"pk": dataset.pk})).follow()
+    assert detail.html.find(id="schema-file") is not None
+
+    form = app.get(url).forms["dataset-form"]
+    form["schema_file"] = Upload("openapi.json", b'{"openapi": "3.0.0"}', "application/json")
+    assert form.submit().status_code == 302
+    dataset.refresh_from_db()
+    assert dataset.schema_file.original_filename == "openapi.json"
+    assert not File.objects.filter(pk=first_file.pk).exists()
+
+
+@pytest.mark.django_db
+def test_data_service_edit_page_rejected_type_changes_nothing(app: DjangoTestApp):
+    org = OrganizationFactory()
+    dataset = _legacy_service_dataset(org)
+    app.set_user(UserFactory(is_staff=True))
+    files_before = File.objects.count()
+
+    form = app.get(reverse("dataset-change", kwargs={"pk": dataset.pk})).forms["dataset-form"]
+    form["schema_file"] = Upload("page.html", HTML_BODY, "text/html")
+    response = form.submit()
+
+    assert response.status_code == 200
+    dataset.refresh_from_db()
+    assert dataset.schema_file is None
+    assert File.objects.count() == files_before
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "subclass_name",
+    [
+        DCATResourceSubclass.DATASET,
+        DCATResourceSubclass.CATALOG,
+        DCATResourceSubclass.INFORMATION_SYSTEM,
+        DCATResourceSubclass.SERIES,
+    ],
+)
+def test_other_dataset_types_edit_page_has_no_schema_file(app: DjangoTestApp, subclass_name: str):
+    org = OrganizationFactory()
+    dataset = DatasetFactory(organization=org, subclass=DCATResourceSubclassFactory(name=subclass_name))
+    app.set_user(UserFactory(is_staff=True))
+
+    form = app.get(reverse("dataset-change", kwargs={"pk": dataset.pk})).forms["dataset-form"]
+
+    assert "schema_file" not in form.fields

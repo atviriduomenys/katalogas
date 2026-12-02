@@ -284,9 +284,10 @@ def test_object_data(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_structure_tab_from_dataset_detail(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -300,8 +301,9 @@ def test_structure_tab_from_dataset_detail(app: DjangoTestApp):
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -354,10 +356,11 @@ def test_structure_tab_from_property_structure(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_structure_tab_from_model_data(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     _element_model(version)
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -371,8 +374,9 @@ def test_structure_tab_from_model_data(app: DjangoTestApp):
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -390,9 +394,10 @@ def test_structure_tab_from_model_data(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_data_tab_from_dataset_detail(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -406,8 +411,9 @@ def test_data_tab_from_dataset_detail(app: DjangoTestApp):
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -441,9 +447,10 @@ def test_history_tab_from_dataset_structure(app: DjangoTestApp, structure_view: 
     user = UserFactory(is_staff=True)
     app.set_user(user)
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -457,8 +464,9 @@ def test_history_tab_from_dataset_structure(app: DjangoTestApp, structure_view: 
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -508,10 +516,11 @@ def test_history_tab_from_property_history(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_data_tab_from_model_structure(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     _element_model(version)
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -525,8 +534,9 @@ def test_data_tab_from_model_structure(app: DjangoTestApp):
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -543,10 +553,11 @@ def test_data_tab_from_model_structure(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_data_tab_from_property_structure(app: DjangoTestApp):
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     _element_model(version)
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -560,8 +571,9 @@ def test_data_tab_from_property_structure(app: DjangoTestApp):
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -1131,9 +1143,10 @@ def test_property_enum_item_create__string(app: DjangoTestApp):
     app.set_user(user)
 
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -1147,8 +1160,9 @@ def test_property_enum_item_create__string(app: DjangoTestApp):
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -1197,9 +1211,10 @@ def test_property_enum_item_create__enum_name_is_empty(app: DjangoTestApp):
     app.set_user(user)
 
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -1213,8 +1228,9 @@ def test_property_enum_item_create__enum_name_is_empty(app: DjangoTestApp):
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -1241,9 +1257,10 @@ def test_property_enum_item_create__integer(app: DjangoTestApp, integer_value: i
     app.set_user(user)
 
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -1257,8 +1274,9 @@ def test_property_enum_item_create__integer(app: DjangoTestApp, integer_value: i
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -1575,10 +1593,11 @@ def test_model_create(app: DjangoTestApp):
 
     dataset = DatasetFactory(metadata="test/dataset")
     version = dataset.metadata.first().metadata_version
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
     PrefixFactory(name="dcat", metadata_version=version)
 
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -1586,8 +1605,9 @@ def test_model_create(app: DjangoTestApp):
         uri="dcat:TestModel",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -2610,8 +2630,9 @@ def test_property_create__ref_with_composite_key(app: DjangoTestApp):
     version = VersionFactory()
     dataset = version.dataset
 
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -2621,8 +2642,9 @@ def test_property_create__ref_with_composite_key(app: DjangoTestApp):
     add_model(version, str(model.metadata.get().uuid), "test/dataset/TestModel")
 
     # The model being referenced via `ref`
-    ref_model = ModelFactory(dataset=dataset, metadata_version=version)
+    ref_model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-2")
     MetadataFactory(
+        uuid="m-2",
         content_type=ContentType.objects.get_for_model(ref_model),
         object_id=ref_model.pk,
         dataset=dataset,
@@ -2631,16 +2653,18 @@ def test_property_create__ref_with_composite_key(app: DjangoTestApp):
     )
 
     # Two properties on the `ref` model to use as composite key
-    ref_property_1 = PropertyFactory(model=ref_model, metadata_version=version)
+    ref_property_1 = PropertyFactory(model=ref_model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(ref_property_1),
         object_id=ref_property_1.pk,
         dataset=dataset,
         name="id",
         metadata_version=version,
     )
-    ref_property_2 = PropertyFactory(model=ref_model, metadata_version=version)
+    ref_property_2 = PropertyFactory(model=ref_model, metadata_version=version, element_uuid="p-2")
     MetadataFactory(
+        uuid="p-2",
         content_type=ContentType.objects.get_for_model(ref_property_2),
         object_id=ref_property_2.pk,
         dataset=dataset,
@@ -2680,9 +2704,10 @@ def test_property_create_with_in_released_version(app: DjangoTestApp):
     app.set_user(user)
 
     version = VersionFactory(status=VersionStatus.PRE_RELEASE)
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -2702,8 +2727,9 @@ def test_property_create_visibility_choices_restricted_for_open_data_representat
     user = UserFactory()
     dataset = DatasetFactory(organization=organization)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -2736,8 +2762,9 @@ def test_property_create_visibility_choices_not_restricted_for_resource_manager(
     user = UserFactory()
     dataset = DatasetFactory(organization=organization)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -2771,8 +2798,9 @@ def test_property_create_visibility_choices_restricted_for_open_data_representat
     user = UserFactory()
     dataset = DatasetFactory(organization=organization)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -2857,8 +2885,9 @@ def test_enum_create_visibility_choices_restricted_for_open_data_representative(
     user = UserFactory()
     dataset = DatasetFactory(organization=organization)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -2866,8 +2895,9 @@ def test_enum_create_visibility_choices_restricted_for_open_data_representative(
         metadata_version=version,
     )
     model.refresh_from_db()
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -2901,8 +2931,9 @@ def test_enum_create_visibility_choices_not_restricted_for_resource_manager(app:
     user = UserFactory()
     dataset = DatasetFactory(organization=organization)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -2910,8 +2941,9 @@ def test_enum_create_visibility_choices_not_restricted_for_resource_manager(app:
         metadata_version=version,
     )
     model.refresh_from_db()
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -2946,8 +2978,9 @@ def test_enum_create_visibility_choices_restricted_for_open_data_representative_
     user = UserFactory()
     dataset = DatasetFactory(organization=organization)
     version = VersionFactory(dataset=dataset)
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -2955,8 +2988,9 @@ def test_enum_create_visibility_choices_restricted_for_open_data_representative_
         metadata_version=version,
     )
     model.refresh_from_db()
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -2996,9 +3030,10 @@ def test_property_enum_create_with_in_released_version(app: DjangoTestApp):
     app.set_user(user)
 
     version = VersionFactory(status=VersionStatus.PRE_RELEASE)
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -3013,8 +3048,9 @@ def test_property_enum_create_with_in_released_version(app: DjangoTestApp):
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -3068,9 +3104,10 @@ def test_property_enum_item_create__not_allowed_for_types_that_have_no_type_chec
     app.set_user(user)
 
     version = VersionFactory()
-    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
     dataset = version.dataset
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -3085,8 +3122,9 @@ def test_property_enum_item_create__not_allowed_for_types_that_have_no_type_chec
         name="test/dataset",
         metadata_version=version,
     )
-    prop = PropertyFactory(model=model, metadata_version=version)
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(prop),
         object_id=prop.pk,
         dataset=dataset,
@@ -3676,8 +3714,9 @@ def test_property_update__ref_with_composite_key(app: DjangoTestApp):
     version = VersionFactory()
     dataset = version.dataset
 
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
     MetadataFactory(
+        uuid="m-1",
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
@@ -3687,8 +3726,9 @@ def test_property_update__ref_with_composite_key(app: DjangoTestApp):
     add_model(version, str(model.metadata.get().uuid), "test/dataset/TestModel")
 
     # The model being referenced via ref
-    ref_model = ModelFactory(dataset=dataset, metadata_version=version)
+    ref_model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-2")
     MetadataFactory(
+        uuid="m-2",
         content_type=ContentType.objects.get_for_model(ref_model),
         object_id=ref_model.pk,
         dataset=dataset,
@@ -3697,16 +3737,18 @@ def test_property_update__ref_with_composite_key(app: DjangoTestApp):
     )
 
     # Two properties on the ref model to use as composite key
-    ref_property_1 = PropertyFactory(model=ref_model, metadata_version=version)
+    ref_property_1 = PropertyFactory(model=ref_model, metadata_version=version, element_uuid="p-1")
     MetadataFactory(
+        uuid="p-1",
         content_type=ContentType.objects.get_for_model(ref_property_1),
         object_id=ref_property_1.pk,
         dataset=dataset,
         name="id",
         metadata_version=version,
     )
-    ref_property_2 = PropertyFactory(model=ref_model, metadata_version=version)
+    ref_property_2 = PropertyFactory(model=ref_model, metadata_version=version, element_uuid="p-2")
     MetadataFactory(
+        uuid="p-2",
         content_type=ContentType.objects.get_for_model(ref_property_2),
         object_id=ref_property_2.pk,
         dataset=dataset,
@@ -3715,8 +3757,9 @@ def test_property_update__ref_with_composite_key(app: DjangoTestApp):
     )
 
     # Existing property that will be updated
-    existing_prop = PropertyFactory(model=model, metadata_version=version)
+    existing_prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-3")
     existing_metadata = MetadataFactory(
+        uuid="p-3",
         content_type=ContentType.objects.get_for_model(existing_prop),
         object_id=existing_prop.pk,
         dataset=dataset,
@@ -3761,8 +3804,9 @@ class TestModelDelete:
         app.set_user(user)
         dataset = DatasetFactory()
         metadata_version = dataset.metadata.first().metadata_version
-        model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
+        model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             dataset=dataset,
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
@@ -3780,8 +3824,9 @@ class TestModelDelete:
         app.set_user(user)
         dataset = DatasetFactory()
         metadata_version = dataset.metadata.first().metadata_version
-        model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
+        model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             dataset=dataset,
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
@@ -3804,8 +3849,9 @@ class TestModelDelete:
         dataset = DatasetFactory()
         metadata_version = dataset.metadata.first().metadata_version
         metadata_version.status = status
-        model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
+        model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             dataset=dataset,
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
@@ -3835,8 +3881,9 @@ class TestModelDelete:
     def test_requires_login(self, app: DjangoTestApp):
         dataset = DatasetFactory()
         metadata_version = dataset.metadata.first().metadata_version
-        model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
+        model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             dataset=dataset,
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
@@ -3854,8 +3901,9 @@ class TestModelDelete:
         app.set_user(user)
         dataset = DatasetFactory()
         metadata_version = dataset.metadata.first().metadata_version
-        model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
+        model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         metadata = MetadataFactory(
+            uuid="m-1",
             dataset=dataset,
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
@@ -3874,8 +3922,9 @@ class TestModelDelete:
         app.set_user(user)
         dataset = DatasetFactory()
         metadata_version = dataset.metadata.first().metadata_version
-        model = ModelFactory(dataset=dataset, metadata_version=metadata_version)
+        model = ModelFactory(dataset=dataset, metadata_version=metadata_version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             dataset=dataset,
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
@@ -5167,8 +5216,9 @@ class TestModelScopeCreate:
         app.set_user(user)
         version = VersionFactory()
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -5193,8 +5243,9 @@ class TestModelScopeCreate:
         app.set_user(user)
         version = VersionFactory()
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -5216,8 +5267,9 @@ class TestModelScopeCreate:
         app.set_user(user)
         version = VersionFactory(status=status)
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -5239,8 +5291,9 @@ class TestModelScopeCreate:
     def test_requires_login(self, app: DjangoTestApp):
         version = VersionFactory()
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -5286,8 +5339,9 @@ class TestModelScopeUpdate:
         app.set_user(user)
         version = VersionFactory()
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -5313,8 +5367,9 @@ class TestModelScopeUpdate:
         app.set_user(user)
         version = VersionFactory()
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -5336,8 +5391,9 @@ class TestModelScopeUpdate:
         app.set_user(user)
         version = VersionFactory(status=status)
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -5363,8 +5419,9 @@ class TestModelScopeDelete:
         app.set_user(user)
         version = VersionFactory()
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -5385,8 +5442,9 @@ class TestModelScopeDelete:
         app.set_user(user)
         version = VersionFactory()
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -5406,8 +5464,9 @@ class TestModelScopeDelete:
     def test_requires_login(self, app: DjangoTestApp):
         version = VersionFactory()
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -5427,8 +5486,9 @@ class TestModelScopeDelete:
         app.set_user(user)
         version = VersionFactory(status=status)
         dataset = version.dataset
-        model = ModelFactory(dataset=dataset, metadata_version=version)
+        model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid="m-1")
         MetadataFactory(
+            uuid="m-1",
             content_type=ContentType.objects.get_for_model(Model),
             object_id=model.pk,
             dataset=dataset,
@@ -6322,7 +6382,7 @@ def test_object_data_table_shows_the_type_of_the_element_rows(app: DjangoTestApp
 def _legacy_model(version, uuid_: str, name: str) -> Model:
     """A legacy `Model` with its `Metadata` row, as the writes of HEAD make it (the writes stay legacy until 35-1-10)."""
     dataset = version.dataset
-    model = ModelFactory(dataset=dataset, metadata_version=version)
+    model = ModelFactory(dataset=dataset, metadata_version=version, element_uuid=uuid_)
     MetadataFactory(
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,

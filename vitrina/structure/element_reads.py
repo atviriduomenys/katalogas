@@ -285,6 +285,31 @@ def model_levels(version: Version, model_uuid: str) -> list[int]:
     return [row.level_given for row in rows if row is not None and row.level_given is not None]
 
 
+def version_levels(version: Version) -> list[int]:
+    """The level of each model, property and base row of `version` (spec 5.9, D-070): `level_given`, else the implied `level`."""
+    types = [ModelElement, PropertyElement, BaseElement]
+    rows = list(
+        VersionElement.objects.filter(
+            version=version,
+            element_type__in=[ContentType.objects.get_for_model(model) for model in types],
+            current_id__isnull=False,
+        )
+    )
+    levels = []
+    for model in types:
+        content_type = ContentType.objects.get_for_model(model)
+        elements = model.objects.in_bulk([row.current_id for row in rows if row.element_type_id == content_type.pk])
+        for row in rows:
+            if row.element_type_id != content_type.pk or row.current_id not in elements:
+                continue
+            level = elements[row.current_id].level_given
+            if level is None:
+                level = (row.implied or {}).get("level")
+            if level is not None:
+                levels.append(level)
+    return levels
+
+
 def prefix_element(version: Version, name: str) -> PrefixElement | None:
     """The prefix of `version` called `name`."""
     return _current(version, PrefixElement).filter(name=name).first()

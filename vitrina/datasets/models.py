@@ -53,7 +53,7 @@ from vitrina.structure.element_reads import (
     version_property_elements,
 )
 from vitrina.structure.element_rows import translated
-from vitrina.structure.models import Model, Base, Property, Metadata, ModelElement, PropertyElement, Version
+from vitrina.structure.models import Metadata, ModelElement, PropertyElement, Version
 from vitrina.users.models import User
 from vitrina.datasets.tasks import update_applicable_legislation_description
 from vitrina.uapi.models import Agent
@@ -1231,16 +1231,11 @@ class Dataset(Resource):
         return None
 
     def update_level(self):
+        from vitrina.structure.element_reads import version_levels
+
         if metadata := self.metadata.first():
-            levels = Metadata.objects.filter(
-                dataset=self,
-                content_type__in=[
-                    ContentType.objects.get_for_model(Model),
-                    ContentType.objects.get_for_model(Base),
-                    ContentType.objects.get_for_model(Property),
-                ],
-                level__isnull=False,
-            ).values_list("level", flat=True)
+            version = self.latest_version()
+            levels = version_levels(version) if version else []
 
             if levels:
                 from vitrina.search.indexing import index_dataset_level

@@ -3,6 +3,7 @@ import uuid
 from urllib.parse import parse_qs
 
 import pytest
+import requests
 import requests_mock
 import reversion
 from PIL import Image
@@ -555,6 +556,81 @@ def test_client_create(app: DjangoTestApp, oauth_settings):
         assert client_json["secret"]
 
 
+def test_client_create_gets_active_agreement_scopes(app: DjangoTestApp, oauth_settings, organization):
+    with requests_mock.Mocker() as m:
+        mock_oauth_endpoints(m, oauth_settings)
+        representative = ViispRepresentativeFactory()
+        app.set_user(representative.user)
+        project = ProjectFactory(organization=representative.content_object)
+        active = AgreementFactory(project=project, assigner=organization, status=AgreementStatuses.ACTIVE)
+        active.scopes.create(scope="read", action="READ", resource="dataset-a")
+        active.scopes.create(scope="write", action="WRITE", resource="dataset-b")
+        signed = AgreementFactory(project=project, assigner=organization, status=AgreementStatuses.SIGNED)
+        signed.scopes.create(scope="signed-only", action="READ", resource="dataset-c")
+        terminated = AgreementFactory(project=project, assigner=organization, status=AgreementStatuses.TERMINATED)
+        terminated.scopes.create(scope="terminated-only", action="READ", resource="dataset-d")
+
+        form = app.get(reverse("project-clients-create", args=[project.pk])).forms["client-form"]
+        form["name"] = "Client"
+        resp = form.submit()
+
+        assert resp.status_code == 302
+        client = UseCaseClient.objects.get(name="Client")
+        client_requests = [
+            req
+            for req in m.request_history
+            if req.method == "POST" and req.url == oauth_settings.OAUTH_SERVER_CLIENTS_URL
+        ]
+        assert client_requests[0].json()["scopes"] == ["read", "write"]
+        copied = [(s.scope, s.resource, s.action, s.is_active) for s in client.scopes.order_by("scope")]
+        assert copied == [("read", "dataset-a", "READ", True), ("write", "dataset-b", "WRITE", True)]
+
+
+def test_client_create_sends_each_scope_once(app: DjangoTestApp, oauth_settings, organization):
+    with requests_mock.Mocker() as m:
+        mock_oauth_endpoints(m, oauth_settings)
+        representative = ViispRepresentativeFactory()
+        app.set_user(representative.user)
+        project = ProjectFactory(organization=representative.content_object)
+        first = AgreementFactory(project=project, assigner=organization, status=AgreementStatuses.ACTIVE)
+        first.scopes.create(scope="read", action="READ", resource="dataset-a")
+        second = AgreementFactory(project=project, assigner=organization, status=AgreementStatuses.ACTIVE)
+        second.scopes.create(scope="read", action="READ", resource="dataset-b")
+
+        form = app.get(reverse("project-clients-create", args=[project.pk])).forms["client-form"]
+        form["name"] = "Client"
+        form.submit()
+
+        client = UseCaseClient.objects.get(name="Client")
+        client_requests = [
+            req
+            for req in m.request_history
+            if req.method == "POST" and req.url == oauth_settings.OAUTH_SERVER_CLIENTS_URL
+        ]
+        assert client_requests[0].json()["scopes"] == ["read"]
+        assert client.scopes.count() == 1
+        assert client.scopes.get().is_active is True
+
+
+def test_client_create_oauth_error_creates_nothing(app: DjangoTestApp, oauth_settings, organization):
+    with requests_mock.Mocker() as m:
+        m.post(oauth_settings.OAUTH_SERVER_TOKEN_URL, json={"access_token": "token"}, status_code=201)
+        m.post(oauth_settings.OAUTH_SERVER_CLIENTS_URL, status_code=500)
+        representative = ViispRepresentativeFactory()
+        app.set_user(representative.user)
+        project = ProjectFactory(organization=representative.content_object)
+        agreement = AgreementFactory(project=project, assigner=organization, status=AgreementStatuses.ACTIVE)
+        agreement.scopes.create(scope="read", action="READ", resource="dataset-a")
+
+        form = app.get(reverse("project-clients-create", args=[project.pk])).forms["client-form"]
+        form["name"] = "Client"
+        with pytest.raises(requests.HTTPError):
+            form.submit()
+
+        assert not UseCaseClient.objects.filter(name="Client").exists()
+        assert not UseCaseClientScope.objects.exists()
+
+
 def test_client_update_without_permission(app: DjangoTestApp):
     organization = OrganizationFactory()
     user = UserFactory()
@@ -653,6 +729,117 @@ def test_client_scope_toggle(app: DjangoTestApp, oauth_settings):
         data = parse_qs(post_req.text)
         assert data.get("grant_type") == ["client_credentials"]
         assert data.get("scope") == [oauth_settings.OAUTH_CLIENTS_MANAGEMENT_SCOPE]
+
+
+def test_client_delete_without_permission(app: DjangoTestApp):
+    organization = OrganizationFactory()
+    user = UserFactory()
+    RepresentativeFactory(user=user, content_object=organization)
+    app.set_user(user)
+    project = ProjectFactory(user=user, organization=organization)
+    client = UseCaseClientFactory(use_case=project)
+    url = reverse("project-clients-delete", args=[project.pk, client.uuid])
+
+    assert app.get(url, expect_errors=True).status_code == 403
+    assert app.post(url, expect_errors=True).status_code == 403
+    assert UseCaseClient.objects.filter(pk=client.pk).exists()
+
+
+def test_client_delete_confirm_page(app: DjangoTestApp):
+    representative = ViispRepresentativeFactory()
+    app.set_user(representative.user)
+    project = ProjectFactory(organization=representative.content_object)
+    client = UseCaseClientFactory(use_case=project, name="Client to delete")
+
+    resp = app.get(reverse("project-clients-delete", args=[project.pk, client.uuid]))
+
+    assert resp.status_code == 200
+    assert "Client to delete" in resp.text
+
+
+def test_client_detail_shows_delete_button(app: DjangoTestApp):
+    representative = ViispRepresentativeFactory()
+    app.set_user(representative.user)
+    project = ProjectFactory(organization=representative.content_object)
+    client = UseCaseClientFactory(use_case=project)
+
+    resp = app.get(reverse("project-clients-detail", args=[project.pk, client.uuid]))
+
+    assert resp.status_code == 200
+    assert reverse("project-clients-delete", args=[project.pk, client.uuid]) in resp.text
+
+
+def test_client_delete(app: DjangoTestApp, oauth_settings):
+    with requests_mock.Mocker() as m:
+        mock_oauth_endpoints(m, oauth_settings)
+        representative = ViispRepresentativeFactory()
+        app.set_user(representative.user)
+        project = ProjectFactory(organization=representative.content_object)
+        client = UseCaseClientFactory(use_case=project, client_id="client-to-delete")
+        client.scopes.create(scope="read", action="READ", resource="dataset", is_active=True)
+        m.delete(f"{oauth_settings.OAUTH_SERVER_CLIENTS_URL}/client-to-delete", status_code=204)
+
+        resp = app.post(reverse("project-clients-delete", args=[project.pk, client.uuid]))
+
+        assert resp.status_code == 302
+        assert resp.location.endswith(reverse("project-clients", args=[project.pk]))
+        assert not UseCaseClient.objects.filter(pk=client.pk).exists()
+        assert not UseCaseClientScope.objects.filter(use_case_client_id=client.pk).exists()
+        delete_requests = [req for req in m.request_history if req.method == "DELETE"]
+        assert len(delete_requests) == 1
+        assert delete_requests[0].url == f"{oauth_settings.OAUTH_SERVER_CLIENTS_URL}/client-to-delete"
+        assert delete_requests[0].headers["Authorization"] == "Bearer token_to_create_clients"
+
+
+def test_client_delete_already_gone_on_oauth_server(app: DjangoTestApp, oauth_settings):
+    with requests_mock.Mocker() as m:
+        mock_oauth_endpoints(m, oauth_settings)
+        representative = ViispRepresentativeFactory()
+        app.set_user(representative.user)
+        project = ProjectFactory(organization=representative.content_object)
+        client = UseCaseClientFactory(use_case=project, client_id="client-to-delete")
+        m.delete(f"{oauth_settings.OAUTH_SERVER_CLIENTS_URL}/client-to-delete", status_code=404)
+
+        resp = app.post(reverse("project-clients-delete", args=[project.pk, client.uuid]))
+
+        assert resp.status_code == 302
+        assert not UseCaseClient.objects.filter(pk=client.pk).exists()
+
+
+def test_client_delete_oauth_error_keeps_client(app: DjangoTestApp, oauth_settings):
+    with requests_mock.Mocker() as m:
+        mock_oauth_endpoints(m, oauth_settings)
+        representative = ViispRepresentativeFactory()
+        app.set_user(representative.user)
+        project = ProjectFactory(organization=representative.content_object)
+        client = UseCaseClientFactory(use_case=project, client_id="client-to-delete")
+        client.scopes.create(scope="read", action="READ", resource="dataset", is_active=True)
+        m.delete(f"{oauth_settings.OAUTH_SERVER_CLIENTS_URL}/client-to-delete", status_code=500)
+
+        resp = app.post(reverse("project-clients-delete", args=[project.pk, client.uuid]))
+
+        assert resp.status_code == 302
+        assert resp.location.endswith(reverse("project-clients-detail", args=[project.pk, client.uuid]))
+        assert UseCaseClient.objects.filter(pk=client.pk).exists()
+        assert UseCaseClientScope.objects.filter(use_case_client=client).exists()
+
+
+def test_client_delete_connection_error_keeps_client(app: DjangoTestApp, oauth_settings):
+    with requests_mock.Mocker() as m:
+        mock_oauth_endpoints(m, oauth_settings)
+        representative = ViispRepresentativeFactory()
+        app.set_user(representative.user)
+        project = ProjectFactory(organization=representative.content_object)
+        client = UseCaseClientFactory(use_case=project, client_id="client-to-delete")
+        m.delete(
+            f"{oauth_settings.OAUTH_SERVER_CLIENTS_URL}/client-to-delete",
+            exc=requests.exceptions.ConnectionError,
+        )
+
+        resp = app.post(reverse("project-clients-delete", args=[project.pk, client.uuid]))
+
+        assert resp.status_code == 302
+        assert UseCaseClient.objects.filter(pk=client.pk).exists()
 
 
 @pytest.fixture

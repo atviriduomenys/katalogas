@@ -74,6 +74,19 @@ class OAuthClientManagement:
         response.raise_for_status()
 
     @staticmethod
+    def delete_oauth_client(client_id: ClientId) -> None:
+        response = requests.delete(
+            f"{settings.OAUTH_SERVER_CLIENTS_URL}/{client_id}",
+            headers={"Authorization": f"Bearer {OAuthClientManagement.get_management_access_token()}"},
+        )
+        if response.status_code == 404:
+            return
+        if not 200 <= response.status_code < 300:
+            raise requests.HTTPError(
+                f"Failed to delete OAuth client {client_id}: {response.status_code}", response=response
+            )
+
+    @staticmethod
     def get_management_access_token() -> AccessToken:
         response = requests.post(
             settings.OAUTH_SERVER_TOKEN_URL,

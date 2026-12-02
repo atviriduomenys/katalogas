@@ -98,6 +98,7 @@ class ProjectViewBaseMixin:
                     "project-clients-create",
                     "project-clients-update",
                     "project-clients-detail",
+                    "project-clients-delete",
                     "project-clients-scopes-create",
                     "project-clients-scopes-detail-toggle",
                 ],
@@ -761,8 +762,24 @@ class ClientCreateView(LoginRequiredMixin, ProjectViewBaseMixin, PermissionRequi
         self.object.user = self.request.user
         self.object.use_case = self.project
         self.object.save()
-        self.object.client_id, secret = OAuthClientManagement.create_oauth_client(client_name=self.object.name)
+        active_scopes: dict[str, AgreementScope] = {}
+        for agreement_scope in AgreementScope.objects.filter(
+            agreement__project_id=self.project.pk, agreement__status=AgreementStatuses.ACTIVE
+        ).order_by("resource", "action", "scope"):
+            active_scopes.setdefault(agreement_scope.scope, agreement_scope)
+
+        self.object.client_id, secret = OAuthClientManagement.create_oauth_client(
+            client_name=self.object.name, scopes=list(active_scopes)
+        )
         self.object.save(update_fields=["client_id"])
+        for agreement_scope in active_scopes.values():
+            UseCaseClientScope.objects.create(
+                resource=agreement_scope.resource,
+                action=agreement_scope.action,
+                scope=agreement_scope.scope,
+                use_case_client=self.object,
+                is_active=True,
+            )
 
         success_message = _('Klientas "{0}" sukurtas sėkmingai.').format(self.object.name)
         messages.success(self.request, success_message)
@@ -838,12 +855,54 @@ class ClientDetailView(LoginRequiredMixin, ProjectViewBaseMixin, PermissionRequi
             {
                 "client": self.client,
                 "scopes": scopes,
+                "can_manage_clients": can_manage_clients(self.request.user, self.project),
             }
         )
         context["parent_links"].update(
             {reverse("project-clients", args=[self.project.pk]): _("Klientai"), None: self.client.name}
         )
         return context
+
+
+class ClientDeleteView(LoginRequiredMixin, ProjectViewBaseMixin, PermissionRequiredMixin, TemplateView):
+    template_name = "confirm_delete.html"
+
+    project: Project
+
+    def dispatch(self, request, *args, **kwargs) -> HttpResponseBase:
+        self.client = get_object_or_404(UseCaseClient, pk=kwargs["client_id"], use_case=self.project)
+        return super().dispatch(request, *args, **kwargs)
+
+    def has_permission(self) -> bool:
+        return can_manage_clients(self.request.user, self.project)
+
+    def get_context_data(self, **kwargs) -> dict:
+        context = super().get_context_data(**kwargs)
+        context["object"] = self.client
+        context["current_title"] = _("Kliento ištrynimas")
+        context["parent_links"].update(
+            {
+                reverse("project-clients", args=[self.project.pk]): _("Klientai"),
+                reverse("project-clients-detail", args=[self.project.pk, self.client.uuid]): self.client.name,
+                None: _("Ištrynimas"),
+            }
+        )
+        return context
+
+    def post(self, request, **kwargs) -> HttpResponse:
+        name = self.client.name
+        try:
+            with transaction.atomic():
+                if self.client.client_id:
+                    OAuthClientManagement.delete_oauth_client(client_id=self.client.client_id)
+                self.client.scopes.all().delete()
+                self.client.delete()
+        except requests.RequestException as e:
+            logger.warning(f"Error deleting client with uuid {self.client.uuid}, {e}")
+            messages.error(request, _("Ištrinant klientą įvyko klaida."))
+            return redirect(reverse("project-clients-detail", args=[self.project.pk, self.client.uuid]))
+        messages.success(request, _('Klientas "{0}" ištrintas sėkmingai').format(name))
+        return redirect(reverse("project-clients", args=[self.project.pk]))
 
 
 class ClientScopeCreateView(LoginRequiredMixin, ProjectViewBaseMixin, PermissionRequiredMixin, CreateView):

@@ -35,6 +35,15 @@
             </tbody>
         </table>
     </div>
+    {% if can_manage_clients %}
+    <div class="row is-full mb-5">
+        <a href="{% url 'project-clients-delete' project.pk client.uuid %}"
+           class="button is-danger is-small"
+           id="delete_client">
+            {% translate "Ištrinti" %}
+        </a>
+    </div>
+    {% endif %}
 
     <div class="columns is-vcentered is-mobile">
     <div class="column">

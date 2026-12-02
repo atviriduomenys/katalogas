@@ -18,6 +18,7 @@ from vitrina.projects.views import (
     ClientCreateView,
     ClientListView,
     ClientUpdateView,
+    ClientDeleteView,
     ClientDetailView,
     ClientScopeCreateView,
     ClientScopeToggleView,
@@ -59,6 +60,11 @@ urlpatterns = [
         "projects/<int:pk>/client/<uuid:client_id>/",
         ClientDetailView.as_view(),
         name="project-clients-detail",
+    ),
+    path(
+        "projects/<int:pk>/client/<uuid:client_id>/delete/",
+        ClientDeleteView.as_view(),
+        name="project-clients-delete",
     ),
     path(
         "projects/<int:pk>/client/<uuid:client_id>/scopes/add/",

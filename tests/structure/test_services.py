@@ -25,6 +25,7 @@ from vitrina.structure import VersionStatus
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.models import (
     Base,
+    BaseElement,
     DatasetHeader,
     Enum,
     EnumItem,
@@ -1700,6 +1701,49 @@ def test_average_level_without_given_level(app: DjangoTestApp):
     assert _stored_average(structure.dataset) == 4
     assert _model_average("1") == 3
     assert _model_average("2") == 4
+
+
+@pytest.mark.django_db
+def test_implied_level_of_a_row_with_no_given_level_is_the_legacy_default(app: DjangoTestApp):
+    # D-085: a model, property or base with no given level has the legacy default as its implied level (5 with ref and
+    # uri, 4 with ref, else 3), over Spinta's value. A given level is not replaced.
+    manifest = (
+        "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
+        ",datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,,\n"
+        ",,,,,,prefix,dct,,,,,,,http://purl.org/dc/terms/,,,,\n"
+        "1,,,,Plain,,,,,,,,,,,,,,\n"
+        ",,,,,plain,string,,,,,,,,,,,,\n"
+        ",,,,,given,string,,,,1,,,,,,,,\n"
+        ",,,,,ref_only,ref,Country,,,,,,,,,,,\n"
+        ",,,,,ref_uri,ref,Country,,,,,,,dcat:country,,,,\n"
+        ",,,Plain,,,,plain,,,,,,,,,,\n"
+        "2,,,,Linked,,,,,,,,,,,,,,\n"
+    )
+    structure = DatasetStructureFactory(file=FilerFileFactory(file=FileField(filename="file.csv", data=manifest)))
+    structure.dataset.current_structure = structure
+    structure.dataset.save()
+    create_structure_objects(structure)
+    build_manifest(structure.dataset.metadata.first().metadata_version)
+    implied = {
+        f"{row.current.__class__.__name__}:{row.current.name}": (row.implied or {}).get("level")
+        for row in VersionElement.objects.filter(
+            element_type__in=[
+                ContentType.objects.get_for_model(ModelElement),
+                ContentType.objects.get_for_model(PropertyElement),
+                ContentType.objects.get_for_model(BaseElement),
+            ],
+            current_id__isnull=False,
+        )
+    }
+    assert implied == {
+        "ModelElement:datasets/gov/ivpk/adp/Plain": 3,
+        "ModelElement:datasets/gov/ivpk/adp/Linked": 3,
+        "PropertyElement:plain": 3,
+        "PropertyElement:given": 1,
+        "PropertyElement:ref_only": 4,
+        "PropertyElement:ref_uri": 5,
+        "BaseElement:datasets/gov/ivpk/adp/Plain": 4,
+    }
 
 
 @pytest.mark.django_db

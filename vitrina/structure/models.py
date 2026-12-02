@@ -44,6 +44,8 @@ class Prefix(models.Model):
     metadata = GenericRelation("Metadata")
     objects = models.Manager()
     metadata_version = models.ForeignKey("Version", models.SET_NULL, verbose_name=_("Versija"), null=True, blank=True)
+    # The uuid of the prefix's `PrefixElement` row in `metadata_version` (decided D-075, as `EnumItem.element_uuid`, D-072).
+    element_uuid = models.CharField(_("Elemento id"), max_length=255, blank=True, default="", db_index=True)
 
     class Meta:
         db_table = "prefix"
@@ -118,20 +120,6 @@ class Metadata(models.Model):
 
     def __str__(self):
         return self.name
-
-    @property
-    def uri_link(self):
-        link = None
-        if self.uri:
-            if "://" in self.uri:
-                link = self.uri
-            elif ":" in self.uri:
-                prefix, name = self.uri.split(":", 1)
-                if prefix := Prefix.objects.filter(
-                    Q(name=prefix, metadata__dataset=self.dataset) | Q(name=prefix, object_id=None, content_type=None)
-                ).first():
-                    link = f"{prefix.uri}{name}"
-        return link
 
     @property
     def type_repr(self):

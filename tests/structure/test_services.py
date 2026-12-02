@@ -203,11 +203,11 @@ def test_structure_prefixes(app: DjangoTestApp):
     assert list(
         prefixes.filter(
             content_type=ContentType.objects.get_for_model(structure.dataset), object_id=structure.dataset.pk
-        ).values_list("metadata__name", flat=True)
+        ).values_list("name", flat=True)
     ) == ["dcat", "dct"]
     assert list(
         prefixes.filter(content_type=ContentType.objects.get_for_model(structure), object_id=structure.pk).values_list(
-            "metadata__name", flat=True
+            "name", flat=True
         )
     ) == ["spinta"]
 
@@ -234,7 +234,7 @@ def test_structure_prefix_after_enum(app: DjangoTestApp):
     assert list(
         prefixes.filter(
             content_type=ContentType.objects.get_for_model(structure.dataset), object_id=structure.dataset.pk
-        ).values_list("metadata__name", flat=True)
+        ).values_list("name", flat=True)
     ) == ["dcat", "dct"]
 
 
@@ -562,7 +562,7 @@ def test_structure_with_existing_structure(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 3
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
 
     new_manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -578,7 +578,7 @@ def test_structure_with_existing_structure(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure, metadata_version)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 3
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
     assert VersionElement.objects.get(version=metadata_version, uuid="2").current.name == "datasets/gov/ivpk/adp2"
     assert Model.objects.get(element_uuid="3").full_name == "datasets/gov/ivpk/adp2/CountryUpdated"
     assert VersionElement.objects.get(version=metadata_version, uuid="4").current.type == "string"
@@ -1077,7 +1077,7 @@ def test_structure_with_deleted_enums(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     metadata_version = create_structure_objects(structure)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 3
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
     assert list(Enum.objects.values_list("name", flat=True)) == ["Size", "Deprecated", ""]
     assert _item_values(EnumItem.objects.filter(enum__name="Size"), "prepare") == [
         '"SMALL"',
@@ -1109,7 +1109,7 @@ def test_structure_with_deleted_enums(app: DjangoTestApp):
     )
     structure.file = FilerFileFactory(file=FileField(filename="file.csv", data=new_manifest))
     metadata_version = create_structure_objects(structure, metadata_version)
-    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 3
+    assert Metadata.objects.filter(dataset=structure.dataset, metadata_version=metadata_version).count() == 2
     assert list(Enum.objects.values_list("name", flat=True)) == ["Size", ""]
     assert _item_values(EnumItem.objects.filter(enum__name="Size"), "prepare") == [
         '"SMALL"',

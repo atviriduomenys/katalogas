@@ -1135,7 +1135,6 @@ def _create_structure_objects(structure: DatasetStructure, metadata_version: Ver
                         existing_comments=existing_structure_comments,
                     )
                     _load_prefixes(
-                        structure.dataset,
                         state.manifest.prefixes,
                         structure,
                         metadata_version,
@@ -1268,11 +1267,9 @@ def _load_datasets(state: struct.State, dataset: Dataset, metadata_version: Vers
             owner_uuid = _metadata_uuid_key(meta.id)
             index = _ProvisionalIndex(_enum_start_index(meta, metadata_version, dataset))
             _load_prefixes(
-                dataset,
                 meta.prefixes,
                 dataset,
                 metadata_version,
-                metadata_cache=metadata_cache,
                 owner_uuid=owner_uuid,
                 index=_ProvisionalIndex(header_index(metadata_version, dataset.current_structure_id)),
             )
@@ -1566,21 +1563,20 @@ def _get_manifest_datasets_to_import(
 
 
 def _load_prefixes(
-    dataset: Dataset,
     prefixes: Dict[str, struct.Prefix],
     obj: models.Model,
     metadata_version: Version,
-    metadata_cache: MetadataCache = None,
     *,
     owner_uuid: str,
     index: _ProvisionalIndex,
 ) -> None:
-    """Writes the prefixes of `obj`: the legacy rows and the `PrefixElement` rows (spec 6.2, task 32).
+    """Writes the prefixes of `obj`: the legacy rows and the `PrefixElement` rows (spec 6.2, task 32). A prefix has no
+    `Metadata` row: its legacy row is found by its element key (decided D-075).
 
     `owner_uuid` is the uuid of the dataset header the prefixes are in, or "" for the structure's (manifest) prefixes.
     """
     ct = ContentType.objects.get_for_model(obj)
-    loaded_prefixes = []
+    loaded_keys: list[str] = []
     loaded_element_uuids: set[str] = set()
 
     incoming_names = [prefix.name for prefix in prefixes.values() if not prefix.errors]
@@ -1592,9 +1588,6 @@ def _load_prefixes(
             PrefixElement.objects.filter(owner_uuid=owner_uuid, name__in=incoming_names),
             lambda prefix: prefix.name,
         )
-    local_cache: MetadataCache = (
-        metadata_cache if metadata_cache is not None else _build_metadata_cache(dataset, metadata_version)
-    )
 
     for order, meta in enumerate(prefixes.values(), 1):
         if meta.errors:
@@ -1609,19 +1602,15 @@ def _load_prefixes(
             prefix = Prefix(
                 name=meta.name, uri=meta.uri, content_type=ct, object_id=obj.pk, metadata_version=metadata_version
             )
-            prefix, metadata = _create_or_update_metadata(
-                dataset, meta, prefix, order, metadata_version=metadata_version, metadata_cache=local_cache
-            )
-            loaded_prefixes.append(prefix)
+            key = _write_legacy_element(meta, prefix, metadata_version)
+            prefix.save()
+            loaded_keys.append(key)
             # A prefix with no name has no element: the document cannot name it (spec 6.5).
             if (meta.name or "").strip():
-                loaded_element_uuids.add(
-                    _load_prefix_element(metadata_version, meta, metadata.uuid, owner_uuid, index.take())
-                )
+                loaded_element_uuids.add(_load_prefix_element(metadata_version, meta, key, owner_uuid, index.take()))
 
-    loaded_names = [prefix.name for prefix in loaded_prefixes]
     Prefix.objects.filter(content_type=ct, object_id=obj.pk, metadata_version=metadata_version).exclude(
-        name__in=loaded_names
+        element_uuid__in=loaded_keys
     ).delete()
     _remove_prefix_rows(metadata_version, owner_uuid, loaded_element_uuids)
 
@@ -2553,8 +2542,8 @@ def _changed_from(row: VersionElement) -> bool:
 
 
 def _write_legacy_element(obj_meta: struct.Metadata, obj: models.Model, metadata_version: Version) -> str:
-    """Writes the legacy `Model`, `Property`, `EnumItem`, `ParamItem` or `Base` row `obj` of the import, with no `Metadata`
-    row (spec 6.9, D-065, D-066, D-072, D-073, D-074).
+    """Writes the legacy `Model`, `Property`, `EnumItem`, `ParamItem`, `Base` or `Prefix` row `obj` of the import, with no
+    `Metadata` row (spec 6.9, D-065, D-066, D-072, D-073, D-074, D-075).
 
     The row is the one of `metadata_version` with the element key of `obj_meta` (`element_uuid`); a new row takes the key.
     Returns the element uuid.
@@ -3942,37 +3931,44 @@ def _end_marker(name):
 
 
 def _prefixes_to_tabular(obj: models.Model, separator: bool = False, version: Version | None = None) -> Generator:
-    ct = ContentType.objects.get_for_model(obj)
-    prefix_filter = {"content_type": ct, "object_id": obj.pk}
-    metadata_queryset = Metadata.objects.all()
+    """The prefixes of `obj` in `version`, from `PrefixElement` (spec 6.2, 6.5, D-075).
 
-    if version is not None:
-        prefix_filter["metadata_version"] = version
-        metadata_queryset = metadata_queryset.filter(metadata_version=version)
+    A dataset's prefixes are owned by its header row of the version (none, when it has no header row). A structure's are
+    owned by "" (the manifest). The version is the latest one when none is given (D-070).
+    """
+    if isinstance(obj, Dataset):
+        version = version or obj.latest_version()
+        header_row = _dataset_header_row(obj, version)
+        if header_row is None:
+            return
+        owner_uuid = header_row.uuid
+    else:
+        version = version or obj.dataset.latest_version()
+        owner_uuid = ""
+    if version is None:
+        return
 
-    prefixes = (
-        Prefix.objects.filter(**prefix_filter)
-        .prefetch_related(Prefetch("metadata", queryset=metadata_queryset.order_by("order")))
-        .order_by("metadata__order")
-    )
+    # A prefix without a name is left out, as the manifest does (spec 6.5).
+    rows = [
+        row
+        for row in _current_rows(version, PrefixElement, PrefixElement.objects.filter(owner_uuid=owner_uuid))
+        if (row.current.name or "").strip()
+    ]
+    for position, row in enumerate(rows):
+        element = row.current
+        yield to_row(
+            DATASET,
+            {
+                "id": row.uuid,
+                "type": "prefix" if position == 0 else "",
+                "ref": element.name,
+                "uri": element.uri,
+                "title": _element_text(element, "title"),
+                "description": _element_text(element, "description"),
+            },
+        )
 
-    first = True
-    for prefix in prefixes:
-        if meta := prefix.metadata.first():
-            yield to_row(
-                DATASET,
-                {
-                    "id": meta.uuid,
-                    "type": "prefix" if first else "",
-                    "ref": meta.name,
-                    "uri": meta.uri,
-                    "title": meta.title,
-                    "description": meta.description,
-                },
-            )
-            first = False
-
-    if separator and prefixes:
+    if separator and rows:
         yield to_row(DATASET, {})
 
 

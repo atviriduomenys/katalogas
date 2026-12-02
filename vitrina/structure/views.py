@@ -1635,6 +1635,16 @@ def _legacy_object(version: _Version, model_cls: type, element_uuid: str):
     return model_cls.objects.filter(metadata_version=version, element_uuid=element_uuid).first()
 
 
+def _legacy_reference(version: _Version, model_cls: type, element_uuid: str):
+    """The legacy row a reference FK points to (a base model, a key property, a ref model): the row of `version`, else the
+    dataset's row with the same key, as a copy has none (D-008, D-044). None when the dataset has no such row.
+    """
+    row = _legacy_object(version, model_cls, element_uuid)
+    if row is None:
+        row = model_cls.objects.filter(metadata_version__dataset=version.dataset, element_uuid=element_uuid).last()
+    return row
+
+
 # The element access text of a row, on the access scale (`services._get_access`).
 _ACCESS_CODES = {
     "private": structure_access.PRIVATE,
@@ -2160,9 +2170,13 @@ class ModelCreateView(PermissionRequiredMixin, FormView):
             element_uuid=element_uuid,
         )
 
-        if base_model := form.cleaned_data.get("base"):
+        if base_row := form.cleaned_data.get("base"):
             base_uuid = str(uuid.uuid4())
-            base = Base.objects.create(model=base_model, metadata_version=self.metadata_version, element_uuid=base_uuid)
+            base = Base.objects.create(
+                model=_legacy_reference(self.metadata_version, Model, base_row.uuid),
+                metadata_version=self.metadata_version,
+                element_uuid=base_uuid,
+            )
             model.base = base
             model.save()
 
@@ -2173,7 +2187,7 @@ class ModelCreateView(PermissionRequiredMixin, FormView):
                 element_uuid,
                 base_uuid,
                 base_element_values(
-                    name=str(base_model),
+                    name=base_row.name,
                     ref=base_ref_names,
                     level_given=form.cleaned_data.get("base_level"),
                 ),
@@ -2181,13 +2195,14 @@ class ModelCreateView(PermissionRequiredMixin, FormView):
 
             if base_ref:
                 for i, ref_prop in enumerate(base_ref, start=1):
-                    PropertyList.objects.create(
-                        content_type=ContentType.objects.get_for_model(Base),
-                        object_id=base.pk,
-                        property=ref_prop,
-                        order=i,
-                        metadata_version=self.metadata_version,
-                    )
+                    if legacy_prop := _legacy_reference(self.metadata_version, Property, ref_prop.uuid):
+                        PropertyList.objects.create(
+                            content_type=ContentType.objects.get_for_model(Base),
+                            object_id=base.pk,
+                            property=legacy_prop,
+                            order=i,
+                            metadata_version=self.metadata_version,
+                        )
 
         self.dataset.update_level()
 
@@ -2306,20 +2321,22 @@ class ModelUpdateView(_LoadsElementMixin, DatasetBreadcrumbsMixin, PermissionReq
             model.property_list.all().delete()
             if model_ref:
                 for i, ref_prop in enumerate(model_ref, start=1):
-                    PropertyList.objects.create(
-                        content_type=ContentType.objects.get_for_model(Model),
-                        object_id=model.pk,
-                        property=ref_prop,
-                        order=i,
-                        metadata_version=self.metadata_version,
-                    )
+                    if legacy_prop := _legacy_reference(self.metadata_version, Property, ref_prop.uuid):
+                        PropertyList.objects.create(
+                            content_type=ContentType.objects.get_for_model(Model),
+                            object_id=model.pk,
+                            property=legacy_prop,
+                            order=i,
+                            metadata_version=self.metadata_version,
+                        )
 
         base_uuid = None
-        if base_model := form.cleaned_data.get("base"):
+        if base_row := form.cleaned_data.get("base"):
             base_ref = form.cleaned_data.get("base_ref")
             base_ref_names = ", ".join(prop.name for prop in base_ref) if base_ref else ""
             if model is not None:
-                if model.base and model.base.model == base_model:
+                current_base = base_element(self.metadata_version, self.model_obj.uuid)
+                if model.base and current_base is not None and current_base.name == base_row.name:
                     base = model.base
                 else:
                     if model.base:
@@ -2327,7 +2344,9 @@ class ModelUpdateView(_LoadsElementMixin, DatasetBreadcrumbsMixin, PermissionReq
 
                     base_uuid = str(uuid.uuid4())
                     base = Base.objects.create(
-                        model=base_model, metadata_version=self.metadata_version, element_uuid=base_uuid
+                        model=_legacy_reference(self.metadata_version, Model, base_row.uuid),
+                        metadata_version=self.metadata_version,
+                        element_uuid=base_uuid,
                     )
                     model.base = base
                     model.save()
@@ -2335,19 +2354,20 @@ class ModelUpdateView(_LoadsElementMixin, DatasetBreadcrumbsMixin, PermissionReq
                 base.property_list.all().delete()
                 if base_ref:
                     for i, ref_prop in enumerate(base_ref, start=1):
-                        PropertyList.objects.create(
-                            content_type=ContentType.objects.get_for_model(Base),
-                            object_id=base.pk,
-                            property=ref_prop,
-                            order=i,
-                            metadata_version=self.metadata_version,
-                        )
+                        if legacy_prop := _legacy_reference(self.metadata_version, Property, ref_prop.uuid):
+                            PropertyList.objects.create(
+                                content_type=ContentType.objects.get_for_model(Base),
+                                object_id=base.pk,
+                                property=legacy_prop,
+                                order=i,
+                                metadata_version=self.metadata_version,
+                            )
             write_model_base(
                 self.metadata_version,
                 self.model_obj.uuid,
                 base_uuid,
                 base_element_values(
-                    name=str(base_model),
+                    name=base_row.name,
                     ref=base_ref_names,
                     level_given=form.cleaned_data.get("base_level"),
                 ),
@@ -2365,16 +2385,20 @@ class ModelUpdateView(_LoadsElementMixin, DatasetBreadcrumbsMixin, PermissionReq
 
         # The reset rule compares with the element row, for every row (D-044, D-066).
         element = self.model_obj.element
-        base_row = base_element(self.metadata_version, self.model_obj.uuid)
+        old_base = base_element(self.metadata_version, self.model_obj.uuid)
         old = SimpleNamespace(
             name=element.name,
             ref=element.ref,
             level_given=element.level_given,
             status=Status.objects.filter(codename=element.status).first(),
-            object=SimpleNamespace(base=base_row),
+            base=old_base.name if old_base else None,
         )
         new = SimpleNamespace(
-            name=values["name"], ref=ref_text, level_given=values.get("level"), status=values["status"]
+            name=values["name"],
+            ref=ref_text,
+            level_given=values.get("level"),
+            status=values["status"],
+            base=base_row.name if base_row else None,
         )
         if self.should_reset_to_default_status(old, new, form):
             values["status"] = Status.objects.filter(is_default=True).first()
@@ -2435,7 +2459,7 @@ class ModelUpdateView(_LoadsElementMixin, DatasetBreadcrumbsMixin, PermissionReq
         """Reset status to default if metadata changed but status wasn't explicitly updated."""
         metadata_changed = (
             old_object.name != new_object.name
-            or old_object.object.base != form.cleaned_data.get("base")
+            or old_object.base != new_object.base
             or none_to_string(old_object.ref) != none_to_string(new_object.ref)
             or old_object.level_given != new_object.level_given
         )
@@ -2486,20 +2510,21 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, FormV
         if form.cleaned_data.get("type") == "ref":
             ref = form.cleaned_data.get("ref")
             ref_props = form.cleaned_data.get("ref_props")
-            if ref and ref.full_name:
-                values["ref"] = ref.full_name
+            if ref and ref.name:
+                values["ref"] = ref.name
                 if prop is not None:
-                    prop.ref_model = ref
+                    prop.ref_model = _legacy_reference(self.metadata_version, Model, ref.uuid)
                     prop.save()
                     if ref_props:
                         for i, ref_prop in enumerate(ref_props, start=1):
-                            PropertyList.objects.create(
-                                content_type=ContentType.objects.get_for_model(Property),
-                                object_id=prop.pk,
-                                property=ref_prop,
-                                order=i,
-                                metadata_version=self.metadata_version,
-                            )
+                            if legacy_prop := _legacy_reference(self.metadata_version, Property, ref_prop.uuid):
+                                PropertyList.objects.create(
+                                    content_type=ContentType.objects.get_for_model(Property),
+                                    object_id=prop.pk,
+                                    property=legacy_prop,
+                                    order=i,
+                                    metadata_version=self.metadata_version,
+                                )
                 ref_props_text = _ref_prop_names(ref_props)
         else:
             values["ref"] = form.cleaned_data.get("ref_others")
@@ -2597,20 +2622,21 @@ class PropertyUpdateView(_LoadsElementMixin, DatasetBreadcrumbsMixin, Permission
         if form.cleaned_data.get("type") == "ref":
             ref = form.cleaned_data.get("ref")
             ref_props = form.cleaned_data.get("ref_props")
-            if ref and ref.full_name:
-                values["ref"] = ref.full_name
+            if ref and ref.name:
+                values["ref"] = ref.name
                 if prop is not None:
-                    prop.ref_model = ref
+                    prop.ref_model = _legacy_reference(self.metadata_version, Model, ref.uuid)
                     prop.property_list.all().delete()
                     if ref_props:
                         for i, ref_prop in enumerate(ref_props, start=1):
-                            PropertyList.objects.create(
-                                content_type=ContentType.objects.get_for_model(Property),
-                                object_id=prop.pk,
-                                property=ref_prop,
-                                order=i,
-                                metadata_version=self.metadata_version,
-                            )
+                            if legacy_prop := _legacy_reference(self.metadata_version, Property, ref_prop.uuid):
+                                PropertyList.objects.create(
+                                    content_type=ContentType.objects.get_for_model(Property),
+                                    object_id=prop.pk,
+                                    property=legacy_prop,
+                                    order=i,
+                                    metadata_version=self.metadata_version,
+                                )
                 ref_props_text = _ref_prop_names(ref_props)
         else:
             values["ref"] = form.cleaned_data.get("ref_others")

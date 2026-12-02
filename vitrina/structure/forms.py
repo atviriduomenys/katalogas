@@ -7,7 +7,7 @@ from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Field, Submit, HTML
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError
-from django.db.models import Case, When, Q, Count
+from django.db.models import Case, When, Q
 from django.forms.models import ModelChoiceIterator
 from django.utils import timezone
 from django.utils.functional import lazy
@@ -41,8 +41,10 @@ from vitrina.structure.element_reads import (
     prefix_is_known,
     property_elements,
     scope_element,
+    version_property_elements,
     visibility_level,
 )
+from vitrina.structure.element_rows import translated
 from vitrina.structure.helpers import is_time_unit, is_si_unit
 from vitrina.structure.release_checks import minimum_number, release_problems
 from vitrina.structure.services import (
@@ -503,8 +505,9 @@ BASE_LEVEL_CHOICES = (
 class OrderedModelMultipleChoiceField(forms.ModelMultipleChoiceField):
     def clean(self, value):
         qs = super(OrderedModelMultipleChoiceField, self).clean(value)
-        preserved = Case(*[When(pk=pk, then=pos) for pos, pk in enumerate(value)])
-        return qs.filter(pk__in=value).order_by(preserved)
+        key = self.to_field_name or "pk"
+        preserved = Case(*[When(**{key: v}, then=pos) for pos, v in enumerate(value)])
+        return qs.filter(**{"%s__in" % key: value}).order_by(preserved)
 
 
 class OrderMixin:
@@ -520,7 +523,7 @@ class OrderMixin:
         selected_choices = {c for c in selected_choices if c not in self.choices.field.empty_values}
         field_name = self.choices.field.to_field_name or "pk"
 
-        preserved = Case(*[When(pk=pk, then=pos) for pos, pk in enumerate(value)])
+        preserved = Case(*[When(**{field_name: pk}, then=pos) for pos, pk in enumerate(value)])
         query = Q(**{"%s__in" % field_name: selected_choices})
         for obj in self.choices.queryset.filter(query).order_by(preserved):
             option_value = self.choices.choice(obj)[0]
@@ -536,12 +539,18 @@ class OrderMixin:
 
 
 class ElementSearchMixin:
-    """The search of a choice widget: the name and the title of each choice's element row (D-065), not its `Metadata` row."""
+    """A choice widget over element rows (D-084): the search, the labels and the value (the element uuid) read them."""
 
     element_type: type[models.Model]
 
     def get_search_fields(self):
         return []
+
+    def label_from_instance(self, obj):
+        return obj.name.split("/")[-1]
+
+    def result_from_instance(self, obj, request):
+        return {"id": obj.uuid, "text": self.label_from_instance(obj)}
 
     def filter_queryset(self, request, term, queryset=None, **dependent_fields):
         if queryset is None:
@@ -551,32 +560,31 @@ class ElementSearchMixin:
 
 
 class RefWidget(ElementSearchMixin, OrderMixin, ModelSelect2MultipleWidget):
-    model = Property
+    model = PropertyElement
     element_type = PropertyElement
-    dependent_fields = {"model_id": "model__pk"}
+    dependent_fields = {"model_id": "model_uuid"}
 
 
 class BaseWidget(ElementSearchMixin, ModelSelect2Widget):
-    model = Model
+    model = ModelElement
     element_type = ModelElement
 
     def label_from_instance(self, obj):
-        if obj.title:
-            return f"{obj.name} - {obj.title}"
-        else:
-            return obj.name
+        title = translated(obj, "title")
+        name = super().label_from_instance(obj)
+        return f"{name} - {title}" if title else name
 
 
 class BaseRefWidget(ElementSearchMixin, OrderMixin, ModelSelect2MultipleWidget):
-    model = Property
+    model = PropertyElement
     element_type = PropertyElement
-    dependent_fields = {"base": "model"}
+    dependent_fields = {"base": "model_uuid"}
 
 
 class RefPropsWidget(ElementSearchMixin, OrderMixin, ModelSelect2MultipleWidget):
-    model = Property
+    model = PropertyElement
     element_type = PropertyElement
-    dependent_fields = {"ref": "model"}
+    dependent_fields = {"ref": "model_uuid"}
 
 
 def _check_prepare_ast(ast, model_props, bind=False):
@@ -678,7 +686,8 @@ class ModelCreateForm(forms.Form):
     base = forms.ModelChoiceField(
         label=_("Modelio bazė"),
         required=False,
-        queryset=Model.objects.all(),
+        queryset=ModelElement.objects.none(),
+        to_field_name="uuid",
         widget=BaseWidget(attrs={"data-width": "100%", "data-minimum-input-length": 0}),
         help_text=_(
             "Modelio bazė naudojama objekto identifikatoriams susieti, "
@@ -689,7 +698,8 @@ class ModelCreateForm(forms.Form):
         label=_("Pirminis raktas"),
         required=False,
         widget=BaseRefWidget(attrs={"data-width": "100%", "data-minimum-input-length": 0}),
-        queryset=Property.objects.all(),
+        queryset=PropertyElement.objects.none(),
+        to_field_name="uuid",
         help_text=_(
             "model.property reikšmė, kurios pagalba model objektai siejami su base objektais. "
             "Jei susiejimas pagal vieną model.property yra neįmanomas, galima nurodyti kelis model.property pavadinimus, "
@@ -740,6 +750,8 @@ class ModelCreateForm(forms.Form):
         self.metadata_version = metadata_version
         self.model_uuid = model_uuid
         self.model_row = element_child(metadata_version, ModelElement, model_uuid) if model_uuid else None
+        self.fields["base"].queryset = model_elements(metadata_version)
+        self.fields["base_ref"].queryset = version_property_elements(metadata_version)
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "model-form"
@@ -873,7 +885,8 @@ class ModelUpdateForm(ModelCreateForm):
         label=_("Pirminis raktas"),
         required=False,
         widget=RefWidget(attrs={"data-width": "100%", "data-minimum-input-length": 0}),
-        queryset=Property.objects.all(),
+        queryset=PropertyElement.objects.none(),
+        to_field_name="uuid",
     )
 
     def __init__(
@@ -887,6 +900,7 @@ class ModelUpdateForm(ModelCreateForm):
     ):
         super().__init__(user, dataset, metadata_version, *args, **kwargs)
         self.user = user
+        self.fields["ref"].queryset = version_property_elements(metadata_version)
         self.helper.layout = Layout(
             Field("name"),
             Field("ref"),
@@ -939,12 +953,15 @@ class ModelUpdateForm(ModelCreateForm):
         # Deferred to 35-1-10: the key lists, the flags and the distribution have no element column (spec 6.9).
         model = legacy
         if model is not None:
-            self.initial["ref"] = model.property_list.order_by("order").values_list("property", flat=True)
+            self.initial["ref"] = model.property_list.order_by("order").values_list("property__element_uuid", flat=True)
             self.initial["is_parameterized"] = model.is_parameterized
             self.initial["distribution"] = model.distribution_id
             if model.base:
-                self.initial["base"] = model.base.model
-                self.initial["base_ref"] = model.base.property_list.order_by("order").values_list("property", flat=True)
+                if model.base.model is not None:
+                    self.initial["base"] = model.base.model.element_uuid
+                self.initial["base_ref"] = model.base.property_list.order_by("order").values_list(
+                    "property__element_uuid", flat=True
+                )
 
 
 PROPERTY_LEVEL_CHOICES = (
@@ -994,42 +1011,8 @@ PROPERTY_LEVEL_CHOICES = (
 )
 
 
-class PropertyRefWidget(ElementSearchMixin, ModelSelect2Widget):
-    model = Model
-    element_type = ModelElement
-    dependent_fields = {"dataset_id": "dataset__pk"}
-
-    def label_from_instance(self, obj):
-        if obj.title:
-            return f"{obj.name} - {obj.title}"
-        else:
-            return obj.name
-
-    def filter_queryset(self, request, term, queryset=None, **dependent_fields):
-        dataset_id = None
-        if "dataset__pk" in dependent_fields:
-            dataset_id = dependent_fields.pop("dataset__pk")
-        queryset = super().filter_queryset(request, term, queryset, **dependent_fields)
-
-        top_models = (
-            queryset.annotate(count=Count("ref_model_properties")).order_by("-count")[:5].values_list("pk", flat=True)
-        )
-        dataset_models = []
-        if dataset_id:
-            dataset_models = (
-                queryset.filter(dataset__pk=dataset_id).exclude(pk__in=top_models).values_list("pk", flat=True)
-            )
-        if top_models or dataset_models:
-            ids = []
-            ids.extend(top_models)
-            ids.extend(dataset_models)
-            preserved = Case(*[When(pk=pk, then=pos) for pos, pk in enumerate(ids)])
-
-            if term:
-                queryset = queryset.order_by(preserved)
-            else:
-                queryset = queryset.filter(pk__in=ids).order_by(preserved)
-        return queryset
+class PropertyRefWidget(BaseWidget):
+    """The model a property refers to: the models of the version, searched and labelled as a base."""
 
 
 TYPES = (
@@ -1083,7 +1066,8 @@ class PropertyForm(forms.Form):
         label=_("Ryšys"),
         required=False,
         widget=PropertyRefWidget(attrs={"data-width": "100%", "data-minimum-input-length": 0}),
-        queryset=Model.objects.all(),
+        queryset=ModelElement.objects.none(),
+        to_field_name="uuid",
         help_text=_(
             "Priklauso nuo property.type, nurodo matavimo vienetus, laiko ar vietos tikslumą, "
             "klasifikatorių arba ryšį su kitais modeliais."
@@ -1175,7 +1159,8 @@ class PropertyForm(forms.Form):
         label=_("Ryšio raktai"),
         required=False,
         widget=RefPropsWidget(attrs={"data-width": "100%", "data-minimum-input-length": 0, "style": "width: 100%"}),
-        queryset=Property.objects.all(),
+        queryset=PropertyElement.objects.none(),
+        to_field_name="uuid",
         help_text=_("Savybės iš susieto modelio, kurios naudojamos kaip ryšio raktas."),
     )
 
@@ -1195,6 +1180,8 @@ class PropertyForm(forms.Form):
         self.model_uuid = model_uuid
         self.model_row = element_child(metadata_version, ModelElement, model_uuid)
         self.prop_row = element_child(metadata_version, PropertyElement, property_uuid) if property_uuid else None
+        self.fields["ref"].queryset = model_elements(metadata_version)
+        self.fields["ref_props"].queryset = version_property_elements(metadata_version)
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "property-form"
@@ -1256,8 +1243,10 @@ class PropertyForm(forms.Form):
             self.initial["ref"] = None
         if legacy is not None:
             if legacy.ref_model:
-                self.initial["ref"] = legacy.ref_model
-                self.initial["ref_props"] = legacy.property_list.order_by("order").values_list("property", flat=True)
+                self.initial["ref"] = legacy.ref_model.element_uuid
+                self.initial["ref_props"] = legacy.property_list.order_by("order").values_list(
+                    "property__element_uuid", flat=True
+                )
                 self.initial["ref_others"] = None
             if legacy not in legacy.model.get_props_excluding_base():
                 self.fields["name"].widget.attrs["readonly"] = True

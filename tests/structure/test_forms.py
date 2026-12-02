@@ -742,6 +742,8 @@ class TestChoiceFieldsTakeTheElementUuid:
             "type": "ref",
             "ref": place,
             "ref_props": [code],
+            "level": "None",
+            "visibility": "None",
         }
         legacy_pk = Model.objects.get(metadata_version=version, element_uuid=place).pk
 

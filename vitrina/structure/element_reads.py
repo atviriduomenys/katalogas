@@ -10,7 +10,7 @@ from collections.abc import Iterable
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 
 from vitrina.structure.models import (
     BaseElement,
@@ -331,21 +331,11 @@ def version_levels(version: Version) -> list[int]:
 
 
 def key_search(queryset: models.QuerySet, term: str, element_type: type[models.Model]) -> models.QuerySet:
-    """The rows of `queryset` (legacy models or properties) whose element row (found by the key, D-065) has a name or a
-    title that contains each word of `term`.
-    """
+    """The element rows of `queryset` whose name or title contains each word of `term`."""
     translation = element_type._parler_meta.root_model
-    key_rows = VersionElement.objects.filter(
-        version_id=OuterRef("metadata_version_id"),
-        uuid=OuterRef("element_uuid"),
-        element_type=ContentType.objects.get_for_model(element_type),
-        current_id__isnull=False,
-    )
     for word in term.split():
         titled = translation.objects.filter(title__icontains=word).values("master_id")
-        queryset = queryset.filter(
-            Exists(key_rows.filter(name__icontains=word)) | Exists(key_rows.filter(current_id__in=titled))
-        )
+        queryset = queryset.filter(Q(name__icontains=word) | Q(pk__in=titled))
     return queryset
 
 

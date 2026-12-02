@@ -53,7 +53,7 @@ from vitrina.structure.element_reads import (
     version_property_elements,
 )
 from vitrina.structure.element_rows import translated
-from vitrina.structure.models import Metadata, ModelElement, PropertyElement, Version
+from vitrina.structure.models import ModelElement, PropertyElement, Version
 from vitrina.users.models import User
 from vitrina.datasets.tasks import update_applicable_legislation_description
 from vitrina.uapi.models import Agent
@@ -286,6 +286,7 @@ class Dataset(Resource):
     uuid = models.UUIDField(unique=True, default=uuid4, editable=False)
     internal_id = models.CharField(max_length=255, blank=True, null=True)
     name = models.CharField(max_length=400, blank=True, default="")  # the catalogue name (D-064)
+    average_level = models.IntegerField(null=True, blank=True)  # the maturity, averaged by update_level (D-081)
 
     download_count = models.PositiveIntegerField(default=0)
 
@@ -1233,16 +1234,15 @@ class Dataset(Resource):
     def update_level(self):
         from vitrina.structure.element_reads import version_levels
 
-        if metadata := self.metadata.first():
-            version = self.latest_version()
-            levels = version_levels(version) if version else []
+        version = self.latest_version()
+        levels = version_levels(version) if version else []
 
-            if levels:
-                from vitrina.search.indexing import index_dataset_level
+        if levels:
+            from vitrina.search.indexing import index_dataset_level
 
-                metadata.average_level = round(sum(levels) / len(levels))
-                metadata.save()
-                index_dataset_level(self.pk, metadata.average_level)
+            average_level = round(sum(levels) / len(levels))
+            Dataset.objects.filter(pk=self.pk).update(average_level=average_level)
+            index_dataset_level(self.pk, average_level)
 
     def get_creators(self):
         return list(
@@ -1260,20 +1260,8 @@ class Dataset(Resource):
         paths = {category.root_path() for category in self.category.all()}
         return next((icon for path, icon in root_icons if path in paths), None)
 
-    def _get_first_metadata(self) -> Metadata | None:
-        prefetched = getattr(self, "_prefetched_objects_cache", {})
-        if "metadata" in prefetched:
-            if not hasattr(self, "_cached_first_metadata"):
-                metadata_list = list(self.metadata.all())
-                self._cached_first_metadata = metadata_list[0] if metadata_list else None
-            return self._cached_first_metadata
-        else:
-            return self.metadata.first()
-
     def get_level(self) -> int | None:
-        if metadata := self._get_first_metadata():
-            return metadata.average_level
-        return None
+        return self.average_level
 
     @property
     def identifier(self) -> str | None:

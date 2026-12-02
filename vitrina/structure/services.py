@@ -673,7 +673,7 @@ def record_implied(version: Version, implied: Mapping[int, Mapping[str, Any]]) -
     `implied` maps each element index of the Manifest document to its implied values (spec 6.5). A row with no index,
     and a deleted row, gets null. Only the rows whose value differs are written. Then `change`, `kind` and `origin` of
     each row with a `previous` and a `current` are computed again against the parent's rows, with the implied part
-    (spec 6.3, 6.5, 6.7).
+    (spec 6.3, 6.5, 6.7). Then the dataset's maturity is averaged again, with the implied levels (spec 5.9).
     """
     rows = list(VersionElement.objects.filter(version=version).prefetch_related("current", "previous"))
     header_type = ContentType.objects.get_for_model(DatasetHeader)
@@ -707,6 +707,7 @@ def record_implied(version: Version, implied: Mapping[int, Mapping[str, Any]]) -
         if (row.change, row.kind, row.origin_id) != before:
             changed.append(row)
     VersionElement.objects.bulk_update(changed, ["change", "kind", "origin"])
+    version.dataset.update_level()
 
 
 def _mark_changed(version: Version) -> None:

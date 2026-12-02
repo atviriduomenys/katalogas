@@ -2480,13 +2480,13 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
             if ref_model_base := model.ref_model_base.all():
                 for item in ref_model_base:
                     if metadata := item.metadata.first():
-                        metadata.name = str(model)
+                        metadata.name = self.object.name
                         metadata.save()
 
             if ref_model_properties := model.ref_model_properties.all():
                 for item in ref_model_properties:
                     if metadata := item.metadata.first():
-                        metadata.ref = str(model)
+                        metadata.ref = self.object.name
                         metadata.save()
 
         if model is not None:

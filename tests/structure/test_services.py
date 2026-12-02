@@ -388,8 +388,8 @@ def test_structure_with_property_ref(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    country = Model.objects.filter(metadata__uuid="1").first()
-    continent = Model.objects.filter(metadata__uuid="2").first()
+    country = Model.objects.filter(element_uuid="1").first()
+    continent = Model.objects.filter(element_uuid="2").first()
     props = Property.objects.filter(model=country)
     assert props.count() == 3
     assert props.filter(ref_model__isnull=False).count() == 1
@@ -445,8 +445,8 @@ def test_structure_with_property_ref_two_manifests(app: DjangoTestApp):
     structure_with_ref.dataset.save()
     create_structure_objects(structure_with_ref)
 
-    county = Model.objects.filter(metadata__uuid="1").first()
-    municipality = Model.objects.filter(metadata__uuid="2").first()
+    county = Model.objects.filter(element_uuid="1").first()
+    municipality = Model.objects.filter(element_uuid="2").first()
 
     props = Property.objects.filter(model=municipality)
     assert props.count() == 6
@@ -470,7 +470,7 @@ def test_structure_with_model_ref(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    country = Model.objects.filter(metadata__uuid="1").first()
+    country = Model.objects.filter(element_uuid="1").first()
     assert list(
         PropertyList.objects.filter(
             content_type=ContentType.objects.get_for_model(country), object_id=country.pk
@@ -504,7 +504,7 @@ def test_structure_with_denorm_prop(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    city = Model.objects.filter(metadata__uuid="3").first()
+    city = Model.objects.filter(element_uuid="3").first()
     props = Property.objects.filter(model=city)
     assert props.count() == 6
     assert props.filter(given=True).count() == 5
@@ -563,9 +563,9 @@ def test_structure_with_existing_structure(app: DjangoTestApp):
     assert Metadata.objects.filter(uuid="6").count() == 0
     assert Metadata.objects.filter(uuid="7").count() == 0
     assert Metadata.objects.filter(uuid="8").count() == 0
-    assert Model.objects.filter(metadata__uuid="7").count() == 0
-    assert Property.objects.filter(metadata__uuid="6").count() == 0
-    assert Property.objects.filter(metadata__uuid="8").count() == 0
+    assert Model.objects.filter(element_uuid="7").count() == 0
+    assert Property.objects.filter(element_uuid="6").count() == 0
+    assert Property.objects.filter(element_uuid="8").count() == 0
 
 
 @pytest.mark.django_db
@@ -636,8 +636,8 @@ def test_structure_with_resource_and_existing_distribution(app: DjangoTestApp):
     create_structure_objects(structure, metadata_version)
 
     assert Metadata.objects.get(uuid="1").object == distribution
-    assert Model.objects.get(metadata__uuid="2").distribution == distribution
-    assert Model.objects.get(metadata__uuid="5").distribution == distribution
+    assert Model.objects.get(element_uuid="2").distribution == distribution
+    assert Model.objects.get(element_uuid="5").distribution == distribution
     assert structure.dataset.status == Dataset.HAS_DATA
 
 
@@ -672,8 +672,8 @@ def test_structure_with_resource_and_existing_distribution_without_title(app: Dj
     distribution.refresh_from_db()
     distribution.set_current_language("lt")
     assert Metadata.objects.get(uuid="1").object == distribution
-    assert Model.objects.get(metadata__uuid="2").distribution == distribution
-    assert Model.objects.get(metadata__uuid="5").distribution == distribution
+    assert Model.objects.get(element_uuid="2").distribution == distribution
+    assert Model.objects.get(element_uuid="5").distribution == distribution
     assert structure.dataset.status == Dataset.HAS_DATA
     assert distribution.title == "resource"
 
@@ -701,8 +701,8 @@ def test_structure_with_resource_and_without_distribution(app: DjangoTestApp):
     distribution = DatasetDistribution.objects.first()
     assert distribution.metadata.count() == 1
     assert distribution.metadata.first().source == "http://www.example.com"
-    assert Model.objects.get(metadata__uuid="2").distribution == distribution
-    assert Model.objects.get(metadata__uuid="5").distribution == distribution
+    assert Model.objects.get(element_uuid="2").distribution == distribution
+    assert Model.objects.get(element_uuid="5").distribution == distribution
     assert structure.dataset.status == Dataset.HAS_DATA
 
 
@@ -732,8 +732,8 @@ def test_structure_without_resource_and_existing_distribution(app: DjangoTestApp
     create_structure_objects(structure, metadata_version)
 
     assert DatasetDistribution.objects.count() == 1
-    assert Model.objects.get(metadata__uuid="1").distribution is None
-    assert Model.objects.get(metadata__uuid="2").distribution is None
+    assert Model.objects.get(element_uuid="1").distribution is None
+    assert Model.objects.get(element_uuid="2").distribution is None
     assert structure.dataset.status == Dataset.HAS_DATA
 
 
@@ -766,8 +766,8 @@ def test_structure_without_resource_and_existing_distribution_without_title(app:
     distribution.refresh_from_db()
     distribution.set_current_language("lt")
     assert DatasetDistribution.objects.count() == 1
-    assert Model.objects.get(metadata__uuid="1").distribution is None
-    assert Model.objects.get(metadata__uuid="2").distribution is None
+    assert Model.objects.get(element_uuid="1").distribution is None
+    assert Model.objects.get(element_uuid="2").distribution is None
     assert structure.dataset.status == Dataset.HAS_DATA
     assert distribution.title == "adp"
 
@@ -798,8 +798,8 @@ def test_structure_without_resource_and_existing_distribution_without_ns(app: Dj
     create_structure_objects(structure, metadata_version)
 
     assert DatasetDistribution.objects.count() == 1
-    assert Model.objects.get(metadata__uuid="1").distribution is None
-    assert Model.objects.get(metadata__uuid="2").distribution is None
+    assert Model.objects.get(element_uuid="1").distribution is None
+    assert Model.objects.get(element_uuid="2").distribution is None
     assert structure.dataset.status == Dataset.HAS_DATA
 
 
@@ -853,7 +853,7 @@ def test_structure_with_enums(app: DjangoTestApp):
     assert dataset_enum[0].name == "Size"
     assert list(dataset_enum[0].enumitem_set.values_list("metadata__prepare", flat=True)) == ["SMALL", "MEDIUM", "BIG"]
 
-    prop = Property.objects.get(metadata__uuid="8")
+    prop = Property.objects.get(element_uuid="8")
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     assert prop_enum.count() == 1
     assert prop_enum[0].name == ""
@@ -876,7 +876,7 @@ def test_structure_with_enum_and_null_value(app: DjangoTestApp):
     structure.dataset.save()
     create_structure_objects(structure)
 
-    prop = Property.objects.get(metadata__uuid="1")
+    prop = Property.objects.get(element_uuid="1")
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     assert prop_enum.count() == 1
     assert prop_enum[0].name == ""
@@ -901,7 +901,7 @@ def test_structure_with_two_enums_with_different_source_same_prepare_create_two_
     structure.dataset.save()
     create_structure_objects(structure)
 
-    prop = Property.objects.get(metadata__uuid="8")
+    prop = Property.objects.get(element_uuid="8")
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     assert prop_enum.count() == 1
     assert prop_enum[0].name == ""
@@ -925,7 +925,7 @@ def test_structure_with_enum_without_prepare_value_adds_comment_about_error(app:
     structure.dataset.save()
     create_structure_objects(structure)
 
-    prop = Property.objects.get(metadata__uuid="1")
+    prop = Property.objects.get(element_uuid="1")
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     assert prop_enum.count() == 1
     assert prop_enum[0].name == ""
@@ -951,7 +951,7 @@ def test_structure_with_property_enum_ref_value_adds_comment_about_error(app: Dj
     structure.dataset.save()
     create_structure_objects(structure)
 
-    prop = Property.objects.get(metadata__uuid="1")
+    prop = Property.objects.get(element_uuid="1")
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     assert prop_enum.count() == 1
     assert prop_enum[0].name == ""
@@ -994,7 +994,7 @@ def test_structure_with_boolean_enum_with_invalid_value_adds_comment_about_error
     structure.dataset.save()
     create_structure_objects(structure)
 
-    prop = Property.objects.get(metadata__uuid="1")
+    prop = Property.objects.get(element_uuid="1")
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     assert prop_enum.count() == 1
     assert prop_enum[0].name == ""
@@ -1601,9 +1601,9 @@ def test_structure_with_deleted_base(app: DjangoTestApp):
     structure.dataset.save()
     version = create_structure_objects(structure)
     assert Base.objects.count() == 1
-    assert Base.objects.get(metadata__uuid="3").model == Model.objects.get(metadata__uuid="2")
-    assert Model.objects.get(metadata__uuid="4").base == Base.objects.get(metadata__uuid="3")
-    assert Model.objects.get(metadata__uuid="5").base == Base.objects.get(metadata__uuid="3")
+    assert Base.objects.get(metadata__uuid="3").model == Model.objects.get(element_uuid="2")
+    assert Model.objects.get(element_uuid="4").base == Base.objects.get(metadata__uuid="3")
+    assert Model.objects.get(element_uuid="5").base == Base.objects.get(metadata__uuid="3")
 
     new_manifest = (
         "id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description,count\n"
@@ -1618,8 +1618,8 @@ def test_structure_with_deleted_base(app: DjangoTestApp):
     create_structure_objects(structure, version)
 
     assert Base.objects.count() == 0
-    assert Model.objects.get(metadata__uuid="4").base is None
-    assert Model.objects.get(metadata__uuid="5").base is None
+    assert Model.objects.get(element_uuid="4").base is None
+    assert Model.objects.get(element_uuid="5").base is None
 
 
 @pytest.mark.django_db
@@ -1642,9 +1642,9 @@ def test_average_level(app: DjangoTestApp):
     structure.dataset.save()
     create_structure_objects(structure)
     assert structure.dataset.metadata.first().average_level == 4
-    assert Model.objects.get(metadata__uuid="1").metadata.first().average_level == 4
-    assert Model.objects.get(metadata__uuid="2").metadata.first().average_level == 5
-    assert Model.objects.get(metadata__uuid="3").metadata.first().average_level == 3
+    assert Model.objects.get(element_uuid="1").metadata.first().average_level == 4
+    assert Model.objects.get(element_uuid="2").metadata.first().average_level == 5
+    assert Model.objects.get(element_uuid="3").metadata.first().average_level == 3
 
 
 @pytest.mark.django_db
@@ -1666,8 +1666,8 @@ def test_average_level_without_given_level(app: DjangoTestApp):
     create_structure_objects(structure)
     # Field levels 3, 3, 3, 3, 4, 5 average to 3.5, which rounds to 4 (matching Model.update_level).
     assert structure.dataset.metadata.first().average_level == 4
-    assert Model.objects.get(metadata__uuid="1").metadata.first().average_level == 3
-    assert Model.objects.get(metadata__uuid="2").metadata.first().average_level == 4
+    assert Model.objects.get(element_uuid="1").metadata.first().average_level == 3
+    assert Model.objects.get(element_uuid="2").metadata.first().average_level == 4
 
 
 @pytest.mark.django_db
@@ -1711,7 +1711,7 @@ def test_uri_format(app: DjangoTestApp):
         list(
             Comment.objects.filter(
                 content_type=ContentType.objects.get_for_model(Model),
-                object_id=Model.objects.get(metadata__uuid=2).pk,
+                object_id=Model.objects.get(element_uuid="2").pk,
                 type=Comment.STRUCTURE_ERROR,
             ).values_list("body", flat=True)
         )
@@ -1721,7 +1721,7 @@ def test_uri_format(app: DjangoTestApp):
         list(
             Comment.objects.filter(
                 content_type=ContentType.objects.get_for_model(Property),
-                object_id=Property.objects.get(metadata__uuid=3).pk,
+                object_id=Property.objects.get(element_uuid="3").pk,
                 type=Comment.STRUCTURE_ERROR,
             ).values_list("body", flat=True)
         )
@@ -1731,7 +1731,7 @@ def test_uri_format(app: DjangoTestApp):
         list(
             Comment.objects.filter(
                 content_type=ContentType.objects.get_for_model(Model),
-                object_id=Model.objects.get(metadata__uuid=4).pk,
+                object_id=Model.objects.get(element_uuid="4").pk,
                 type=Comment.STRUCTURE_ERROR,
             ).values_list("body", flat=True)
         )
@@ -1741,7 +1741,7 @@ def test_uri_format(app: DjangoTestApp):
         list(
             Comment.objects.filter(
                 content_type=ContentType.objects.get_for_model(Property),
-                object_id=Property.objects.get(metadata__uuid=5).pk,
+                object_id=Property.objects.get(element_uuid="5").pk,
                 type=Comment.STRUCTURE_ERROR,
             ).values_list("body", flat=True)
         )
@@ -1750,14 +1750,14 @@ def test_uri_format(app: DjangoTestApp):
     assert list(
         Comment.objects.filter(
             content_type=ContentType.objects.get_for_model(Model),
-            object_id=Model.objects.get(metadata__uuid=6).pk,
+            object_id=Model.objects.get(element_uuid="6").pk,
             type=Comment.STRUCTURE_ERROR,
         ).values_list("body", flat=True)
     ) == ['Neteisingas uri "dct.Continent" formatas.']
     assert list(
         Comment.objects.filter(
             content_type=ContentType.objects.get_for_model(Property),
-            object_id=Property.objects.get(metadata__uuid=7).pk,
+            object_id=Property.objects.get(element_uuid="7").pk,
             type=Comment.STRUCTURE_ERROR,
         ).values_list("body", flat=True)
     ) == ['Neteisingas uri "dct.identifier" formatas.']
@@ -1786,7 +1786,7 @@ def test_uri_prefix(app: DjangoTestApp):
         list(
             Comment.objects.filter(
                 content_type=ContentType.objects.get_for_model(Model),
-                object_id=Model.objects.get(metadata__uuid=2).pk,
+                object_id=Model.objects.get(element_uuid="2").pk,
                 type=Comment.STRUCTURE_ERROR,
             ).values_list("body", flat=True)
         )
@@ -1796,7 +1796,7 @@ def test_uri_prefix(app: DjangoTestApp):
         list(
             Comment.objects.filter(
                 content_type=ContentType.objects.get_for_model(Property),
-                object_id=Property.objects.get(metadata__uuid=3).pk,
+                object_id=Property.objects.get(element_uuid="3").pk,
                 type=Comment.STRUCTURE_ERROR,
             ).values_list("body", flat=True)
         )
@@ -1806,7 +1806,7 @@ def test_uri_prefix(app: DjangoTestApp):
         list(
             Comment.objects.filter(
                 content_type=ContentType.objects.get_for_model(Model),
-                object_id=Model.objects.get(metadata__uuid=4).pk,
+                object_id=Model.objects.get(element_uuid="4").pk,
                 type=Comment.STRUCTURE_ERROR,
             ).values_list("body", flat=True)
         )
@@ -1816,7 +1816,7 @@ def test_uri_prefix(app: DjangoTestApp):
         list(
             Comment.objects.filter(
                 content_type=ContentType.objects.get_for_model(Property),
-                object_id=Property.objects.get(metadata__uuid=5).pk,
+                object_id=Property.objects.get(element_uuid="5").pk,
                 type=Comment.STRUCTURE_ERROR,
             ).values_list("body", flat=True)
         )
@@ -1825,14 +1825,14 @@ def test_uri_prefix(app: DjangoTestApp):
     assert list(
         Comment.objects.filter(
             content_type=ContentType.objects.get_for_model(Model),
-            object_id=Model.objects.get(metadata__uuid=6).pk,
+            object_id=Model.objects.get(element_uuid="6").pk,
             type=Comment.STRUCTURE_ERROR,
         ).values_list("body", flat=True)
     ) == ['Prefiksas "spinta" duomenų ištekliuje neegzistuoja.']
     assert list(
         Comment.objects.filter(
             content_type=ContentType.objects.get_for_model(Property),
-            object_id=Property.objects.get(metadata__uuid=7).pk,
+            object_id=Property.objects.get(element_uuid="7").pk,
             type=Comment.STRUCTURE_ERROR,
         ).values_list("body", flat=True)
     ) == ['Prefiksas "spinta" duomenų ištekliuje neegzistuoja.']
@@ -3012,7 +3012,7 @@ def test_structure_models_props_and_enums_with_visibility_status_eli(app: Django
         (Metadata.PROTECTED, discont_status_id, "https://e-seimas.lrs.lt/portal/legalAct/lt/TAD/TAIS.296815/asr#11.3"),
     }
 
-    prop = Property.objects.get(metadata__uuid="5")
+    prop = Property.objects.get(element_uuid="5")
     prop_enum = Enum.objects.filter(content_type=ContentType.objects.get_for_model(prop), object_id=prop.pk)
     deprecated_status_id = Status.objects.filter(codename="deprecated").values_list("id", flat=True).first()
 
@@ -3046,8 +3046,8 @@ def test_structure_with_property_level_higher_then_model(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    model = Model.objects.get(metadata__uuid="3")
-    prop = Property.objects.get(metadata__uuid="4")
+    model = Model.objects.get(element_uuid="3")
+    prop = Property.objects.get(element_uuid="4")
     assert prop.visibility == model.visibility
 
 
@@ -3073,8 +3073,8 @@ def test_structure_with_enum_level_higher_then_property(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    model = Model.objects.get(metadata__uuid="3")
-    property = Property.objects.get(metadata__uuid="5")
+    model = Model.objects.get(element_uuid="3")
+    property = Property.objects.get(element_uuid="5")
     property_enum = Enum.objects.get(content_type=ContentType.objects.get_for_model(Property), object_id=property.pk)
 
     enum_item_visibility = property_enum.enumitem_set.values_list("metadata__visibility", flat=True).first()
@@ -3105,8 +3105,8 @@ def test_structure_with_enum_level_higher_then_model(app: DjangoTestApp):
     structure.dataset.current_structure = structure
     structure.dataset.save()
     create_structure_objects(structure)
-    model = Model.objects.get(metadata__uuid="3")
-    property = Property.objects.get(metadata__uuid="5")
+    model = Model.objects.get(element_uuid="3")
+    property = Property.objects.get(element_uuid="5")
     property_enum = Enum.objects.get(content_type=ContentType.objects.get_for_model(Property), object_id=property.pk)
 
     enum_item_visibility = property_enum.enumitem_set.values_list("metadata__visibility", flat=True).first()
@@ -3442,7 +3442,7 @@ def test_unresolvable_ref_creates_structure_error_comment(app: DjangoTestApp):
     structure.dataset.save()
     create_structure_objects(structure)
 
-    model = Model.objects.get(metadata__uuid="1")
+    model = Model.objects.get(element_uuid="1")
     model_ct = ContentType.objects.get_for_model(Model)
     error_comments = Comment.objects.filter(
         type=Comment.STRUCTURE_ERROR,

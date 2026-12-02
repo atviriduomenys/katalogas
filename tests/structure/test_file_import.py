@@ -237,6 +237,41 @@ def test_import__a_rename_with_the_id_is_neither_a_remove_nor_an_add():
     assert VersionElement.objects.filter(version=version).count() == rows_before
 
 
+@pytest.mark.django_db
+def test_import__export_with_a_renamed_property_keeps_its_uuid_and_round_trips():
+    """A golden export with one property renamed in its CSV text is imported into the next version: the property keeps
+    its uuid, nothing is removed or added, and the export of that version is the renamed export (spec 6.6 step 5)."""
+    first = _draft(NAME)
+    import_structure_file(first, (GOLDEN / "models_properties_enums.csv").read_bytes(), language="lt", format="csv")
+    exported = _export(first)
+    Version.objects.filter(pk=first.pk).update(draft=False, status=VersionStatus.PRE_RELEASE, major=1, minor=0, patch=0)
+    first.refresh_from_db()
+    second = create_draft(first.dataset, parent=first)
+    uuid_before = _property(second, "Person", "name").uuid
+    rows_before = VersionElement.objects.filter(version=second).count()
+    uuids_before = set(VersionElement.objects.filter(version=second).values_list("uuid", flat=True))
+
+    model = ""
+
+    def rename(row: dict[str, str]) -> None:
+        nonlocal model
+        model = row["model"] or model
+        if model == "Person" and row["property"] == "name":
+            row["property"] = "label"
+
+    renamed = _rewrite(exported, rename)
+    import_structure_file(second, renamed, language="lt", format="csv")
+
+    renamed_row = _property(second, "Person", "label")
+    assert renamed_row.uuid == uuid_before
+    assert renamed_row.kind == ChangeKind.MAJOR
+    assert renamed_row.origin == second
+    assert VersionElement.objects.filter(version=second).count() == rows_before
+    assert set(VersionElement.objects.filter(version=second).values_list("uuid", flat=True)) == uuids_before
+    assert not VersionElement.objects.filter(version=second, current_id__isnull=True).exists()
+    assert _export(second).decode("utf-8").splitlines() == renamed.decode("utf-8").splitlines()
+
+
 def _export(version: Version) -> bytes:
     """The draft as the CSV the app exports: the Manifest, in Lithuanian, with the element `uuid` in the `id` column."""
     return spinta_adapter.copy(spinta_adapter.flatten(render_manifest(version), "lt"), "csv")

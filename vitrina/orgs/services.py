@@ -80,6 +80,8 @@ WRITE_ACTIONS: set[Action] = {
     Action.CREATE_WIZARD,
     Action.UPDATE_WIZARD,
 }
+APROF_WRITE_ACTIONS: set[Action] = WRITE_ACTIONS - {Action.COMMENT}
+APROF_EXCLUDED_WRITE_ROLES: set[Role] = {Role.OPEN_DATA_COORDINATOR, Role.OPEN_DATA_MANAGER}
 DATASET_RELATED_OBJECTS: set[Type[Model]] = {
     Dataset,
     DatasetDistribution,
@@ -608,6 +610,9 @@ def _get_dataset_instance(obj: Model) -> Dataset | None:
 
 
 def _has_dataset_perm(user: User, action: Action, obj: Model, dataset: Dataset) -> bool:
+    # APROF datasets are visible to everyone; only resource coordinators and managers modify them.
+    if action == Action.VIEW and isinstance(obj, Dataset) and dataset.subclass.is_aprof:
+        return True
     for current_dataset in [dataset, *dataset.get_ancestors()]:
         rule: EXISTING_DATASET_ACL_RULE = (
             obj.__class__,
@@ -617,6 +622,8 @@ def _has_dataset_perm(user: User, action: Action, obj: Model, dataset: Dataset) 
         )
         user_role: Role = determine_user_role(user, current_dataset)
         allowed_roles = acl.get(rule)
+        if allowed_roles and action in APROF_WRITE_ACTIONS and current_dataset.subclass.is_aprof:
+            allowed_roles = set(allowed_roles) - APROF_EXCLUDED_WRITE_ROLES
         has_perm: bool = allowed_roles and user_role in allowed_roles
         if has_perm and action in WRITE_ACTIONS:
             return True

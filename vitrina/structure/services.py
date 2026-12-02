@@ -4095,27 +4095,27 @@ def generate_mermaid_diagram(dataset: Dataset, version: Version) -> str:
     return mermaid + "\n" + mermaid_click_links
 
 
-def _model_click_line(full_name: str, dataset_id: int, version_id: int, base_url: str) -> str:
-    path = reverse(
-        "model-structure",
-        kwargs={"pk": dataset_id, "version_id": version_id, "model": full_name.split("/")[-1]},
-    )
+def _model_click_line(full_name: str, dataset_id: int, version_id: int, base_url: str) -> str | None:
+    model = full_name.split("/")[-1]
+    if not model:  # a model without a name has no page to link to
+        return None
+    path = reverse("model-structure", kwargs={"pk": dataset_id, "version_id": version_id, "model": model})
     return f'click `{_mermaid_id(full_name)}` href "{base_url}{path}"'
 
 
 def _generate_mermaid_model_click_links(dataset: Dataset, version: Version) -> str:
     base_url = f"{settings.META_SITE_PROTOCOL}://{settings.META_SITE_DOMAIN}"
-    click_lines = [_model_click_line(model.name, dataset.pk, version.pk, base_url) for model in model_elements(version)]
+    lines = [_model_click_line(model.name, dataset.pk, version.pk, base_url) for model in model_elements(version)]
 
     seen: set[str] = set()
     for dependent in dataset.get_dependent_models(version=version):
         if dependent["child_element_uuid"] in seen:
             continue
         seen.add(dependent["child_element_uuid"])
-        click_lines.append(
+        lines.append(
             _model_click_line(
                 dependent["child_full_name"], dependent["child_dataset_id"], dependent["child_version_id"], base_url
             )
         )
 
-    return "\n".join(click_lines)
+    return "\n".join(line for line in lines if line)

@@ -1,5 +1,6 @@
 import datetime
 import re
+from unittest.mock import patch
 
 import pytest
 from django.conf import settings
@@ -44,7 +45,7 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.datasets import structure as struct
-from vitrina.structure.element_reads import model_average_level, resource_element, visibility_level
+from vitrina.structure.element_reads import model_average_level, model_elements, resource_element, visibility_level
 from vitrina.structure.manifest_build import build_manifest
 from vitrina.structure.services import (
     FrozenVersionError,
@@ -3829,6 +3830,34 @@ def test_generate_mermaid_click_link_escapes_malicious_name(app: DjangoTestApp):
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Bad/"'
     ) in result
     assert "ev}il" not in result
+
+
+def test_generate_mermaid_click_links_skips_model_without_name(app: DjangoTestApp):
+    manifest = (
+        "id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description\n"
+        "1,datasets/gov/ivpk/adp,,,,,,,,,,,,,,,,,\n"
+        "4,,,,Licence,,,,,,,,,,,,,,\n"
+        "5,,,,,id,integer,,,,,,,,,,,,\n"
+    )
+    structure = DatasetStructureFactory(
+        file=FilerFileFactory(file=FileField(filename="file.csv", data=manifest)),
+        dataset=DatasetFactory(),
+    )
+    structure.dataset.current_structure = structure
+    structure.dataset.save()
+    version = import_structure(structure)
+    unnamed = ModelElement(uuid="unnamed", name="")
+    with patch("vitrina.structure.services.model_elements", return_value=[unnamed, *model_elements(version)]):
+        result = _generate_mermaid_model_click_links(structure.dataset, version)
+
+    base_url = f"{settings.META_SITE_PROTOCOL}://{settings.META_SITE_DOMAIN}"
+    dataset_pk = structure.dataset.pk
+    version_pk = version.pk
+    assert (
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence` href "
+        f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Licence/"'
+    ) in result
+    assert '/models/"' not in result
 
 
 def _structure_row_counts() -> dict[str, int]:

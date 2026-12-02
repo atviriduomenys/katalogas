@@ -1,10 +1,11 @@
 """The structure file, read with Spinta and written into a draft (spec 6.6 steps 2 to 4, 6.3, 6.4, 6.9).
 
-`import_structure_file` reads the bytes with `copy(bytes, "csv")` through the adapter, keeps the rows of the dataset the
-file is imported to (found by `Dataset.name`) and ignores the rows of other datasets. Each own row is matched with a row of
-the draft: by the element `uuid` in the `id` column when the file has one, else by its key (owner and name). A match is
-edited with copy on write (`edit_element`, spec 6.3), so an unchanged element gets no new variation. A row of the draft
-that no row of the file matches is deleted. Each dataset that a reference names gets a `DatasetRelation(DEPENDENCY)` pin.
+`import_structure_file` reads the bytes with `copy(bytes, format)` through the adapter (`csv`, `xlsx` or `ascii`, D-087),
+keeps the rows of the dataset the file is imported to (found by `Dataset.name`) and ignores the rows of other datasets.
+Each own row is matched with a row of the draft: by the element `uuid` in the `id` column when the file has one, else by
+its key (owner and name). A match is edited with copy on write (`edit_element`, spec 6.3), so an unchanged element gets no
+new variation. A row of the draft that no row of the file matches is deleted. Each dataset that a reference names gets a
+`DatasetRelation(DEPENDENCY)` pin.
 
 Kinds read: the dataset header, prefixes, enum lists and items, resources, models, their bases, properties and scopes.
 Params and structure comments are not read yet: their rows are left as they are.
@@ -91,24 +92,25 @@ class FileElement:
         return self.given.get("id") or None
 
 
-def import_structure_file(version: Version, content: bytes, language: str) -> None:
+def import_structure_file(version: Version, content: bytes, language: str, format: str) -> None:
     """Read `content` into the draft `version`, in one transaction. Refuses a released version (spec 6.6, task 39).
 
-    `language` is the language of the file's texts (spec 6.9). The Manifest is marked stale by the writes, and the caller
-    starts its post-processing job.
+    `language` is the language of the file's texts (spec 6.9), `format` the Spinta format of the bytes. The Manifest is
+    marked stale by the writes, and the caller starts its post-processing job.
     """
     _ensure_draft(version)
-    elements, messages = read_elements(content, version.dataset.name)
+    elements, messages = read_elements(content, version.dataset.name, format)
     with transaction.atomic():
         lock_manifest(version)
         store_import_errors(version, messages)
         _Writer(version, language).write(elements)
 
 
-def read_elements(content: bytes, dataset_name: str) -> tuple[list[FileElement], list[str]]:
-    """The rows of the dataset `dataset_name` in `content`, in index order, and the messages of the rows Spinta ignored."""
+def read_elements(content: bytes, dataset_name: str, format: str) -> tuple[list[FileElement], list[str]]:
+    """The rows of the dataset `dataset_name` in `content` read as `format`, in index order, and the messages of the rows
+    Spinta ignored."""
     messages: list[str] = []
-    doc = spinta_adapter.copy(content, "csv", on_error=lambda error, _raised: messages.append(error["message"]))
+    doc = spinta_adapter.copy(content, format, on_error=lambda error, _raised: messages.append(error["message"]))
     if doc is None:
         raise FileImportError("; ".join(messages) or "The file cannot be read.")
     if not dataset_name:

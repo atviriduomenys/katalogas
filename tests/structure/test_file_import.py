@@ -119,7 +119,7 @@ def _draft_on_release(name: str = NAME) -> Version:
 
 
 def _import(version: Version, rows: list[dict[str, str]]) -> None:
-    import_structure_file(version, _csv(rows), language="lt")
+    import_structure_file(version, _csv(rows), language="lt", format="csv")
 
 
 def _current(version: Version, model) -> dict[str, VersionElement]:
@@ -195,7 +195,7 @@ def test_import__reimport_of_an_export_with_ids_makes_no_variation():
     version = _draft_on_release()
     before = _variations(version)
 
-    import_structure_file(version, _export(version), language="lt")
+    import_structure_file(version, _export(version), language="lt", format="csv")
 
     assert _variations(version) == before
 
@@ -210,7 +210,7 @@ def test_import__a_rename_with_the_id_is_neither_a_remove_nor_an_add():
         if row["model"] == "Person":
             row["model"] = "Human"
 
-    import_structure_file(version, _rewrite(_export(version), rename), language="lt")
+    import_structure_file(version, _rewrite(_export(version), rename), language="lt", format="csv")
 
     renamed = _model(version, "Human")
     assert renamed.uuid == person
@@ -356,11 +356,11 @@ def test_import__export_of_an_import_is_a_fixpoint(fixture):
     bytes (spec 6.6 step 5, the round trip that a rename relies on)."""
     name = GOLDEN_FIXTURES[fixture]
     first = _draft(name)
-    import_structure_file(first, (GOLDEN / f"{fixture}.csv").read_bytes(), language="lt")
+    import_structure_file(first, (GOLDEN / f"{fixture}.csv").read_bytes(), language="lt", format="csv")
     exported = _export(first)
 
     second = _draft(name)
-    import_structure_file(second, exported, language="lt")
+    import_structure_file(second, exported, language="lt", format="csv")
 
     assert _export(second) == exported
 
@@ -384,7 +384,7 @@ def test_import__reads_the_golden_fixture_as_the_legacy_import_does(fixture):
     fixtures have no params and no comments, which this import does not read yet."""
     version = _draft(GOLDEN_FIXTURES[fixture])
 
-    import_structure_file(version, (GOLDEN / f"{fixture}.csv").read_bytes(), language="lt")
+    import_structure_file(version, (GOLDEN / f"{fixture}.csv").read_bytes(), language="lt", format="csv")
 
     golden = (GOLDEN / f"{fixture}.manifest.csv").read_text(encoding="utf-8")
     assert _content_rows(_export(version).decode("utf-8")) == _content_rows(golden)
@@ -448,7 +448,7 @@ def test_import__a_row_spinta_cannot_read_is_kept_and_its_message_stored():
 
     version = _draft("datasets/gov/golden/invalid_unknown_type")
 
-    import_structure_file(version, (GOLDEN / "invalid_unknown_type.csv").read_bytes(), language="lt")
+    import_structure_file(version, (GOLDEN / "invalid_unknown_type.csv").read_bytes(), language="lt", format="csv")
 
     assert set(_current(version, ModelElement)) == {"datasets/gov/golden/invalid_unknown_type/Order"}
     bodies = list(Comment.objects.filter(type=Comment.STRUCTURE_ERROR).values_list("body", flat=True))
@@ -483,7 +483,7 @@ def test_import__takes_the_manifest_lock_before_its_element_locks():
     renamed = _csv([{**row, "title": "Asmuo"} if row.get("model") == "Person" else row for row in BASIC])
 
     with CaptureQueriesContext(connection) as queries:
-        import_structure_file(version, renamed, language="lt")
+        import_structure_file(version, renamed, language="lt", format="csv")
 
     statements = [query["sql"] for query in queries.captured_queries]
     manifest_lock = _first(statements, lambda sql: _locks(sql, Manifest._meta.db_table))
@@ -500,3 +500,42 @@ def _first(statements: list[str], match: Callable[[str], bool]) -> int | None:
 def _locks(sql: str, table: str) -> bool:
     """A statement that locks or writes a row of `table`."""
     return table in sql and (sql.startswith(("INSERT", "UPDATE")) or "FOR UPDATE" in sql)
+
+
+# Formats (sl-01, D-087): each accepted format gives the elements of the CSV fixture.
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("suffix", "format_"), [("csv", "csv"), ("xlsx", "xlsx"), ("txt", "ascii")])
+def test_import__each_format_gives_the_elements_of_the_csv_fixture(suffix, format_):
+    """The fixture in each accepted format is read into the same rows as its CSV (the fixtures are exports of the CSV)."""
+    name = GOLDEN_FIXTURES["models_properties_enums"]
+    expected = _draft(name)
+    import_structure_file(expected, (GOLDEN / "models_properties_enums.csv").read_bytes(), language="lt", format="csv")
+    version = _draft(name)
+
+    import_structure_file(
+        version, (GOLDEN / f"models_properties_enums.{suffix}").read_bytes(), language="lt", format=format_
+    )
+
+    rows = _content_rows(_export(version).decode("utf-8"))
+    assert rows
+    assert rows == _content_rows(_export(expected).decode("utf-8"))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("file_name", "suffix"), [("basic.xlsx", "xlsx"), ("BASIC.TXT", "txt")])
+def test_job__reads_an_upload_in_the_format_of_its_file_name(
+    file_name, suffix, broker, django_capture_on_commit_callbacks
+):
+    version = _draft(GOLDEN_FIXTURES["models_properties_enums"])
+    data = (GOLDEN / f"models_properties_enums.{suffix}").read_bytes()
+    with django_capture_on_commit_callbacks(execute=True):
+        record = upload_structure_import(version, data, file_name)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        run_structure_import(record.pk, record.task_id)
+
+    stored = StructureImport.objects.get(pk=record.pk)
+    assert stored.state == StructureImportState.DONE, stored.error
+    assert set(_current(version, ModelElement)) == {f"{NAME}/Person", f"{NAME}/Organization"}

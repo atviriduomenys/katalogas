@@ -11,7 +11,12 @@ import pytest
 
 from vitrina.structure import VersionStatus
 from vitrina.structure.factories import VersionFactory
-from vitrina.structure.imports import run_structure_import, upload_structure_import
+from vitrina.structure.imports import (
+    UnsupportedFileFormat,
+    format_of_file_name,
+    run_structure_import,
+    upload_structure_import,
+)
 from vitrina.structure.models import Manifest, ManifestState, StructureImport, StructureImportState
 from vitrina.structure.services import FrozenVersionError
 from vitrina.structure.tasks import build_manifest_task, run_structure_import_task
@@ -39,6 +44,17 @@ def broker():
 @pytest.fixture
 def draft():
     return VersionFactory(status=VersionStatus.DRAFT)
+
+
+# Names with no accepted suffix: the Spinta manifest JSON, the tabular JSON, ODS, and names with no suffix.
+REFUSED_NAMES = [
+    "structure.simple.json",
+    "structure.json",
+    "structure.ods",
+    "structure.pdf",
+    "structure",
+    "structure.csv.zip",
+]
 
 
 def _upload(version, data: bytes = UPLOAD, **kwargs) -> StructureImport:
@@ -236,3 +252,44 @@ def test_task__runs_the_job_under_its_task_id(draft, broker):
     run_structure_import_task.apply(args=[record.pk], task_id=record.task_id)
 
     assert _stored(record).state == StructureImportState.DONE
+
+
+# Formats (sl-01, D-088): the format is the suffix of the file name, and any other name is refused
+
+
+@pytest.mark.parametrize(
+    ("file_name", "format_"),
+    [("structure.csv", "csv"), ("structure.xlsx", "xlsx"), ("structure.txt", "ascii"), ("STRUCTURE.XLSX", "xlsx")],
+)
+def test_format_of_file_name__maps_the_accepted_suffixes(file_name, format_):
+    assert format_of_file_name(file_name) == format_
+
+
+@pytest.mark.parametrize("file_name", REFUSED_NAMES)
+def test_format_of_file_name__refuses_any_other_name(file_name):
+    with pytest.raises(UnsupportedFileFormat):
+        format_of_file_name(file_name)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("file_name", REFUSED_NAMES)
+def test_upload__a_refused_name_creates_no_record_and_queues_nothing(
+    file_name, draft, broker, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True), pytest.raises(UnsupportedFileFormat):
+        upload_structure_import(draft, UPLOAD, file_name)
+
+    assert not StructureImport.objects.exists()
+    broker.run.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("file_name", ["structure.xlsx", "structure.txt"])
+def test_upload__an_accepted_name_is_stored_and_queued(file_name, draft, broker, django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        record = upload_structure_import(draft, UPLOAD, file_name)
+
+    stored = _stored(record)
+    assert stored.file_name == file_name
+    assert bytes(stored.content) == UPLOAD
+    broker.run.assert_called_once_with(args=[record.pk], kwargs={}, task_id=record.task_id)

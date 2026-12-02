@@ -10,6 +10,7 @@ import hashlib
 import logging
 import uuid
 from functools import partial
+from pathlib import PurePath
 
 from django.conf import settings
 from django.db import transaction
@@ -22,10 +23,28 @@ from vitrina.structure.services import _ensure_draft
 
 logger = logging.getLogger(__name__)
 
+# The suffix of a file name and the Spinta format of its bytes (D-087, D-088). Any other suffix is refused.
+FORMATS = {".csv": "csv", ".xlsx": "xlsx", ".txt": "ascii"}
+
+
+class UnsupportedFileFormat(ValueError):
+    """The file name has no suffix of an accepted format."""
+
+
+def format_of_file_name(file_name: str) -> str:
+    """The Spinta format of a file, by the suffix of its name, in any case (D-088). Raises `UnsupportedFileFormat`."""
+    suffix = PurePath(file_name).suffix.lower()
+    if suffix not in FORMATS:
+        accepted = ", ".join(FORMATS)
+        raise UnsupportedFileFormat(f'The file "{file_name}" is not in an accepted format ({accepted}).')
+    return FORMATS[suffix]
+
 
 def upload_structure_import(version: Version, data: bytes, file_name: str, user=None) -> StructureImport:
-    """Store `data` as the import of the draft `version` and queue its job after commit. Refuses a released version."""
+    """Store `data` as the import of the draft `version` and queue its job after commit. Refuses a released version
+    and a file name with no accepted suffix, before any record is created."""
     _ensure_draft(version)
+    format_of_file_name(file_name)
     task_id = str(uuid.uuid4())
     record = StructureImport.objects.create(
         version=version,
@@ -58,7 +77,12 @@ def run_structure_import(import_id: int, task_id: str) -> None:
 
 def _read_file(structure_import: StructureImport) -> None:
     """The file step: Spinta reads the stored file into the draft, in one transaction (spec 6.6)."""
-    import_structure_file(structure_import.version, bytes(structure_import.content), language=settings.LANGUAGE_CODE)
+    import_structure_file(
+        structure_import.version,
+        bytes(structure_import.content),
+        language=settings.LANGUAGE_CODE,
+        format=format_of_file_name(structure_import.file_name),
+    )
 
 
 def _enqueue(import_id: int, task_id: str, kwargs: dict) -> None:

@@ -1,6 +1,7 @@
 """The resource form refuses a rename to a name the draft holds (spec 6.2, D-049)."""
 
 import pytest
+from django import forms
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 from filer.models import File
@@ -8,6 +9,7 @@ from webtest import Upload
 
 from tests.structure.helpers import add_distribution_element
 from vitrina.datasets.factories import DatasetFactory
+from vitrina.datasets.models import DCATResourceSubclass
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.resources.forms import DatasetResourceForm
 from vitrina.structure.factories import get_or_create_root_draft
@@ -141,3 +143,21 @@ def test_distribution_first_file_alone_is_accepted(app: DjangoTestApp):
 
     resource.refresh_from_db()
     assert resource.file.original_filename == "data.csv"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("subclass_name", "shown"),
+    [
+        (DCATResourceSubclass.CATALOG, True),
+        (DCATResourceSubclass.APROF, True),
+        (DCATResourceSubclass.DATASET, False),
+        (DCATResourceSubclass.INFORMATION_SYSTEM, False),
+    ],
+)
+def test_imported_checkbox_is_shown_for_a_catalog_and_an_aprof_only(subclass_name: str, shown: bool):
+    dataset = DatasetFactory(subclass=DCATResourceSubclass.objects.get(name=subclass_name))
+
+    form = DatasetResourceForm(dataset)
+
+    assert isinstance(form.fields["imported"].widget, forms.HiddenInput) is not shown

@@ -9,7 +9,7 @@ from parler.forms import TranslatedField, TranslatableModelForm
 
 from vitrina.classifiers.models import Licence, Concept
 from vitrina.datasets.form_helpers import validate_urls
-from vitrina.datasets.models import Dataset
+from vitrina.datasets.models import Dataset, DCATResourceSubclass
 from vitrina.fields import (
     FilerFileField,
     FilerFormMixin,
@@ -241,7 +241,7 @@ class DatasetResourceForm(SchemaFileFormMixin, FilerFormMixin, TranslatableModel
         else:
             self.initial["level"] = "None"
 
-        if not dataset.type.filter(name="catalog"):
+        if dataset.subclass.name not in (DCATResourceSubclass.CATALOG, DCATResourceSubclass.APROF):
             self.fields["imported"].widget = forms.HiddenInput()
 
     def clean(self):

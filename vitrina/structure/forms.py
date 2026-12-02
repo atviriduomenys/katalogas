@@ -57,6 +57,7 @@ from vitrina.structure.services import (
     join_service,
     latest_released_version,
     service_of,
+    upstream_numbered,
 )
 from vitrina.structure.semver import InvalidVersionNumber, VersionNumber, parse_version_number
 from vitrina.structure.models import (
@@ -1498,8 +1499,14 @@ class PublishForm(forms.ModelForm):
         self.dataset = dataset
         self.metadata_version = metadata_version
         super().__init__(*args, **kwargs)
+        if upstream_numbered(dataset):
+            # An APROF's number is the upstream version given at import: shown, not entered (spec 5.7, D-094).
+            self.fields["number"].disabled = True
+            self.fields["number"].required = False
+            self.fields["number"].help_text = ""
+            self.fields["number"].initial = metadata_version.upstream_version
         # The root draft has no parent, so its suggestion is 1.0.0. Other drafts suggest the minimum (spec 6.7).
-        if metadata_version.parent_id is None:
+        elif metadata_version.parent_id is None:
             self.fields["number"].initial = str(VersionNumber(1, 0, 0))
         elif (minimum := minimum_number(metadata_version)) is not None:
             self.fields["number"].initial = str(minimum)
@@ -1514,7 +1521,9 @@ class PublishForm(forms.ModelForm):
             Submit("submit", _("Publikuoti"), css_class="button is-primary"),
         )
 
-    def clean_number(self) -> VersionNumber:
+    def clean_number(self) -> VersionNumber | None:
+        if upstream_numbered(self.dataset):
+            return None
         try:
             return parse_version_number(self.cleaned_data["number"])
         except InvalidVersionNumber:
@@ -1522,8 +1531,8 @@ class PublishForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
-        if (number := cleaned_data.get("number")) is not None:
-            for problem in release_problems(self.metadata_version, number):
+        if "number" in cleaned_data:
+            for problem in release_problems(self.metadata_version, cleaned_data["number"]):
                 self.add_error(problem.field, problem.message)
         return cleaned_data
 

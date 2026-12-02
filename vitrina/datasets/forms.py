@@ -28,6 +28,7 @@ from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Field, Submit, Layout, HTML
 from vitrina.search.models import DatasetSearchDoc, DatasetSearchFacet
 from vitrina.search.forms import SearchForm
+from vitrina.structure.models import Version
 from vitrina.search.queries import text_query
 from treebeard.forms import MoveNodeForm
 
@@ -776,29 +777,53 @@ class DatasetStructureImportForm(FilerFormMixin, forms.ModelForm):
         empty_label=None,
         required=True,
     )
+    upstream_version = forms.CharField(
+        label=_("Išorinės versijos numeris"),
+        max_length=50,
+        help_text=_("Taikomojo profilio versija pagal šaltinį, pvz. 2.1.1. Ji tampa versijos numeriu išleidžiant."),
+        required=True,
+    )
 
     class Meta:
         model = DatasetStructure
         fields = ("file",)
 
-    def __init__(self, *args, parent_versions=None, selected_parent=None, **kwargs):
-        """`parent_versions=None` or an empty queryset hides the parent field."""
+    def __init__(self, *args, parent_versions=None, selected_parent=None, dataset=None, upstream=False, **kwargs):
+        """`parent_versions=None` or an empty queryset hides the parent field. `upstream` asks for the APROF version (D-094)."""
         super().__init__(*args, **kwargs)
+        self.dataset = dataset
+        self.selected_parent = selected_parent
+        self.upstream = upstream
         self.fields["language"].initial = get_language() or settings.LANGUAGE_CODE
         if parent_versions:
             self.fields["parent"].queryset = parent_versions
             self.fields["parent"].initial = selected_parent or parent_versions.first()
         else:
             del self.fields["parent"]
+        if not upstream:
+            del self.fields["upstream_version"]
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "dataset-structure-form"
         self.helper.layout = Layout(
             *([Field("parent")] if "parent" in self.fields else []),
+            *([Field("upstream_version")] if upstream else []),
             Field("language"),
             Field("file"),
             Submit("submit", _("Patvirtinti"), css_class="button is-primary"),
         )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if self.upstream and (upstream := cleaned_data.get("upstream_version")):
+            parent = cleaned_data.get("parent") if "parent" in self.fields else self.selected_parent
+            # The draft this import writes to (the one on `parent`) may keep its own number.
+            taken = Version.objects.filter(dataset=self.dataset, upstream_version=upstream).exclude(
+                parent=parent, draft=True
+            )
+            if taken.exists():
+                self.add_error("upstream_version", _("Šiame taikomajame profilyje tokia versija jau yra."))
+        return cleaned_data
 
 
 class OrganizationWidget(ModelSelect2Widget):

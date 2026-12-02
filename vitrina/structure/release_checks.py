@@ -16,7 +16,7 @@ from vitrina.datasets.models import DatasetRelation
 from vitrina.structure import ChangeKind
 from vitrina.structure.models import Manifest, ManifestState, Version, VersionElement
 from vitrina.structure.semver import VersionNumber
-from vitrina.structure.services import PINNED_RELATIONS
+from vitrina.structure.services import PINNED_RELATIONS, upstream_numbered
 
 
 class ReleaseProblem(NamedTuple):
@@ -37,17 +37,26 @@ class ReleaseBlocked(Exception):
 STRUCTURE_ERRORS_MESSAGE = _("Juodraštyje yra struktūros klaidų. Ištaisykite jas prieš išleidžiant.")
 
 
-def release_problems(version: Version, number: VersionNumber) -> list[ReleaseProblem]:
-    """The checks that fail for releasing the draft `version` as `number`. Empty when every check passes."""
+def release_problems(version: Version, number: VersionNumber | None) -> list[ReleaseProblem]:
+    """The checks that fail for releasing the draft `version` as `number`. Empty when every check passes.
+
+    An APROF has no `number` (its upstream version is its number), and no change check (spec 5.7, D-094).
+    """
     problems = []
-    if _number_taken(version, number):
-        problems.append(ReleaseProblem("number", _("Tokia versija jau išleista.")))
-    if (minimum := minimum_number(version)) is not None and number < minimum:
-        problems.append(
-            ReleaseProblem("number", _("Pakeitimams reikia ne mažesnio numerio: %(minimum)s.") % {"minimum": minimum})
-        )
-    if not has_changes(version):
-        problems.append(ReleaseProblem(None, _("Juodraštyje nėra pakeitimų.")))
+    if upstream_numbered(version.dataset):
+        if not version.upstream_version:
+            problems.append(ReleaseProblem(None, _("Nenurodytas išorinis versijos numeris. Importuokite struktūrą.")))
+    else:
+        if _number_taken(version, number):
+            problems.append(ReleaseProblem("number", _("Tokia versija jau išleista.")))
+        if (minimum := minimum_number(version)) is not None and number < minimum:
+            problems.append(
+                ReleaseProblem(
+                    "number", _("Pakeitimams reikia ne mažesnio numerio: %(minimum)s.") % {"minimum": minimum}
+                )
+            )
+        if not has_changes(version):
+            problems.append(ReleaseProblem(None, _("Juodraštyje nėra pakeitimų.")))
     problems += _pin_problems(version)
     if _manifest_not_ready(version):
         problems.append(
@@ -61,9 +70,9 @@ def release_problems(version: Version, number: VersionNumber) -> list[ReleasePro
 def minimum_number(version: Version) -> VersionNumber | None:
     """The smallest number the changes allow, from the highest `kind` of the draft's rows (spec 6.7).
 
-    None for a root draft (it has no parent to count from) and for a draft with no change.
+    None for a root draft (it has no parent to count from), for a draft with no change, and for an APROF.
     """
-    if version.parent_id is None:
+    if version.parent_id is None or upstream_numbered(version.dataset):
         return None
     kinds = set(VersionElement.objects.filter(version=version, kind__isnull=False).values_list("kind", flat=True))
     parent = version.parent.number

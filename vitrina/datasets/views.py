@@ -20,7 +20,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.paginator import Paginator
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db import models
+from django.db import IntegrityError, models, transaction
 from django.db.models import QuerySet, Count, Q, Avg, Sum, F
 from django.db.models.functions import Coalesce
 from django.forms import BaseForm
@@ -169,6 +169,9 @@ from vitrina.statistics.models import DatasetStats, ModelDownloadStats
 from vitrina.statistics.views import StatsMixin
 from vitrina.structure.services import (
     create_draft,
+    list_order,
+    newest_first_order,
+    set_upstream_version,
     create_structure_objects,
     ensure_dataset_header,
     sync_draft_headers,
@@ -609,7 +612,7 @@ class DatasetDetailView(
     def get_context_data(self, **kwargs):
         context_data = super().get_context_data(**kwargs)
         dataset = context_data.get("dataset")
-        context_data["versions"] = _Version.objects.filter(dataset=dataset).order_by("version")
+        context_data["versions"] = _Version.objects.filter(dataset=dataset).order_by(*list_order(dataset))
         metadata_version = None
         if metadata_version_id := self.request.GET.get("resource_version"):
             metadata_version = _Version.objects.filter(id=metadata_version_id).first()
@@ -1482,7 +1485,7 @@ class DatasetStructureImportView(
             return self.handle_no_permission()
         self.metadata_version = None
         self.released_versions = self.dataset.dataset_version.filter(draft=False).order_by(
-            "-major", "-minor", "-patch", "-id"
+            *newest_first_order(self.dataset)
         )
         self.selected_parent = None
         if version_id := kwargs.get("version_id"):
@@ -1502,6 +1505,8 @@ class DatasetStructureImportView(
             **super().get_form_kwargs(),
             "parent_versions": None if is_service else self.released_versions,
             "selected_parent": self.selected_parent,
+            "dataset": self.dataset,
+            "upstream": self.dataset.subclass.is_aprof,
         }
 
     def has_permission(self):
@@ -1536,6 +1541,13 @@ class DatasetStructureImportView(
     def form_valid(self, form):
         parent = form.cleaned_data["parent"] if "parent" in form.fields else self.selected_parent
         draft = create_draft(self.dataset, parent)
+        if self.dataset.subclass.is_aprof:
+            try:
+                with transaction.atomic():
+                    set_upstream_version(draft, form.cleaned_data["upstream_version"])
+            except IntegrityError:
+                form.add_error("upstream_version", _("Šiame taikomajame profilyje tokia versija jau yra."))
+                return self.form_invalid(form)
         self.object = form.save(commit=False)
         self.object.dataset = self.dataset
         self.object.save()

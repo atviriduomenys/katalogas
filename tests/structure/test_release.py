@@ -167,12 +167,9 @@ def test_publish_form_has_number_release_date_and_note_only(app: DjangoTestApp):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("subclass_name", [DCATResourceSubclass.INFORMATION_SYSTEM, DCATResourceSubclass.APROF])
-def test_publish_releases_an_application_profile_draft_like_an_information_system(
-    app: DjangoTestApp, subclass_name: str
-):
+def test_publish_releases_an_information_system_draft_with_a_number(app: DjangoTestApp):
     app.set_user(UserFactory(is_staff=True))
-    dataset = DatasetFactory(subclass=DCATResourceSubclassFactory(name=subclass_name))
+    dataset = DatasetFactory(subclass=DCATResourceSubclassFactory(name=DCATResourceSubclass.INFORMATION_SYSTEM))
     draft = create_draft(dataset)
     add_header_element(draft, dataset.name)
     _row_of_kind(draft, ChangeKind.PATCH, uuid="draft")

@@ -162,9 +162,28 @@ def open_root_draft(dataset: Dataset) -> Version | None:
     return Version.objects.filter(dataset=dataset, draft=True, parent__isnull=True, discontinued__isnull=True).first()
 
 
+def upstream_numbered(dataset: Dataset) -> bool:
+    """True for an APROF: its versions have an upstream version and no (major, minor, patch) (spec 5.7, D-094)."""
+    return dataset.subclass.is_aprof
+
+
+def newest_first_order(dataset: Dataset) -> tuple:
+    """The `order_by` that puts the newest released version first. An APROF has no numbers, so it is by release date (D-094)."""
+    if upstream_numbered(dataset):
+        return (F("released").desc(nulls_last=True), "-id")
+    return ("-major", "-minor", "-patch", "-id")
+
+
+def list_order(dataset: Dataset) -> tuple:
+    """The `order_by` of the version lists: an APROF by release date then id, drafts last (D-094); others by sequence."""
+    if upstream_numbered(dataset):
+        return (F("released").asc(nulls_last=True), "id")
+    return ("version",)
+
+
 def latest_released_version(dataset: Dataset) -> Version | None:
     """The released version with the highest number (spec 5.2). Drafts are never a default parent."""
-    return dataset.dataset_version.filter(draft=False).order_by("-major", "-minor", "-patch", "-id").first()
+    return dataset.dataset_version.filter(draft=False).order_by(*newest_first_order(dataset)).first()
 
 
 # Only datasets and series take an information system as base (spec 5.8). A UAPI service takes none.
@@ -227,9 +246,22 @@ def create_draft(resource: Dataset, parent: Version | None = None) -> Version:
         return Version.objects.filter(parent=parent, draft=True).first() or _new_draft(resource, parent)
 
 
+def set_upstream_version(version: Version, upstream: str) -> Version:
+    """Gives the draft `version` of an APROF its upstream version and clears its numbers (spec 5.7, D-094)."""
+    _ensure_draft(version)
+    if not upstream_numbered(version.dataset):
+        raise ValueError(f"Dataset {version.dataset_id} is not an APROF; it has no upstream version.")
+    version.upstream_version = upstream
+    version.major = version.minor = version.patch = None
+    version.save(update_fields=["upstream_version", "major", "minor", "patch"])
+    return version
+
+
 def _new_draft(resource: Dataset, parent: Version | None) -> Version:
     """A draft that shares the parent's elements. It takes the parent's numbers, base and Manifest."""
     number = parent.number if parent else VersionNumber(0, 0, 0)
+    if upstream_numbered(resource):
+        number = VersionNumber(None, None, None)
     last_legacy_number = resource.dataset_version.aggregate(last=Max("version"))["last"] or 0
     draft = Version.objects.create(
         dataset=resource,
@@ -992,9 +1024,11 @@ def remove_orphan_variations() -> dict[str, int]:
 
 
 def release_draft(
-    version: Version, number: VersionNumber, released: datetime.datetime, description: str | None
+    version: Version, number: VersionNumber | None, released: datetime.datetime, description: str | None
 ) -> Version:
     """Turns the open draft `version` into the released version `number`, in place (spec 5.4).
+
+    An APROF has no `number`: it is released as its upstream version (spec 5.7, D-094).
 
     The row and its URL stay, and no element is copied. The Manifest is built in the same transaction, so a failing
     build rolls the release back. Raises ReleaseBlocked when a check fails (spec 5.4, 6.7).
@@ -1015,8 +1049,11 @@ def release_draft(
         version.draft = False
         # Not DRAFT, so the views and the Manifest that still read `status` treat it as released (task 25 removes that).
         version.status = VersionStatus.PRE_RELEASE
-        version.major, version.minor, version.patch = number
-        version.external_version = str(number)
+        if upstream_numbered(version.dataset):
+            version.external_version = version.upstream_version
+        else:
+            version.major, version.minor, version.patch = number
+            version.external_version = str(number)
         version.released = released
         version.description = description
         version.save()

@@ -550,10 +550,12 @@ class Version(models.Model):
         _("Versijos tipas"), max_length=20, choices=VersionType.choices, null=True, blank=True
     )
     external_version = models.CharField(_("Versijos numeris"), max_length=50, null=True, blank=True)
-    # A draft stores its parent's numbers, the root draft 0.0.0 (spec 5.1).
-    major = models.IntegerField(_("Pagrindinis versijos numeris"), default=0)
-    minor = models.IntegerField(_("Papildomas versijos numeris"), default=0)
-    patch = models.IntegerField(_("Pataisos versijos numeris"), default=0)
+    # The upstream version of an APROF (spec 5.7, decided D-094). Its row has no (major, minor, patch).
+    upstream_version = models.CharField(_("Išorinės versijos numeris"), max_length=50, null=True, blank=True)
+    # A draft stores its parent's numbers, the root draft 0.0.0 (spec 5.1). An APROF row has NULL numbers (D-094).
+    major = models.IntegerField(_("Pagrindinis versijos numeris"), null=True, default=0)
+    minor = models.IntegerField(_("Papildomas versijos numeris"), null=True, default=0)
+    patch = models.IntegerField(_("Pataisos versijos numeris"), null=True, default=0)
     draft = models.BooleanField(_("Juodraštis"), default=False)
     parent = models.ForeignKey(
         "self",
@@ -592,6 +594,12 @@ class Version(models.Model):
                 condition=Q(draft=True, parent__isnull=True, discontinued__isnull=True),
                 name="version_one_root_draft",
             ),
+            models.UniqueConstraint(fields=["dataset", "upstream_version"], name="version_unique_upstream_version"),
+            models.CheckConstraint(
+                condition=Q(upstream_version__isnull=True)
+                | Q(major__isnull=True, minor__isnull=True, patch__isnull=True),
+                name="version_upstream_or_number",
+            ),
         ]
 
     def get_absolute_url(self):
@@ -601,7 +609,7 @@ class Version(models.Model):
         return self.draft
 
     def __str__(self):
-        return f"v{self.version}"
+        return self.upstream_version or f"v{self.version}"
 
     @property
     def number(self) -> VersionNumber:
@@ -609,10 +617,17 @@ class Version(models.Model):
 
     @property
     def label(self) -> str:
-        """The number, with the draft marker for a draft: `1.2.3 (Juodraštis)`."""
+        """The number, with the draft marker for a draft: `1.2.3 (Juodraštis)`. An APROF shows its upstream version."""
+        if self.upstream_version:
+            text = self.upstream_version
+        elif self.major is None:
+            # An APROF draft before its import has no number yet.
+            return str(_("Juodraštis"))
+        else:
+            text = str(self.number)
         if self.draft:
-            return f"{self.number} ({_('Juodraštis')})"
-        return str(self.number)
+            return f"{text} ({_('Juodraštis')})"
+        return text
 
     @property
     def sort_key(self) -> tuple[int, int, int, int]:

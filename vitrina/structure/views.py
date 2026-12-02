@@ -110,6 +110,7 @@ from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.manifest_build import ManifestNotExportable, export_csv, ready_manifest, start_manifest_job
 from vitrina.structure.services import (
     get_data_from_spinta,
+    list_order,
     _get_manifest_datasets_to_process,
     get_model_name,
     get_srid,
@@ -334,7 +335,7 @@ class DatasetStructureView(
         context["publish_button"] = flag_enabled("publish_button", request=self.request)
         context["selected_version"] = self.metadata_version
         context["is_disabled"] = not self.metadata_version.is_draft() if self.metadata_version else True
-        context["versions"] = _Version.objects.filter(dataset=dataset).order_by("version")
+        context["versions"] = _Version.objects.filter(dataset=dataset).order_by(*list_order(dataset))
         context["errors"] = []
         context["manifest"] = None
         context["structure"] = structure
@@ -2998,7 +2999,7 @@ class DatasetStructureHistoryView(StructureMixin, PlanMixin, HistoryView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["selected_version"] = self.metadata_version
-        context["versions"] = _Version.objects.filter(dataset=self.object).order_by("version")
+        context["versions"] = _Version.objects.filter(dataset=self.object).order_by(*list_order(self.object))
         context["dataset"] = self.object
         context["can_view_members"] = has_perm(
             self.request.user,
@@ -3483,13 +3484,13 @@ class VersionListView(
             context["versions"] = (
                 self.dataset.dataset_version.filter(deployed__isnull=False)
                 .exclude(status=VersionStatus.DRAFT)
-                .order_by("version")
+                .order_by(*list_order(self.dataset))
             )
         else:
             context["versions"] = (
                 self.dataset.dataset_version.filter(deployed__isnull=True)
                 .exclude(status=VersionStatus.DRAFT)
-                .order_by("version")
+                .order_by(*list_order(self.dataset))
             )
         context["can_view_members"] = has_perm(self.request.user, Action.VIEW, Representative, self.dataset)
         context["selected_tab"] = status
@@ -3600,7 +3601,7 @@ class DatasetStructureUMLView(
         context["publish_button"] = flag_enabled("publish_button", request=self.request)
         context["selected_version"] = self.metadata_version
         context["is_disabled"] = not self.metadata_version.is_draft() if self.metadata_version else True
-        context["versions"] = _Version.objects.filter(dataset=self.dataset).order_by("version")
+        context["versions"] = _Version.objects.filter(dataset=self.dataset).order_by(*list_order(self.dataset))
         context["dataset"] = self.dataset
         context["can_view_members"] = has_perm(
             self.request.user,

@@ -17,6 +17,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from vitrina.datasets.models import Dataset, DatasetRelation, Relation
 from vitrina.structure.models import BaseElement, ModelElement, PropertyElement, Version, VersionElement
+from vitrina.structure.services import latest_released_version
 
 MAX_DEPTH = 20
 REF_TYPES = ("ref", "backref", "generic")
@@ -87,11 +88,8 @@ class _Walk:
     def released(self, dataset_id: int) -> Version | None:
         """The latest released version of a dataset, as `latest_released_version` (spec 5.2)."""
         if dataset_id not in self._released:
-            self._released[dataset_id] = (
-                Version.objects.filter(dataset_id=dataset_id, draft=False)
-                .order_by("-major", "-minor", "-patch", "-id")
-                .first()
-            )
+            dataset = Dataset.objects.select_related("subclass").get(pk=dataset_id)
+            self._released[dataset_id] = latest_released_version(dataset)
         return self._released[dataset_id]
 
     def resolve(self, name: str, version: Version) -> tuple[Version, str] | None:

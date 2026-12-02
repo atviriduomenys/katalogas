@@ -5,7 +5,15 @@ from django.contrib.contenttypes.models import ContentType
 
 from vitrina.structure.factories import UMLDiagramFactory, ModelFactory, VersionFactory
 from vitrina.structure import UMLDiagramStatus, VersionStatus
-from vitrina.structure.models import Manifest, ManifestState, ModelElement, PropertyElement, VersionElement
+from vitrina.structure.models import (
+    Manifest,
+    ManifestState,
+    Metadata,
+    Model,
+    ModelElement,
+    PropertyElement,
+    VersionElement,
+)
 
 
 def test_uml_diagram_outdated_if_model_saved():
@@ -143,6 +151,40 @@ def test_save_of_an_element_outdates_the_uml_diagram_of_its_draft():
     uml_diagram.refresh_from_db()
     assert uml_diagram.version_counter == 1
     assert uml_diagram.status == UMLDiagramStatus.OUTDATED
+
+
+@pytest.mark.django_db
+def test_save_of_an_element_row_writes_no_metadata_row():
+    version = VersionFactory(status=VersionStatus.DRAFT)
+    model = _model(version)
+    prop = _property(version)
+    before = Metadata.objects.filter(metadata_version=version).count()
+
+    model.save()
+    prop.save()
+
+    assert Metadata.objects.filter(metadata_version=version).count() == before
+
+
+@pytest.mark.django_db
+def test_save_of_a_metadata_row_does_not_mark_the_draft_manifest_stale_or_outdate_the_uml_diagram():
+    version = VersionFactory(status=VersionStatus.DRAFT)
+    _settle(version)
+    uml_diagram = UMLDiagramFactory(metadata_version=version, status=UMLDiagramStatus.UP_TO_DATE)
+
+    Metadata.objects.create(
+        dataset=version.dataset,
+        metadata_version=version,
+        uuid="m-1",
+        name="Person",
+        content_type=ContentType.objects.get_for_model(Model),
+        object_id=0,
+        version=1,
+    )
+
+    uml_diagram.refresh_from_db()
+    assert _stale(version) is False
+    assert uml_diagram.status == UMLDiagramStatus.UP_TO_DATE
 
 
 @pytest.mark.django_db

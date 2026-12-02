@@ -17,12 +17,6 @@ from vitrina.structure.models import Metadata, Model, Property
 from vitrina.users.factories import UserFactory
 
 
-def _legacy_metadata(dataset, content_type: type, name: str) -> Metadata:
-    return Metadata.objects.get(
-        dataset=dataset, content_type=ContentType.objects.get_for_model(content_type), name=name
-    )
-
-
 def _kinds(dataset=None) -> list:
     """The content types of the two kinds 35-1-16 stops writing; with a dataset, its `Metadata` rows of those kinds, as values."""
     kinds = [ContentType.objects.get_for_model(Model), ContentType.objects.get_for_model(Property)]

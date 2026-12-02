@@ -31,6 +31,7 @@ from tests.structure.test_manifest_dependencies import _dataset, _import
 from tests.structure.test_param_element import _resource_with_param
 from vitrina.structure.element_reads import param_lines
 from vitrina.structure.services import param_uuid
+from vitrina.structure.views import _legacy_object
 from vitrina.cms.factories import FilerFileFactory
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DatasetStructureFactory, DatasetFactory
@@ -43,6 +44,8 @@ from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure import VersionStatus, UMLDiagramStatus
 from vitrina.classifiers.factories import StatusFactory
 from vitrina.structure.factories import (
+    EnumFactory,
+    EnumItemFactory,
     ModelFactory,
     ModelScopeFactory,
     MetadataFactory,
@@ -6662,3 +6665,35 @@ def test_model_create_with_a_distribution_whose_name_the_draft_holds_shows_the_e
     assert not VersionElement.objects.filter(
         version=draft, element_type=ContentType.objects.get_for_model(ModelElement), current_id__isnull=False
     ).exists()
+
+
+# `_legacy_object` finds the legacy row of a keyed kind by its element uuid only (D-065, D-072, D-076); no `Metadata` row.
+
+
+@pytest.mark.django_db
+def test_legacy_object_finds_a_model_property_enum_item_and_scope_by_their_element_key():
+    version = VersionFactory(status=VersionStatus.DRAFT)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version, element_uuid="m-1")
+    prop = PropertyFactory(model=model, metadata_version=version, element_uuid="p-1")
+    item = EnumItemFactory(enum=EnumFactory(metadata_version=version), metadata_version=version, element_uuid="i-1")
+    scope = ModelScopeFactory(model=model, metadata_version=version, element_uuid="s-1")
+
+    assert _legacy_object(version, Model, "m-1") == model
+    assert _legacy_object(version, Property, "p-1") == prop
+    assert _legacy_object(version, EnumItem, "i-1") == item
+    assert _legacy_object(version, ModelScope, "s-1") == scope
+
+
+@pytest.mark.django_db
+def test_legacy_object_does_not_read_a_metadata_row_of_the_element():
+    version = VersionFactory(status=VersionStatus.DRAFT)
+    model = ModelFactory(dataset=version.dataset, metadata_version=version)
+    MetadataFactory(
+        dataset=version.dataset,
+        metadata_version=version,
+        uuid="m-1",
+        content_type=ContentType.objects.get_for_model(Model),
+        object_id=model.pk,
+    )
+
+    assert _legacy_object(version, Model, "m-1") is None

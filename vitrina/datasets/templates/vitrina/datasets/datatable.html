@@ -1,4 +1,5 @@
 {% load i18n %}
+{% load util_tags %}
 <div class="buttons is-right m-t-md">
     {% include "version_picker.html" with version_as_query_param=True url_name="dataset-detail" dataset=dataset versions=versions selected_version=selected_version %}
     {% include 'vitrina/datasets/add_resource.html' with selected_version=selected_version %}
@@ -37,8 +38,8 @@
                 </a>
             </td>
             <td>
-                {% if r.size %}
-                    {{ r.size }}
+                {% if r.file.size %}
+                    {{ r.file.size }}
                 {% else %}
                     -
                 {% endif %}
@@ -46,7 +47,7 @@
             <td class="has-text-centered">
                 {{ r.get_format|default:"-" }}
             </td>
-            <td>{{  r.created|default:"-"|date:"SHORT_DATE_FORMAT" }}</td>
+            <td>{{ r.issued|parse_date_value|default:r.created|default:"-"|date:"SHORT_DATE_FORMAT" }}</td>
             {% if dataset.frequency.hours == 0 %}
                 {% get_current_language as LANGUAGE_CODE %}
                 {% if LANGUAGE_CODE == "EN" %}
@@ -145,8 +146,8 @@
                 </a>
             </td>
             <td>
-                {% if r.size %}
-                    {{ r.size }}
+                {% if r.file.size %}
+                    {{ r.file.size }}
                 {% else %}
                     -
                 {% endif %}
@@ -154,7 +155,7 @@
             <td class="has-text-centered">
                 {{ r.format|default:"-" }}
             </td>
-            <td>{{  r.created|default:"-"|date:"SHORT_DATE_FORMAT" }}</td>
+            <td>{{ r.issued|parse_date_value|default:r.created|default:"-"|date:"SHORT_DATE_FORMAT" }}</td>
             <td>{{ r.data_last_updated|default:r.created|default:"-"|date:"SHORT_DATE_FORMAT" }}</td>
 
             {% if can_add_resource %}

@@ -206,8 +206,8 @@
                 <dct:title xml:lang="{{ t.lang }}">{{ t.title }}</dct:title>
                 <dct:description xml:lang="{{ t.lang }}">{{ t.description }}</dct:description>
                 {% endfor %}
-                {% if dist.created %}
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{{ dist.created|date:"SHORT_DATE_FORMAT" }}</dct:issued>
+                {% if dist.issued or dist.created %}
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{{ dist.issued|parse_date_value|default:dist.created|date:"SHORT_DATE_FORMAT" }}</dct:issued>
                 {% endif %}
                 {% if dist.data_last_updated %}
                     <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{{ dist.data_last_updated|date:"SHORT_DATE_FORMAT" }}</dct:modified>

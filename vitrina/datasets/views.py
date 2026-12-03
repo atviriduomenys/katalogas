@@ -656,11 +656,11 @@ class DatasetDetailView(
         if metadata_version and metadata_version.status == VersionStatus.DRAFT:
             extra_context_data["resources"] = dataset.datasetdistribution_set.filter(
                 Q(metadata_version=metadata_version) | Q(metadata_version__isnull=True) | Q(format__extension="UAPI")
-            ).order_by("-period_start")
+            ).order_by("-issued", "-created", "-pk")
         else:
             extra_context_data["resources"] = dataset.datasetdistribution_set.filter(
                 Q(metadata_version=metadata_version) | Q(format__extension="UAPI")
-            ).order_by("-period_start")
+            ).order_by("-issued", "-created", "-pk")
 
         part_of = dataset.part_of.order_by("relation")
         part_of = itertools.groupby(part_of, lambda x: x.relation)

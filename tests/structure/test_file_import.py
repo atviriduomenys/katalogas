@@ -1100,9 +1100,6 @@ def test_import__a_dataset_name_of_the_chain_passes_the_form_rule():
 
 
 @pytest.mark.django_db
-@pytest.mark.xfail(
-    strict=True, reason="the export writes a cross-dataset base without its slash (manifest.py _base, task 54)"
-)
 def test_export__an_information_system_with_a_base_imports_back_with_the_base():
     """The round trip (D-107) keeps the base row of a model: the export imports back into the same draft, base included."""
     organization = _chain_organization()
@@ -1117,6 +1114,18 @@ def test_export__an_information_system_with_a_base_imports_back_with_the_base():
 
     assert _base_names(information_system) == before
     assert structure_error_messages(information_system) == []
+
+
+@pytest.mark.django_db
+def test_export__a_base_of_another_dataset_is_written_as_an_absolute_name():
+    """D-107: a base of another dataset is a `/` name in the CSV (spec 4.4.1); a base of the own dataset is not."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    _chain_import(_chain_draft("locn", DCATResourceSubclass.APROF, organization), GOLDEN / "vocab_locn.csv")
+    information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+    _chain_import(information_system, BUG12 / "kdsa_base.csv")
+
+    assert _csv_column(_export_csv(information_system), "base") == ["/locn/AdminUnit", "/"]
 
 
 ADDRESS_LOCATION = [

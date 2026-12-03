@@ -84,7 +84,8 @@ def export_csv(document: dict[str, Any], language: str | None = None, dataset: D
     language = language or get_language() or settings.LANGUAGE_CODE
     flat = spinta_adapter.flatten(document, language)
     if dataset is not None and dataset.subclass.is_information_system:
-        flat = _named_as_is_file(flat, _is_file_name(document, allowed_is_names(dataset)))
+        name = _is_file_name(document, allowed_is_names(dataset))
+        flat = _named_as_is_file(_absolute_bases(flat, name), name)
     text = spinta_adapter.export(flat, "csv")
     if text is None:
         raise ManifestNotExportable(
@@ -119,6 +120,28 @@ def _named_as_dependency(version: Version, document: dict[str, Any], flat: dict[
     header = next(iter(flat["dataset"]))
     if version.major is not None and header.endswith(f"/{version.major}"):
         _move_header(flat, header[: -len(f"/{version.major}")])
+    return flat
+
+
+def _absolute_bases(flat: dict[str, Any], name: str | None) -> dict[str, Any]:
+    """Writes a base of another dataset as an absolute name, `/locn/AdminUnit` (D-107). `flat` is changed in place.
+    A base is stored under the header by its name, so one whose name does not start with `name/` is another dataset's."""
+    if name is None or not flat.get("base"):
+        return flat
+    header = next(iter(flat["dataset"]))
+    renamed = {}
+    for path in flat["base"]:
+        relative = _under(path, header)
+        if path.startswith(f"{header}/") and not relative.startswith(f"{name}/"):
+            renamed[path] = f"{header}//{relative}"
+    for type_ in flat:
+        if type_ in spinta_adapter.SECTIONS:
+            continue
+        if type_ == "base":
+            flat[type_] = {renamed.get(path, path): row for path, row in flat[type_].items()}
+        for row in flat[type_].values():
+            if row.get("base") in renamed:
+                row["base"] = renamed[row["base"]]
     return flat
 
 

@@ -19,7 +19,7 @@ pytestmark = pytest.mark.django_db
 ACCESS_RIGHTS = [Dataset.PUBLIC, Dataset.RESTRICTED, Dataset.NON_PUBLIC, Dataset.CONFIDENTIAL]
 
 
-def _aprof(is_public: bool = False, access_rights: str = Dataset.PUBLIC, **kwargs) -> Dataset:
+def _aprof(is_public: bool = False, access_rights: str | None = Dataset.PUBLIC, **kwargs) -> Dataset:
     kwargs.setdefault("organization", OrganizationFactory())
     kwargs.setdefault("metadata", f"{kwargs['organization'].name}/locn")
     return DatasetFactory(
@@ -125,8 +125,10 @@ def test_coordinator_of_another_organization_can_view_an_aprof(app: DjangoTestAp
         Representative.OPEN_DATA_PUBLISHER,
     ],
 )
-def test_open_data_roles_are_not_allowed_to_update_an_aprof(role: str):
-    dataset = _aprof(is_public=True)
+@pytest.mark.parametrize("is_public", [True, False])
+@pytest.mark.parametrize("access_rights", [Dataset.PUBLIC, None])
+def test_open_data_roles_are_not_allowed_to_update_an_aprof(role: str, is_public: bool, access_rights: str | None):
+    dataset = _aprof(is_public=is_public, access_rights=access_rights)
     user = UserFactory()
     _represent(user, dataset, role, "organization")
 
@@ -140,6 +142,21 @@ def test_open_data_roles_are_not_allowed_to_update_an_aprof(role: str):
 @pytest.mark.parametrize("is_public", [True, False])
 def test_resource_coordinator_and_manager_are_allowed_to_update_an_aprof(role: str, is_public: bool):
     dataset = _aprof(is_public=is_public)
+    user = UserFactory()
+    _represent(user, dataset, role, "organization")
+
+    assert has_perm(user, Action.UPDATE, dataset)
+
+
+@pytest.mark.parametrize(
+    "role",
+    [Representative.RESOURCE_COORDINATOR, Representative.RESOURCE_MANAGER],
+)
+@pytest.mark.parametrize("is_public", [True, False])
+def test_resource_coordinator_and_manager_are_allowed_to_update_an_aprof_without_access_rights(
+    role: str, is_public: bool
+):
+    dataset = _aprof(is_public=is_public, access_rights=None)
     user = UserFactory()
     _represent(user, dataset, role, "organization")
 

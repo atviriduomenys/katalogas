@@ -622,6 +622,9 @@ def _has_dataset_perm(user: User, action: Action, obj: Model, dataset: Dataset) 
         )
         user_role: Role = determine_user_role(user, current_dataset)
         allowed_roles = acl.get(rule)
+        if allowed_roles is None and action in APROF_WRITE_ACTIONS and current_dataset.subclass.is_aprof:
+            # No rule for access_rights None: use the NON_PUBLIC rule (resource roles only).
+            allowed_roles = acl.get(rule[:2] + (Dataset.NON_PUBLIC, action))
         if allowed_roles and action in APROF_WRITE_ACTIONS and current_dataset.subclass.is_aprof:
             allowed_roles = set(allowed_roles) - APROF_EXCLUDED_WRITE_ROLES
         has_perm: bool = allowed_roles and user_role in allowed_roles

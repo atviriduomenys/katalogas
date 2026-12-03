@@ -1,0 +1,43 @@
+{% load i18n %}
+
+<div class="columns no-margin-bottom" id="service_support">
+    <div class="column is-full">
+        <h2 class="custom-title is-size-4-mobile no-margin-bottom">{% translate "Pagrindinės versijos" %}</h2>
+        <table class="table is-striped is-hoverable is-fullwidth no-margin-bottom table-smaller-padding">
+            <thead>
+                <tr>
+                    <th>{% translate "Pagrindinė versija" %}</th>
+                    <th>{% translate "Palaikymo pabaigos data" %}</th>
+                    <td></td>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in service_majors %}
+                    <tr>
+                        <td>{{ item.major }}</td>
+                        <td>
+                            {% if item.discontinued %}
+                                {{ item.discontinued|date:"SHORT_DATE_FORMAT" }}
+                            {% else %}
+                                {% translate "Palaikoma" %}
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if can_update_dataset and not item.discontinued %}
+                                <form method="post" action="{% url 'service-end-support' dataset.pk item.major %}">
+                                    {% csrf_token %}
+                                    {% blocktranslate asvar confirm_message with major=item.major %}Ar tikrai norite nutraukti palaikymą pagrindinei versijai {{ major }}? Šio veiksmo atšaukti negalima.{% endblocktranslate %}
+                                    <button type="submit"
+                                            class="button is-link is-small is-pulled-right"
+                                            data-action="confirm"
+                                            data-confirm-message="{{ confirm_message }}"
+                                            id="end_support_{{ item.major }}">{% translate "Nutraukti palaikymą" %}</button>
+                                </form>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>

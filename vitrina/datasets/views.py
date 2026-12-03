@@ -170,7 +170,9 @@ from vitrina.statistics.views import StatsMixin
 from vitrina.structure.imports import upload_structure_import
 from vitrina.structure.services import (
     create_draft,
+    is_uapi_service,
     list_order,
+    major_support,
     newest_first_order,
     set_upstream_version,
     ensure_dataset_header,
@@ -659,6 +661,7 @@ class DatasetDetailView(
             "page_obj": page_obj,
             "child_resources_url": reverse("dataset-child-resources", kwargs={"pk": dataset.pk}),
             "licences": set([dist.licence for dist in dataset.datasetdistribution_set.filter(licence__isnull=False)]),
+            "service_majors": major_support(dataset) if is_uapi_service(dataset) else [],
         }
 
         if metadata_version and metadata_version.status == VersionStatus.DRAFT:

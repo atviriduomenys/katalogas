@@ -17,7 +17,7 @@ from vitrina.structure import ChangeKind
 from vitrina.structure.manifest_build import dependency_versions
 from vitrina.structure.models import Manifest, ManifestState, ServiceMember, Version, VersionElement
 from vitrina.structure.semver import VersionNumber
-from vitrina.structure.services import PINNED_RELATIONS, is_uapi_service, upstream_numbered
+from vitrina.structure.services import PINNED_RELATIONS, is_major_unsupported, is_uapi_service, upstream_numbered
 
 
 class ReleaseProblem(NamedTuple):
@@ -53,6 +53,8 @@ def release_problems(version: Version, number: VersionNumber | None) -> list[Rel
     else:
         if _number_taken(version, number):
             problems.append(ReleaseProblem("number", _("Tokia versija jau išleista.")))
+        if is_major_unsupported(version.dataset, number.major):
+            problems.append(ReleaseProblem("number", _unsupported_major_message(number.major)))
         if service:
             problems += _member_problems(version)
         else:
@@ -73,6 +75,11 @@ def release_problems(version: Version, number: VersionNumber | None) -> list[Rel
         if has_structure_errors(version):
             problems.append(ReleaseProblem(None, STRUCTURE_ERRORS_MESSAGE))
     return problems
+
+
+def _unsupported_major_message(major: int) -> str:
+    text = _("Pagrindinės versijos %(major)s palaikymas nutrauktas. Išleiskite naują pagrindinę versiją.")
+    return text % {"major": major}
 
 
 def _member_problems(version: Version) -> list[ReleaseProblem]:

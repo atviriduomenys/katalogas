@@ -49,6 +49,7 @@ from vitrina.structure.views import PropertyGraphView
 from vitrina.structure.views import DatasetStructureUMLView
 from vitrina.structure.views import VersionManifestStateView, VersionManifestStatusView
 from vitrina.structure.views import VersionManifestRetryView
+from vitrina.structure.views import EndServiceSupportView
 
 urlpatterns = [
     path(
@@ -238,6 +239,11 @@ urlpatterns = [
         "datasets/<int:pk>/versions/<int:version_id>/manifest/retry/",
         VersionManifestRetryView.as_view(),
         name="version-manifest-retry",
+    ),
+    path(
+        "datasets/<int:pk>/service/majors/<int:major>/end-support/",
+        EndServiceSupportView.as_view(),
+        name="service-end-support",
     ),
     path("datasets/<int:pk>/version/", VersionListView.as_view(), name="version-list"),
     path(

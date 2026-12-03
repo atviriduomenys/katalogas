@@ -162,6 +162,9 @@
         </div>
     {% endif %}
 {% endif %}
+{% if service_majors %}
+    {% include "vitrina/structure/service_support.html" %}
+{% endif %}
 {% if can_update_dataset %}
     <div class="buttons is-right">
         <a href="{% url 'dataset-relation-add' pk=dataset.id %}"

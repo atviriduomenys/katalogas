@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from io import StringIO
 from json import JSONDecodeError
 from collections.abc import Mapping, Sequence
-from typing import Any, Callable, Union, List, Dict, Generator
+from typing import Any, Callable, Union, List, Dict, Generator, NamedTuple
 from functools import lru_cache, cache
 from urllib.parse import quote
 
@@ -23,6 +23,7 @@ import vitrina.datasets.structure as struct
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection, models, transaction
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy as _, get_language, override
 
 from vitrina import settings
@@ -436,6 +437,52 @@ def _leave_service_drafts(version: Version, keep: Version | None) -> None:
                     service_version=old_draft, version=parent_member.version, object=version.dataset
                 )
         Manifest.objects.filter(version=old_draft).update(stale=True)
+
+
+# Ending support for a MAJOR of a UAPI data service (spec 6.10). The released versions of the MAJOR get `discontinued`.
+
+
+class SupportEndRefused(ValueError):
+    """Support for a MAJOR cannot be ended: it has no released version, is already ended, or the service is not UAPI."""
+
+
+class MajorSupport(NamedTuple):
+    """A MAJOR of a service with a released version, and the date its support ended (None while supported)."""
+
+    major: int
+    discontinued: datetime.date | None
+
+
+def is_major_unsupported(dataset: Dataset, major: int) -> bool:
+    """True when the released versions of `major` have `discontinued` set (spec 6.10)."""
+    return dataset.dataset_version.filter(draft=False, major=major, discontinued__isnull=False).exists()
+
+
+def major_support(service: Dataset) -> list[MajorSupport]:
+    """The MAJORs of `service` with a released version, newest first (spec 6.10)."""
+    rows = (
+        service.dataset_version.filter(draft=False, major__isnull=False)
+        .values("major")
+        .annotate(discontinued=Max("discontinued"))
+        .order_by("-major")
+    )
+    return [MajorSupport(row["major"], row["discontinued"]) for row in rows]
+
+
+def end_support(service: Dataset, major: int) -> None:
+    """Ends support for `major` of the UAPI data service `service`, from today (spec 6.10).
+
+    Sets `discontinued` on every released version of that MAJOR, and on no other. Raises SupportEndRefused when the
+    MAJOR has no released version, when its support already ended, or when `service` is not a UAPI data service.
+    """
+    if not is_uapi_service(service):
+        raise SupportEndRefused(_("Palaikymą galima nutraukti tik UAPI duomenų paslaugai."))
+    released = service.dataset_version.filter(draft=False, major=major)
+    if not released.exists():
+        raise SupportEndRefused(_("Pagrindinė versija neturi išleistų versijų, todėl palaikymo nutraukti negalima."))
+    if is_major_unsupported(service, major):
+        raise SupportEndRefused(_("Pagrindinės versijos palaikymas jau nutrauktas."))
+    released.update(discontinued=timezone.localdate())
 
 
 # Reading history of one `uuid` (spec 6.2). Each question is one row of `version`, or none.

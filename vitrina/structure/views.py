@@ -129,12 +129,15 @@ from vitrina.structure.services import (
     create_draft,
     delete_element,
     delete_param,
+    end_support,
     ensure_dataset_header,
     edit_element,
     enum_uuid,
     inline_item_values,
     model_element_values,
     property_element_values,
+    SupportEndRefused,
+    is_uapi_service,
     release_draft,
     rename_references,
     version_changes,
@@ -3558,6 +3561,32 @@ class VersionDetailView(
                 "pk": self.dataset.pk,
             },
         )
+
+
+class EndServiceSupportView(PermissionRequiredMixin, View):
+    """Ends support for a released MAJOR of a UAPI data service, from its page (spec 6.10)."""
+
+    http_method_names = ["post"]
+    dataset: Dataset
+
+    def dispatch(self, request, *args, **kwargs):
+        self.dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
+        if not is_uapi_service(self.dataset):
+            raise Http404("No UAPI data service matches the given query.")
+        return super().dispatch(request, *args, **kwargs)
+
+    def has_permission(self):
+        return has_perm(self.request.user, Action.UPDATE, self.dataset)
+
+    def post(self, request, *args, **kwargs):
+        major = kwargs["major"]
+        try:
+            end_support(self.dataset, major)
+        except SupportEndRefused as refused:
+            messages.error(request, str(refused))
+        else:
+            messages.success(request, _("Pagrindinės versijos %(major)s palaikymas nutrauktas.") % {"major": major})
+        return redirect(self.dataset.get_absolute_url())
 
 
 class DatasetStructureUMLView(

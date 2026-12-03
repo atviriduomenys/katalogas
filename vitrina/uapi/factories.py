@@ -1,9 +1,10 @@
 import factory
 from factory.django import DjangoModelFactory
 
-from vitrina.uapi.models import Agent, AgentEnvironment, RequestHistory
+from vitrina.uapi.models import Agent, AgentEnvironment, Deployment, DeploymentItem, RequestHistory
 from vitrina.uapi import Environment
 from vitrina.orgs.factories import OrganizationFactory
+from vitrina.users.factories import UserFactory
 
 
 class AgentFactory(DjangoModelFactory):
@@ -32,3 +33,23 @@ class RequestHistoryFactory(DjangoModelFactory):
 
     agent_environment = factory.SubFactory(AgentEnvironmentFactory)
     http_result = factory.Faker("random_int")
+
+
+class DeploymentFactory(DjangoModelFactory):
+    class Meta:
+        model = Deployment
+
+    environment = factory.SubFactory(AgentEnvironmentFactory)
+    user = factory.SubFactory(UserFactory)
+    document = factory.LazyFunction(dict)
+
+
+class DeploymentItemFactory(DjangoModelFactory):
+    class Meta:
+        model = DeploymentItem
+
+    deployment = factory.SubFactory(DeploymentFactory)
+    service = factory.SubFactory("vitrina.datasets.factories.DatasetFactory")
+    version = factory.SubFactory(
+        "vitrina.structure.factories.VersionFactory", dataset=factory.SelfAttribute("..service")
+    )

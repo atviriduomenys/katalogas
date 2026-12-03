@@ -2,7 +2,14 @@ from django.contrib import admin
 from django.http import HttpRequest
 from django.utils.translation import gettext_lazy as _
 
-from vitrina.uapi.models import Agent, RequestHistory, RequestHistoryChanges, AgentEnvironment
+from vitrina.uapi.models import (
+    Agent,
+    Deployment,
+    DeploymentItem,
+    RequestHistory,
+    RequestHistoryChanges,
+    AgentEnvironment,
+)
 from vitrina.admin import RevisionCommentVersionAdmin
 
 
@@ -58,3 +65,35 @@ class AgentEnvAdmin(RevisionCommentVersionAdmin):
 @admin.register(RequestHistoryChanges)
 class RequestHistoryChangesAdmin(RevisionCommentVersionAdmin):
     pass
+
+
+class DeploymentItemInline(admin.TabularInline):
+    model = DeploymentItem
+    fields = ["service", "version"]
+    readonly_fields = ["service", "version"]
+    extra = 0
+    can_delete = False
+
+    def has_add_permission(self, request: HttpRequest, obj: Deployment | None = None) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Deployment | None = None) -> bool:
+        return False
+
+
+@admin.register(Deployment)
+class DeploymentAdmin(RevisionCommentVersionAdmin):
+    # A deployment is written once (DeploymentImmutableError), so the admin only shows it.
+    list_display = ["environment", "deployed", "user"]
+    list_filter = ["environment"]
+    readonly_fields = ["environment", "deployed", "user", "document"]
+    inlines = [DeploymentItemInline]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Deployment | None = None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: Deployment | None = None) -> bool:
+        return False

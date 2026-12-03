@@ -1,4 +1,7 @@
+from typing import Any
+
 from django.db import models, transaction
+from django.utils import timezone
 from functools import cached_property
 
 from vitrina.models import UUIDBaseModel
@@ -229,3 +232,75 @@ class RequestHistoryChanges(UUIDBaseModel):
     class Meta:
         verbose_name = _("Užklausų istorijos pakeitimas")
         verbose_name_plural = _("Užklausų istorijos pakeitimai")
+
+
+class DeploymentImmutableError(Exception):
+    """A deployment is written once: the document it stores is what was deployed."""
+
+
+class DeploymentQueryset(models.QuerySet["Deployment"]):
+    def update(self, **kwargs: Any) -> int:
+        raise DeploymentImmutableError("A deployment cannot be updated.")
+
+    def last_for_environment(self, environment: "AgentEnvironment | int") -> "Deployment | None":
+        return self.filter(environment=environment).order_by("-deployed", "-created_at").first()
+
+
+class Deployment(UUIDBaseModel):
+    environment = models.ForeignKey(
+        AgentEnvironment,
+        on_delete=models.CASCADE,
+        verbose_name=_("Agento aplinka"),
+        related_name="deployments",
+    )
+    deployed = models.DateTimeField(verbose_name=_("Diegimo data"), default=timezone.now)
+    user = models.ForeignKey(
+        "vitrina_users.User",
+        on_delete=models.PROTECT,
+        verbose_name=_("Vartotojas"),
+        related_name="deployments",
+    )
+    document = models.JSONField(verbose_name=_("Dokumentas"), help_text=_("Sujungtas diegiamas dokumentas."))
+
+    class Meta:
+        verbose_name = _("Diegimas")
+        verbose_name_plural = _("Diegimai")
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if not self._state.adding:
+            raise DeploymentImmutableError("A deployment cannot be updated.")
+        super().save(*args, **kwargs)
+
+    objects = DeploymentQueryset.as_manager()
+
+
+class DeploymentItem(UUIDBaseModel):
+    deployment = models.ForeignKey(
+        Deployment,
+        on_delete=models.CASCADE,
+        verbose_name=_("Diegimas"),
+        related_name="items",
+    )
+    service = models.ForeignKey(
+        "vitrina_datasets.Dataset",
+        on_delete=models.PROTECT,
+        verbose_name=_("Duomenų paslauga"),
+        related_name="deployment_items",
+    )
+    # Its MAJOR is the picked MAJOR of the service.
+    version = models.ForeignKey(
+        "vitrina_structure.Version",
+        on_delete=models.PROTECT,
+        verbose_name=_("Versija"),
+        related_name="deployment_items",
+    )
+
+    class Meta:
+        verbose_name = _("Diegimo elementas")
+        verbose_name_plural = _("Diegimo elementai")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["deployment", "service", "version"],
+                name="unique_deployment_service_version",
+            )
+        ]

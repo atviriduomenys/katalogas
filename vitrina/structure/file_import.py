@@ -19,12 +19,12 @@ import re
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 
-from vitrina.datasets.models import Dataset, Relation
+from vitrina.datasets.models import Dataset, DCATResourceSubclass, Relation
 from vitrina.orgs.models import WhitelistedCodeName
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.models import (
@@ -49,6 +49,8 @@ from vitrina.structure.services import (
     add_element,
     add_relation,
     base_element_values,
+    latest_released_version,
+    open_root_draft,
     delete_element,
     edit_element,
     end_index,
@@ -106,8 +108,10 @@ def import_structure_file(version: Version, content: bytes, language: str, forma
     _check_vocab_block(version)
     with transaction.atomic():
         lock_manifest(version)
-        store_import_errors(version, messages)
-        _Writer(version, language).write(elements)
+        writer = _Writer(version, language)
+        writer.write(elements)
+        kept = [message.text for message in messages if not writer.pins(message.ref)]
+        store_import_errors(version, kept + writer.messages)
 
 
 def _check_vocab_block(version: Version) -> None:
@@ -124,19 +128,32 @@ def _check_vocab_block(version: Version) -> None:
     raise FileImportError(message)
 
 
-def read_elements(content: bytes, dataset: Dataset, format: str) -> tuple[list[FileElement], list[str]]:
+class ReadMessage(NamedTuple):
+    """A message of Spinta's read. `ref` is the model name of an unresolved base or `ref` (else empty)."""
+
+    text: str
+    ref: str = ""
+
+
+def _read_message(error: dict[str, Any]) -> ReadMessage:
+    context = error.get("context") or {}
+    unresolved = error.get("code") == "UnresolvedReference" and context.get("type") in ("base", "ref")
+    return ReadMessage(error["message"], context.get("ref", "") if unresolved else "")
+
+
+def read_elements(content: bytes, dataset: Dataset, format: str) -> tuple[list[FileElement], list[ReadMessage]]:
     """The rows of `dataset` in `content` read as `format`, in index order, and the messages of the rows Spinta ignored.
 
     The rows are read under the file's dataset name (`_file_name`), which is the catalogue name except for an information
     system.
     """
-    messages: list[str] = []
+    messages: list[ReadMessage] = []
     if format == "rdf":
         # Spinta writes the RDF as CSV first, and the CSV is read as any other (D-095).
         content, format = spinta_adapter.rdf_to_csv(content), "csv"
-    doc = spinta_adapter.copy(content, format, on_error=lambda error, _raised: messages.append(error["message"]))
+    doc = spinta_adapter.copy(content, format, on_error=lambda error, _raised: messages.append(_read_message(error)))
     if doc is None:
-        raise FileImportError("; ".join(messages) or "The file cannot be read.")
+        raise FileImportError("; ".join(message.text for message in messages) or "The file cannot be read.")
     dataset_name = _file_name(dataset, list(doc.get("dataset", {})))
     # A row belongs to the dataset whose path is its longest prefix, so `a/b` does not take the rows of `a/b/c`.
     dataset_paths = sorted(doc.get("dataset", {}), key=len, reverse=True)
@@ -265,8 +282,11 @@ class _Writer:
         self.header_uuid = ""
         # The uuid of each written element, by its kind and its path in the file.
         self.uuid_of: dict[tuple[str, str], str] = {}
-        # The model that owns a model or a property, by the element's path in the file: (uuid, path).
-        self.model_of: dict[str, tuple[str, str]] = {}
+        # The models of the file, by their path: (uuid, path). A property's model is its nearest model path.
+        self.models: dict[str, tuple[str, str]] = {}
+        # Import errors found while pinning (an ambiguous base), stored with the read messages.
+        self.messages: list[str] = []
+        self._owners: dict[str, list[Dataset]] = {}
         self.bases: dict[str, FileElement] = {}
         # The uuids the file matched or wrote. A draft row that is not in it is removed.
         self.claimed: set[str] = set()
@@ -296,19 +316,13 @@ class _Writer:
         self.uuid_of[("dataset", self.name)] = header.uuid
         self.bases = {element.path: element for element in elements if element.type == "base"}
         for element in elements:
-            if not element.in_file:
-                self._implied(element)
-            elif handler := self._handlers.get(element.type):
+            # An implied row (no `given`) is not written; its children find their model by their path.
+            if element.in_file and (handler := self._handlers.get(element.type)):
                 handler(element)
         self._sweep()
         self._relations()
 
     # Kinds
-
-    def _implied(self, element: FileElement) -> None:
-        """An implied row is not written. A property's children (`x[]` under `x`) belong to the model of `x`."""
-        if element.type == "property" and (owner := self.model_of.get(element.parent_path)) is not None:
-            self.model_of[element.path] = owner
 
     def _dataset(self, element: FileElement) -> None:
         edit_element(
@@ -365,7 +379,7 @@ class _Writer:
         row = self._match(ModelElement, element, name)
         model_uuid = self._store(ModelElement, row, values, element.id)
         self.uuid_of[("model", element.path)] = model_uuid
-        self.model_of[element.path] = (model_uuid, element.path)
+        self.models[element.path] = (model_uuid, element.path)
         self._base(element, model_uuid)
 
     def _base(self, element: FileElement, model_uuid: str) -> None:
@@ -375,16 +389,17 @@ class _Writer:
             return
         base = self.bases.get(element.base)
         base_uuid = base.id if base is not None else None
+        name = _model_name(self.name, _under(element.base, self.name))
         values = base_element_values(
-            name=element.base,
+            name=name,
             ref=_text(base.given, "ref") if base is not None else "",
             level_given=base.given.get("level") if base is not None else None,
         )
         write_model_base(self.version, model_uuid, base_uuid, values)
-        self.references.append(element.base)
+        self.references.append(name)
 
     def _property(self, element: FileElement) -> None:
-        if (owner := self.model_of.get(element.parent_path)) is None:
+        if (owner := self._owner(element.path)) is None:
             raise FileImportError(f'The row "{element.path}" has no model row in the file.')
         model_uuid, model_path = owner
         name = _under(element.path, model_path)
@@ -412,7 +427,15 @@ class _Writer:
         }
         row = self._match(PropertyElement, element, (model_uuid, name))
         self.uuid_of[("property", element.path)] = self._store(PropertyElement, row, values, element.id)
-        self.model_of[element.path] = (model_uuid, model_path)
+
+    def _owner(self, path: str) -> tuple[str, str] | None:
+        """The model that holds the row at `path`: the nearest model above it (its parent may be an implied row)."""
+        parent = path
+        while "/" in parent:
+            parent = parent.rsplit("/", 1)[0]
+            if parent in self.models:
+                return self.models[parent]
+        return None
 
     def _reference(self, element: FileElement, type_: str) -> tuple[str, str]:
         """The `ref` and `ref_props` of a property. A `ref` names a model, and the model is a reference (spec 6.4)."""
@@ -555,13 +578,29 @@ class _Writer:
         """The current rows of the kind `model` that no row of the file matched."""
         return [row for row in self._rows(model) if row.current_id is not None and row.uuid not in self.claimed]
 
+    def _owners_of(self, name: str) -> list[Dataset]:
+        if name not in self._owners:
+            self._owners[name] = _owning_datasets(name)
+        return self._owners[name]
+
+    def pins(self, name: str) -> bool:
+        """Whether a read message for `name` is not shown: it has an owner other than this dataset (D-109)."""
+        owners = self._owners_of(name) if name else []
+        return len(owners) > 1 or (len(owners) == 1 and owners[0].pk != self.dataset.pk)
+
     def _relations(self) -> None:
-        """A pin for each other dataset that a reference names (spec 6.4, D-025, D-063)."""
+        """A pin for each other dataset that a reference names (spec 6.4, D-025, D-063, D-108)."""
         targets = {}
         for full in dict.fromkeys(self.references):
-            target = _owning_dataset(full)
-            if target is not None and target.pk != self.dataset.pk:
-                targets.setdefault(target.pk, target)
+            owners = self._owners_of(full)
+            if len(owners) > 1:
+                names = ", ".join(f'"{owner.name}"' for owner in owners)
+                self.messages.append(
+                    f'The model "{full}" is in more than one information system: {names}. No pin is made.'
+                )
+                continue
+            if owners and owners[0].pk != self.dataset.pk:
+                targets.setdefault(owners[0].pk, owners[0])
         if not targets:
             return
         relation = Relation.objects.filter(name=Relation.DEPENDENCY).first()
@@ -603,15 +642,41 @@ def _element_of(row: VersionElement) -> Any:
     return row.current if row.current_id is not None else row.previous
 
 
-def _owning_dataset(full_name: str) -> Dataset | None:
-    """The dataset whose name is the longest prefix of `full_name` (a model's name starts with its dataset's name)."""
+def _owning_datasets(full_name: str) -> list[Dataset]:
+    """The dataset of a model name (D-108): the dataset whose name is the longest prefix of `full_name`, else the
+    information system that holds the model, found by the `is` row of its first segment."""
     parts = full_name.split("/")
     candidates = ["/".join(parts[:size]) for size in range(len(parts) - 1, 0, -1)]
     found = {dataset.name: dataset for dataset in Dataset.objects.filter(name__in=candidates).order_by("pk")}
     for name in candidates:
         if name in found:
-            return found[name]
-    return None
+            return [found[name]]
+    return _information_system_holders(full_name)
+
+
+def _information_system_holders(full_name: str) -> list[Dataset]:
+    """The information systems of the organization of the `is` row `full_name` starts with, whose open draft or latest
+    release has a current model row named `full_name` (D-108). The pin takes the release, never the draft."""
+    code_name, slash, _ = full_name.partition("/")
+    if not slash:
+        return []
+    row = WhitelistedCodeName.objects.filter(code_name=code_name, allowed_where__contains=[WhitelistedCodeName.IS])
+    if (row := row.first()) is None:
+        return []
+    systems = Dataset.objects.filter(
+        organization=row.organization, subclass__name=DCATResourceSubclass.INFORMATION_SYSTEM
+    ).order_by("pk")
+    holders = []
+    for system in systems:
+        versions = [version for version in (open_root_draft(system), latest_released_version(system)) if version]
+        if VersionElement.objects.filter(
+            version__in=versions,
+            element_type=_ct(ModelElement),
+            name=full_name,
+            current_id__isnull=False,
+        ).exists():
+            holders.append(system)
+    return holders
 
 
 def _ct(model: type):

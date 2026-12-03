@@ -20,8 +20,9 @@ from rdflib.namespace import SH
 
 from vitrina.comments.models import Comment
 from vitrina.datasets.factories import DCATResourceSubclassFactory, DatasetFactory, RelationFactory
+from vitrina.datasets.form_helpers import validate_dataset_name
 from vitrina.orgs.factories import OrganizationFactory, WhitelistedCodeNameFactory
-from vitrina.orgs.models import WhitelistedCodeName
+from vitrina.orgs.models import Organization, WhitelistedCodeName
 from vitrina.datasets.models import DatasetRelation, DCATResourceSubclass, Relation
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure import spinta as spinta_adapter
@@ -34,6 +35,7 @@ from vitrina.structure.imports import run_structure_import, upload_structure_imp
 from vitrina.structure.models import Manifest, ManifestState, StructureImport, StructureImportState
 from vitrina.structure.tasks import build_manifest_task, run_structure_import_task
 from vitrina.structure.models import (
+    BaseElement,
     DatasetHeader,
     DistributionElement,
     EnumElement,
@@ -973,3 +975,264 @@ def test_dataset_names__lists_the_datasets_of_the_file_in_order():
         ]
     )
     assert dataset_names(content.encode("utf-8"), "csv") == ["datasets/gov/x/first", "datasets/gov/x/second"]
+
+
+@pytest.mark.django_db
+def test_import__a_dotted_property_under_an_implied_one_is_written_under_its_model():
+    """Spinta implies `admin_unit.name` from `admin_unit.name@lt`. The implied row has no index, so it is read before its
+    parent `admin_unit`: the child still gets the model (dsa.csv of bug-12, R8)."""
+    version = _draft()
+    rows = [
+        DATASET,
+        {"model": "Apskritis", "ref": "code", "title": "Apskritis"},
+        {"property": "code", "type": "integer", "level": "5", "access": "open"},
+        {"property": "admin_unit", "type": "ref", "ref": "Apskritis[code]", "level": "4", "access": "open"},
+        {"property": "admin_unit.code", "type": "integer"},
+        {"property": "admin_unit.name@lt", "type": "string"},
+    ]
+
+    _import(version, rows)
+
+    assert _property(version, "Apskritis", "admin_unit.name@lt").current.type == "string"
+
+
+BUG12 = GOLDEN / "bug12"
+CHAIN_IS = "datasets/gov/rc/ar"
+CHAIN_DATASET = "datasets/gov/rc/ar/uapi/addr"
+
+
+def _chain_organization() -> Organization:
+    """The organization of the chain: `locn` is a vocab row, `addresses` an is row (bug-12, spec 4.4, 4.7)."""
+    organization = OrganizationFactory(name="datasets/gov/rc/")
+    WhitelistedCodeNameFactory(organization=organization, code_name="locn", allowed_where=[WhitelistedCodeName.VOCAB])
+    WhitelistedCodeNameFactory(organization=organization, code_name="addresses", allowed_where=[WhitelistedCodeName.IS])
+    return organization
+
+
+def _chain_draft(name: str, subclass: str, organization: Organization) -> Version:
+    dataset = DatasetFactory(
+        metadata=name,
+        organization=organization,
+        subclass=DCATResourceSubclassFactory(name=subclass),
+        title={"en": "Title", "lt": "Title"},
+        description={"en": "Description", "lt": "Description"},
+    )
+    return get_or_create_root_draft(dataset)
+
+
+def _base_names(version: Version) -> dict[str, str]:
+    """The base name of each model of the draft, by model name (`""` when the model has no base row)."""
+    bases = {row.current.model_uuid: row.current.name for row in _current_rows(version, BaseElement)}
+    return {name: bases.get(row.uuid, "") for name, row in _current(version, ModelElement).items()}
+
+
+def _pins(version: Version) -> set[str]:
+    """The names of the datasets the draft depends on, by a dependency pin."""
+    rows = DatasetRelation.objects.filter(version=version, relation__name=Relation.DEPENDENCY)
+    return {row.part_of.name for row in rows}
+
+
+def _chain_import(version: Version, path: Path) -> None:
+    import_structure_file(version, path.read_bytes(), language="lt", format="csv")
+
+
+@pytest.mark.django_db
+def test_import__vocab_locn_block_writes_its_models_properties_and_rdfs_prefix():
+    """R5: the `locn` block is written (25 properties), the other blocks are ignored, and the file has no import error."""
+    version = _chain_draft("locn", DCATResourceSubclass.APROF, _chain_organization())
+
+    _chain_import(version, GOLDEN / "vocab_locn.csv")
+
+    assert set(_current(version, ModelElement)) == {
+        "locn/AdminUnit",
+        "locn/LocatorDesignator",
+        "locn/Address",
+        "locn/Geometry",
+    }
+    assert len(_current_rows(version, PropertyElement)) == 25
+    assert "rdfs" in {row.current.name for row in _current_rows(version, PrefixElement)}
+    assert structure_error_messages(version) == []
+
+
+@pytest.mark.django_db
+def test_import__kdsa_with_base_cells_links_each_is_model_to_the_aprof_model():
+    """R7: the IS model with a `base` cell gets the `locn` model as its base, and a dependency pin to `locn`."""
+    organization = _chain_organization()
+    vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
+    _chain_import(vocab, GOLDEN / "vocab_locn.csv")
+    RelationFactory(name=Relation.DEPENDENCY)
+    information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+
+    _chain_import(information_system, BUG12 / "kdsa_base.csv")
+
+    assert _base_names(information_system)["addresses/AdminUnit"] == "locn/AdminUnit"
+    assert _base_names(information_system)["addresses/Location"] == ""
+    assert _pins(information_system) == {"locn"}
+    assert structure_error_messages(information_system) == []
+
+
+@pytest.mark.django_db
+def test_import__vocab_then_kdsa_then_dsa_make_the_base_chain_without_errors():
+    """R5 to R8, in the order of the demo: each file is imported once, and each base resolves and is pinned."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
+    _chain_import(vocab, GOLDEN / "vocab_locn.csv")
+    information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+    _chain_import(information_system, BUG12 / "kdsa_base.csv")
+    dataset = _chain_draft(CHAIN_DATASET, DCATResourceSubclass.DATASET, organization)
+
+    _chain_import(dataset, BUG12 / "dsa.csv")
+
+    bases = _base_names(dataset)
+    assert bases and set(bases.values()) == {"addresses/Location"}
+    assert _pins(dataset) == {CHAIN_IS}
+    assert structure_error_messages(dataset) == []
+
+
+@pytest.mark.django_db
+def test_import__a_dataset_name_of_the_chain_passes_the_form_rule():
+    """The DATASET of the chain is under the organization namespace, so the form accepts its name (bug-12, step 9)."""
+    organization = _chain_organization()
+
+    validate_dataset_name(CHAIN_DATASET, dataset=None, organization=organization)
+
+
+@pytest.mark.django_db
+@pytest.mark.xfail(
+    strict=True, reason="the export writes a cross-dataset base without its slash (manifest.py _base, task 54)"
+)
+def test_export__an_information_system_with_a_base_imports_back_with_the_base():
+    """The round trip (D-107) keeps the base row of a model: the export imports back into the same draft, base included."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
+    _chain_import(vocab, GOLDEN / "vocab_locn.csv")
+    information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+    _chain_import(information_system, BUG12 / "kdsa_base.csv")
+    before = _base_names(information_system)
+
+    import_structure_file(information_system, _export_csv(information_system), language="lt", format="csv")
+
+    assert _base_names(information_system) == before
+    assert structure_error_messages(information_system) == []
+
+
+ADDRESS_LOCATION = [
+    {"dataset": "addresses", "title": "Addresses", "description": "Addresses description"},
+    {"model": "Location", "ref": "code", "title": "Location"},
+    {"property": "code", "type": "string", "level": "2", "access": "open", "title": "Code"},
+]
+CHAIN_BASE = [
+    {"base": "/addresses/Location", "ref": "code"},
+    {"model": "Office", "ref": "code", "title": "Office"},
+    {"property": "code", "type": "integer", "level": "5", "access": "open", "title": "Code"},
+]
+
+
+def _is_holding_location(organization: Organization, name: str) -> Version:
+    """An information system draft named `name` in `organization`, whose draft holds `addresses/Location`."""
+    version = _chain_draft(name, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+    _import(version, ADDRESS_LOCATION)
+    return version
+
+
+def _dsa_with_base(organization: Organization) -> Version:
+    """The DATASET of the chain in `organization`, whose one model has the base `/addresses/Location`."""
+    version = _chain_draft(CHAIN_DATASET, DCATResourceSubclass.DATASET, organization)
+    _import(version, [CHAIN_HEADER, *CHAIN_BASE])
+    return version
+
+
+CHAIN_HEADER = {"dataset": CHAIN_DATASET, "title": "Addr", "description": "Addr description"}
+
+
+@pytest.mark.django_db
+def test_import__a_base_held_by_one_information_system_of_the_organization_is_pinned_to_it():
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    holder = _is_holding_location(organization, CHAIN_IS)
+
+    version = _dsa_with_base(organization)
+
+    assert _base_names(version)[f"{CHAIN_DATASET}/Office"] == "addresses/Location"
+    assert _pins(version) == {CHAIN_IS}
+    assert DatasetRelation.objects.get(version=version).part_of == holder.dataset
+    assert structure_error_messages(version) == []
+
+
+@pytest.mark.django_db
+def test_import__a_base_held_by_two_information_systems_gets_no_pin_and_the_error_names_both():
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    _is_holding_location(organization, CHAIN_IS)
+    _is_holding_location(organization, "datasets/gov/rc/other")
+
+    version = _dsa_with_base(organization)
+
+    assert _pins(version) == set()
+    messages = structure_error_messages(version)
+    assert len(messages) == 1
+    assert CHAIN_IS in messages[0] and "datasets/gov/rc/other" in messages[0]
+
+
+@pytest.mark.django_db
+def test_import__a_base_no_information_system_holds_gets_no_pin():
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+
+    version = _dsa_with_base(organization)
+
+    assert _pins(version) == set()
+
+
+@pytest.mark.django_db
+def test_import__a_base_whose_prefix_is_no_is_row_gets_no_pin():
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    _is_holding_location(organization, CHAIN_IS)
+    WhitelistedCodeName.objects.filter(organization=organization, code_name="addresses").delete()
+
+    version = _dsa_with_base(organization)
+
+    assert _pins(version) == set()
+
+
+@pytest.mark.django_db
+def test_import__a_base_no_owner_has_is_keeps_its_read_message():
+    """A name with no owner is a missing link: its read message stays (D-109)."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+
+    version = _chain_draft(CHAIN_DATASET, DCATResourceSubclass.DATASET, organization)
+    _import(version, [CHAIN_HEADER, {"base": "/nowhere/Location", "ref": "code"}, *CHAIN_BASE[1:]])
+
+    assert _pins(version) == set()
+    messages = structure_error_messages(version)
+    assert len(messages) == 1
+    assert "nowhere/Location" in messages[0]
+
+
+@pytest.mark.django_db
+def test_import__a_base_is_pinned_from_a_dataset_of_another_organization():
+    RelationFactory(name=Relation.DEPENDENCY)
+    _is_holding_location(_chain_organization(), CHAIN_IS)
+
+    version = _dsa_with_base(OrganizationFactory())
+
+    assert _pins(version) == {CHAIN_IS}
+
+
+@pytest.mark.django_db
+def test_import__a_base_is_pinned_to_the_latest_release_of_its_information_system():
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    root = _is_holding_location(organization, CHAIN_IS)
+    Version.objects.filter(pk=root.pk).update(draft=False, status=VersionStatus.PRE_RELEASE, major=1, minor=0, patch=0)
+    root.refresh_from_db()
+    create_draft(root.dataset, parent=root)
+
+    version = _dsa_with_base(organization)
+
+    assert DatasetRelation.objects.get(version=version).target_version == root

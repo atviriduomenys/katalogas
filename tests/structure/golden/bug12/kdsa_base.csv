@@ -1,0 +1,28 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,level,status,visibility,access,uri,eli,title,description
+,addresses,,,,,registry,,,,,,,,,,,"https://www.e-tar.lt/portal/lt/legalAct/TAR.839B704AEA5E/asr 715 Dėl Lietuvos Respublikos teritorijos administracinių vienetų, gyvenamųjų vietovių ir gatvių valst…"
+,,,,,,prefix,ar,,,,,,,https://www.e-tar.lt/portal/lt/legalAct/TAR.839B704AEA5E/asr#,,Adresų registro nuostatai,
+,,,,,,,ldtype,,,,,,,http://inspire.ec.europa.eu/codelist/LocatorDesignatorTypeValue/,,,
+,,,,,,,cv,,,,,,,http://data.europa.eu/m8g/,,,
+,,,,,,,atutype,,,,,,,http://publications.europa.eu/resource/authority/atu-type/,,,
+,,,,,,,rdfs,,,,,,,http://www.w3.org/2000/01/rdf-schema#,,,
+,,,,,,,dct,,,,,,,http://purl.org/dc/terms/,,,
+,,,,,,,locn,,,,,,,http://www.w3.org/ns/locn#,,,
+,,,,,,,,,,,,,,,,,
+,,,/locn/AdminUnit,,,,,,,,,,,,,,
+,,,,AdminUnit,,,code,,,5,develop,public,,cv:AdminUnit,"ar:14.1, ar:14.2, ar:14.3",,
+,,,,,_id,integer,,,,5,develop,package,open,dct:identifier,,,
+,,,,,code,integer,,,,5,develop,public,open,cv:code,"ar:15.1.1",,
+,,,,,level,string,,,,5,develop,public,open,cv:level,,Tipas,"Administracinio vieneto tipas (apskritis, savivaldybė, seniūnija)"
+,,,,,,enum,,apskritis,,5,develop,public,open,atutype:LTU_APS,"ar:15.2.1.2",Apskritis,
+,,,,,,,,savivaldybe,,5,develop,public,open,atutype:LTU_SV,"ar:15.2.2.2",Savivaldybė,
+,,,,,,,,seniūnija,,5,develop,public,open,atutype:LTU_SEN,"ar:15.2.3.2",Seniūnija,
+,,,,,name,text,,,,5,develop,public,open,rdfs:label,,Vardas,Administracinio vieneto vardas kilmininko linksniu
+,,,,,name@lt,string,,,,5,develop,public,open,,"ar:15.2.1.1, ar:15.2.2.1, ar:15.2.3.1",,
+,,,/,,,,,,,,,,,,,,
+,,,,Location,,,code,,,5,develop,public,,locn:Location,,Gyvenamoji vietovė,Gyvenamoji vietovė
+,,,,,_id,integer,,,,5,develop,package,open,dct:identifier,,,
+,,,,,code,integer,,,,5,develop,public,open,dct:identifier,,Identifikavimo kodas,Gyvenamosios vietovės identifikavimo kodas
+,,,,,name,text,,,,5,develop,public,open,locn:geographicalName,,Vardas,Gyvenamosios vietovės vardas vardininko linksniu
+,,,,,name@lt,string,,,,5,develop,public,open,,,,
+,,,,,geometry,"geometry(point,3346)",,,,4,develop,package,open,locn:geometry,,Rinkinio galiojimo pradžia,Gyvenamosios vietovės rinkinio galiojimo pradžios data
+,,,,,admin_unit,ref,AdminUnit,,,4,develop,package,open,cv:adminUnit,,Priklausomybė administraciniam vienetui,"Gyvenamosios vietovės savivaldybė arba seniūnija, kurios teritorijoje yra gyvenamoji vietovė."

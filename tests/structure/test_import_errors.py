@@ -52,6 +52,8 @@ def _draft(subclass: str, name: str, vocab: bool = True) -> Version:
     organization = OrganizationFactory()
     if subclass == DCATResourceSubclass.APROF and vocab:
         WhitelistedCodeNameFactory(organization=organization, code_name=name, allowed_where=[WhitelistedCodeName.VOCAB])
+    if subclass == DCATResourceSubclass.INFORMATION_SYSTEM:
+        WhitelistedCodeNameFactory(organization=organization, code_name=name, allowed_where=[WhitelistedCodeName.IS])
     dataset = DatasetFactory(
         metadata=name,
         organization=organization,

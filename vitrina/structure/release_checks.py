@@ -14,9 +14,10 @@ from django.utils.translation import gettext_lazy as _
 from vitrina.comments.models import Comment
 from vitrina.datasets.models import DatasetRelation
 from vitrina.structure import ChangeKind
-from vitrina.structure.models import Manifest, ManifestState, Version, VersionElement
+from vitrina.structure.manifest_build import dependency_versions
+from vitrina.structure.models import Manifest, ManifestState, ServiceMember, Version, VersionElement
 from vitrina.structure.semver import VersionNumber
-from vitrina.structure.services import PINNED_RELATIONS, upstream_numbered
+from vitrina.structure.services import PINNED_RELATIONS, is_uapi_service, upstream_numbered
 
 
 class ReleaseProblem(NamedTuple):
@@ -35,36 +36,99 @@ class ReleaseBlocked(Exception):
 
 
 STRUCTURE_ERRORS_MESSAGE = _("Juodraštyje yra struktūros klaidų. Ištaisykite jas prieš išleidžiant.")
+NO_MEMBERS_MESSAGE = _("Paslaugos versijoje nėra nei vieno duomenų rinkinio.")
 
 
 def release_problems(version: Version, number: VersionNumber | None) -> list[ReleaseProblem]:
     """The checks that fail for releasing the draft `version` as `number`. Empty when every check passes.
 
     An APROF has no `number` (its upstream version is its number), and no change check (spec 5.7, D-094).
+    A UAPI service has no element rows, so it has the member checks instead of the change checks (spec 5.7).
     """
     problems = []
+    service = is_uapi_service(version.dataset)
     if upstream_numbered(version.dataset):
         if not version.upstream_version:
             problems.append(ReleaseProblem(None, _("Nenurodytas išorinis versijos numeris. Importuokite struktūrą.")))
     else:
         if _number_taken(version, number):
             problems.append(ReleaseProblem("number", _("Tokia versija jau išleista.")))
-        if (minimum := minimum_number(version)) is not None and number < minimum:
-            problems.append(
-                ReleaseProblem(
-                    "number", _("Pakeitimams reikia ne mažesnio numerio: %(minimum)s.") % {"minimum": minimum}
+        if service:
+            problems += _member_problems(version)
+        else:
+            if (minimum := minimum_number(version)) is not None and number < minimum:
+                problems.append(
+                    ReleaseProblem(
+                        "number", _("Pakeitimams reikia ne mažesnio numerio: %(minimum)s.") % {"minimum": minimum}
+                    )
                 )
-            )
-        if not has_changes(version):
-            problems.append(ReleaseProblem(None, _("Juodraštyje nėra pakeitimų.")))
+            if not has_changes(version):
+                problems.append(ReleaseProblem(None, _("Juodraštyje nėra pakeitimų.")))
     problems += _pin_problems(version)
-    if _manifest_not_ready(version):
-        problems.append(
-            ReleaseProblem(None, _("Juodraščio Manifest dar atnaujinamas. Palaukite, kol baigsis apdorojimas."))
-        )
-    if has_structure_errors(version):
-        problems.append(ReleaseProblem(None, STRUCTURE_ERRORS_MESSAGE))
+    if not service:
+        if _manifest_not_ready(version):
+            problems.append(
+                ReleaseProblem(None, _("Juodraščio Manifest dar atnaujinamas. Palaukite, kol baigsis apdorojimas."))
+            )
+        if has_structure_errors(version):
+            problems.append(ReleaseProblem(None, STRUCTURE_ERRORS_MESSAGE))
     return problems
+
+
+def _member_problems(version: Version) -> list[ReleaseProblem]:
+    """The checks of a service draft (spec 5.7): it has a member, no member is a draft, and every dataset its members reach
+    through pins has a version number. A member that is also reached is checked as a member only."""
+    members = list(ServiceMember.objects.filter(service_version=version).select_related("object", "version"))
+    if not members:
+        return [ReleaseProblem(None, NO_MEMBERS_MESSAGE)]
+    problems = [
+        ReleaseProblem(None, _("Duomenų rinkinio %(name)s versija yra juodraštis.") % {"name": member.object.title})
+        for member in members
+        if member.version.draft
+    ]
+    member_pks = {member.version_id for member in members}
+    reached: dict[int, Version] = {}
+    for member in members:
+        for target in dependency_versions(member.version):
+            if target.pk not in member_pks:
+                reached.setdefault(target.pk, target)
+    problems += [
+        ReleaseProblem(
+            None,
+            _("Priklausomas duomenų rinkinys %(name)s neturi išleistos versijos su numeriu.")
+            % {"name": target.dataset.title},
+        )
+        for target in reached.values()
+        if not _has_number(target)
+    ]
+    return problems + _conflict_problems(members)
+
+
+def _conflict_problems(members: list[ServiceMember]) -> list[ReleaseProblem]:
+    """Rule 4: a dataset that the members reach, as members or through pins, at two different versions (spec 6.10, D-117).
+
+    A member's own version counts too, so a member reached at another version is a conflict as well.
+    """
+    versions_of: dict[int, list[Version]] = {}
+    for member in members:
+        for version in [member.version, *dependency_versions(member.version)]:
+            versions = versions_of.setdefault(version.dataset_id, [])
+            if all(version.pk != seen.pk for seen in versions):
+                versions.append(version)
+    return [
+        ReleaseProblem(
+            None,
+            _("Duomenų rinkinys %(name)s pasiekiamas skirtingomis versijomis: %(versions)s.")
+            % {"name": versions[0].dataset.title, "versions": " ir ".join(version.label for version in versions)},
+        )
+        for versions in versions_of.values()
+        if len(versions) > 1
+    ]
+
+
+def _has_number(version: Version) -> bool:
+    """A released version has a number: its (major, minor, patch), or its upstream version for an APROF (spec 5.1)."""
+    return not version.draft and (version.upstream_version is not None or version.major is not None)
 
 
 def minimum_number(version: Version) -> VersionNumber | None:

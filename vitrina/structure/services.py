@@ -277,7 +277,12 @@ def _new_draft(resource: Dataset, parent: Version | None) -> Version:
     if parent is not None:
         _share_elements(parent, draft)
         _copy_members(parent, draft)
-    if parent is not None and (parent_manifest := Manifest.objects.filter(version=parent).first()):
+    # A service's composite is cached at its release only (spec 6.5), so a service draft does not copy its parent's.
+    if (
+        parent is not None
+        and not is_uapi_service(resource)
+        and (parent_manifest := Manifest.objects.filter(version=parent).first())
+    ):
         if parent_manifest.state == ManifestState.DONE:
             Manifest.objects.create(
                 version=draft,
@@ -1062,6 +1067,7 @@ def release_draft(
     The row and its URL stay, and no element is copied. The Manifest is built in the same transaction, so a failing
     build rolls the release back. Raises ReleaseBlocked when a check fails (spec 5.4, 6.7).
     """
+    from vitrina.structure.composite import cache_composite  # composite imports manifest_build, as below
     from vitrina.structure.manifest_build import build_manifest  # manifest_build imports this module
     from vitrina.structure.release_checks import (
         STRUCTURE_ERRORS_MESSAGE,
@@ -1086,10 +1092,13 @@ def release_draft(
         version.released = released
         version.description = description
         version.save()
-        build_manifest(version)
-        # The build stores the errors of a fresh check. A release with errors is rolled back (spec 6.7).
-        if has_structure_errors(version):
-            raise ReleaseBlocked([ReleaseProblem(None, STRUCTURE_ERRORS_MESSAGE)])
+        if is_uapi_service(version.dataset):
+            cache_composite(version)
+        else:
+            build_manifest(version)
+            # The build stores the errors of a fresh check. A release with errors is rolled back (spec 6.7).
+            if has_structure_errors(version):
+                raise ReleaseBlocked([ReleaseProblem(None, STRUCTURE_ERRORS_MESSAGE)])
     return version
 
 

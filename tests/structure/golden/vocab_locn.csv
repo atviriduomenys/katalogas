@@ -1,0 +1,73 @@
+id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description
+,locn,,,,,,,,,,,,,,,,,,,
+,,,,,,prefix,rdfs,,,,,,,,,,http://www.w3.org/2000/01/rdf-schema#,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,AdminUnit,,,,,,,,,,develop,private,open,http://data.europa.eu/m8g/AdminUnit,,Administrative Unit,A detailed administrative unit organized in a hierarchy.
+,,,,,code[],ref,/skos/Concept,,,,,,,develop,private,open,http://data.europa.eu/m8g/code,,code,The classification of the administrative unit.
+,,,,,level[],ref,/skos/Concept,,,,,,,develop,private,open,http://data.europa.eu/m8g/level,,level,The level of the administrative unit in the hierarchy.
+,,,,,label[],string,,,,,,,,develop,private,open,rdfs:label,,name,"Official, geographical name of the administrative unit, given in different languages where required."
+,,,,,,,,,,,,,,,,,,,,
+,,,,LocatorDesignator,,,,,,,,,,develop,private,open,http://inspire.ec.europa.eu/ont/ad#LocatorDesignator,,,
+,,,,,locator_designator_designator[],string,,,,,,,,develop,private,open,http://inspire.ec.europa.eu/ont/ad#LocatorDesignator.designator,,designator,The identifying part of the locator designator composed by one or more digits or other characters.
+,,,,,locator_designator_type[],ref,/skos/Concept,,,,,,,develop,private,open,http://inspire.ec.europa.eu/ont/ad#LocatorDesignator.type,,type,"The type of locator value, which enables an application to interpret, parse or format it according to certain rules."
+,,,,,,,,,,,,,,,,,,,,
+,,,,Address,,,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#Address,,,
+,,,,,admin_unit[],ref,AdminUnit,,,,,,,develop,private,open,http://data.europa.eu/m8g/adminUnit,,administrative unit,The adminUnit relationship links an Address with the Administrative Unit class.
+,,,,,has_locator_designator[],ref,LocatorDesignator,,,,,,,develop,private,open,http://data.europa.eu/m8g/hasLocatorDesignator,,has locator designator,A number or a sequence of characters that uniquely identifies the locator within the relevant scope(s).
+,,,,,address_area[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#addressArea,,address area,The name of a geographic area that groups Addresses.
+,,,,,address_id[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#addressId,,address ID,A globally unique identifier for each instance of an Address.
+,,,,,admin_unit_l1[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#adminUnitL1,,administrative unit level 1,"The name of the uppermost level of the address, almost always a country."
+,,,,,admin_unit_l2[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#adminUnitL2,,administrative unit level 2,"The name of a secondary level/region of the address, usually a county, state or other such area that typically encompasses several localities."
+,,,,,full_address[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#fullAddress,,full address,The complete address written as a string.
+,,,,,locator_designator[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#locatorDesignator,,locator designator,A number or sequence of characters that uniquely identifies the locator within the relevant scope.
+,,,,,locator_name[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#locatorName,,locator name,"Proper noun(s) applied to the real world entity identified by the locator. The locator name could be the name of the property or complex, of the building or part of the building, or it could be the name of a room inside a building."
+,,,,,po_box[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#poBox,,post office box,"A location designator for a postal delivery point at a post office, usually a number."
+,,,,,post_code[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#postCode,,post code,The code created and maintained for postal purposes to identify a subdivision of addresses and postal delivery points.
+,,,,,post_name[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#postName,,post name,A name created and maintained for postal purposes to identify a subdivision of addresses and postal delivery points.
+,,,,,thoroughfare[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#thoroughfare,,thoroughfare,The name of a passage or way through from one location to another.
+,,,,,,,,,,,,,,,,,,,,
+,,,,Geometry,,,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#Geometry,,,
+,,,,,coordinates[],string,,,,,,,,develop,private,open,http://data.europa.eu/m8g/coordinates,,coordinates,	A list of geographic coordinates that define the extent of the Geometry.
+,,,,,crs[],uri,,,,,,,,develop,private,open,http://data.europa.eu/m8g/crs,,crs,An identifier for the coordinate reference system.
+,,,,,geometry_type[],ref,/skos/Concept,,,,,,,develop,private,open,http://data.europa.eu/m8g/geometryType,,geometry type,The classification of the Geometry.
+,,,,,latitude[],string,,,,,,,,develop,private,open,http://data.europa.eu/m8g/latitude,,latitude,The geographic coordinate that specifies the north / south position of the geometry on the Earth's surface.
+,,,,,longitude[],string,,,,,,,,develop,private,open,http://data.europa.eu/m8g/longitude,,longitude,The geographic coordinate that specifies the east / west position of the Geometry on the Earth's surface.
+,,,,,as_gml[],string,,,,,,,,develop,private,open,http://www.opengis.net/ont/geosparql#asGML,,gml,The expression of the Geometry in Geography Markup Language.
+,,,,,as_wkt[],string,,,,,,,,develop,private,open,http://www.opengis.net/ont/geosparql#asWKT,,wkt,"An expression of the Geometry in WKT, the Well-Known Text markup language."
+,dc,,,,,,,,,,,,,,,,,,,
+,,,,,,prefix,dc,,,,,,,,,,http://purl.org/dc/terms/,,,
+,,,,,,,rdfs,,,,,,,,,,http://www.w3.org/2000/01/rdf-schema#,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,Location,,,,,,,,,,develop,private,open,dc:Location,,,
+,,,,,see_also[],uri,,,,,,,,develop,private,open,rdfs:seeAlso,,geographic identifier,A reference in the form of a Uniform Resource Identifier to the Location.
+,,,,,geographic_name[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#geographicName,,geographic name,A textual description for a Location.
+,rdf,,,,,,,,,,,,,,,,,,,
+,,,,,,prefix,rdf,,,,,,,,,,http://www.w3.org/1999/02/22-rdf-syntax-ns#,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,LangString,,,,,,,,,,develop,private,open,rdf:langString,,langString,The datatype of language-tagged string values
+,rdfs,,,,,,,,,,,,,,,,,,,
+,,,,,,prefix,rdfs,,,,,,,,,,http://www.w3.org/2000/01/rdf-schema#,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,Literal,,,,,,,,,,develop,private,open,rdfs:Literal,,Literal,"The class of literal values, eg. textual strings and integers."
+,,,,,,,,,,,,,,,,,,,,
+,,,,Resource,,,,,,,,,,develop,private,open,rdfs:Resource,,Resource,"The class resource, everything."
+,,,,,registered_address[],string,,,,,,,,develop,private,open,http://data.europa.eu/m8g/registeredAddress,,registered address,The registered address relationship links a Resource with the legally registered Address.
+,,,,,address[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#address,,address,Associates any Resource with the corresponding Address.
+,,,,,geometry[],string,,,,,,,,develop,private,open,http://www.w3.org/ns/locn#geometry,,geometry,Associates any Resource with the corresponding Geometry.
+,,,,,location[],ref,/dc/Location,,,,,,,develop,private,open,http://www.w3.org/ns/locn#location,,location,Associates any Resource with the corresponding Location.
+,skos,,,,,,,,,,,,,,,,,,,
+,,,,,,prefix,skos,,,,,,,,,,http://www.w3.org/2004/02/skos/core#,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,Concept,,,,,,,,,,develop,private,open,skos:Concept,,Concept,An idea or notion; a unit of thought.
+,xsd,,,,,,,,,,,,,,,,,,,
+,,,,,,prefix,xsd,,,,,,,,,,http://www.w3.org/2001/XMLSchema#,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,Anyuri,,,,,,,,,,develop,private,open,xsd:anyURI,,,
+,,,,,,,,,,,,,,,,,,,,
+,,,,String,,,,,,,,,,develop,private,open,xsd:string,,,

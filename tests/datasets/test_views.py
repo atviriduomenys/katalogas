@@ -74,9 +74,12 @@ from vitrina.settings import SPINTA_SERVER_URL
 from tests.structure.helpers import add_header_element, add_model_element
 from vitrina.structure.factories import ModelFactory, VersionFactory
 from vitrina.structure import VersionStatus
-from vitrina.structure.models import Metadata, Model, PropertyElement, VersionElement
+from vitrina.structure.models import Metadata, ModelElement, PropertyElement, VersionElement
 from vitrina.structure.models import Version as StructureVersion
 from vitrina.structure.services import create_draft, ensure_dataset_header
+from vitrina.structure.imports import run_structure_import
+from vitrina.structure.models import StructureImport, StructureImportState
+from vitrina.structure.tasks import build_manifest_task, run_structure_import_task
 from vitrina.testing.templates import strip_empty_lines
 from vitrina.users.factories import UserFactory, ManagerFactory
 from vitrina.users.models import User
@@ -3895,6 +3898,7 @@ class TestDatasetStructureImport:
         form["file"] = Upload("manifest.csv", manifest.encode())
 
         form.submit()
+        _run_structure_import(StructureImport.objects.get())
 
         dataset.refresh_from_db()
         structure = DatasetStructure.objects.get(dataset=dataset)
@@ -3902,7 +3906,7 @@ class TestDatasetStructureImport:
         assert dataset.current_structure == structure
         assert structure.file.original_filename == "manifest.csv"
         element = VersionElement.objects.get(uuid="5", element_type=ContentType.objects.get_for_model(PropertyElement))
-        assert element.current.ref == "/datasets/gov/ref/dataset/Continent"
+        assert element.current.ref == "datasets/gov/ref/dataset/Continent"
 
 
 def _named_dataset() -> Dataset:
@@ -3979,10 +3983,12 @@ class TestDatasetStructureImportParentVersion:
         form.submit()
 
         draft = StructureVersion.objects.get(parent=v1, draft=True)
-        assert Model.objects.filter(metadata_version=draft).exists()
+        root = StructureVersion.objects.get(dataset=dataset, draft=True, parent__isnull=True)
+        assert _run_structure_import(StructureImport.objects.get()).state == StructureImportState.DONE
+        assert "datasets/gov/ivpk/adk/Dataset" in _current_names(draft, ModelElement)
         assert not StructureVersion.objects.filter(parent=v2).exists()
-        assert not Model.objects.filter(metadata_version__in=[v1, v2]).exists()
-        assert not Model.objects.filter(metadata_version__draft=True, metadata_version__parent__isnull=True).exists()
+        assert not _current_names(v1, ModelElement) and not _current_names(v2, ModelElement)
+        assert not _current_names(root, ModelElement)
 
     def test_no_released_version_hides_field_and_imports_into_root_draft(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
@@ -3997,7 +4003,8 @@ class TestDatasetStructureImportParentVersion:
         form["file"] = Upload("file.csv", MANIFEST.encode())
         form.submit()
 
-        assert Model.objects.filter(metadata_version=root).exists()
+        assert _run_structure_import(StructureImport.objects.get()).state == StructureImportState.DONE
+        assert "datasets/gov/ivpk/adk/Dataset" in _current_names(root, ModelElement)
 
     def test_root_draft_url_redirects_once_a_version_is_released(self, app: DjangoTestApp):
         user = UserFactory(is_staff=True)
@@ -4022,6 +4029,73 @@ class TestDatasetStructureImportParentVersion:
         ]
 
         assert "parent" not in form.fields
+
+
+def _run_structure_import(record: StructureImport) -> StructureImport:
+    """Runs the import job and its post-processing in the test, as the Celery worker does after the commit."""
+    with patch.object(run_structure_import_task, "apply_async"), patch.object(build_manifest_task, "apply_async"):
+        run_structure_import(record.pk, record.task_id)
+    return StructureImport.objects.get(pk=record.pk)
+
+
+def _upload_structure(app: DjangoTestApp, url: str, file_name: str, data: bytes, django_capture_on_commit_callbacks):
+    """Submits the structure import form at `url` and returns the import record it queued, or None."""
+    form = app.get(url).forms["dataset-structure-form"]
+    form["file"] = Upload(file_name, data)
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        patch.object(run_structure_import_task, "apply_async"),
+    ):
+        form.submit()
+    return StructureImport.objects.order_by("pk").last()
+
+
+class TestDatasetStructureImportRunsTheFileImporter:
+    """The Importuoti form stores the file as a StructureImport and its job writes the elements (bug-10)."""
+
+    @pytest.mark.parametrize("subclass", ["information_system", "dataset"])
+    def test_upload_writes_the_models_and_properties_of_the_file(
+        self, app: DjangoTestApp, subclass: str, django_capture_on_commit_callbacks
+    ):
+        dataset = _named_dataset()
+        dataset.subclass = DCATResourceSubclassFactory(name=subclass)
+        dataset.save()
+        version = VersionFactory(dataset=dataset, status=VersionStatus.DRAFT)
+        app.set_user(UserFactory(is_superuser=True))
+
+        record = _upload_structure(
+            app,
+            reverse("dataset-structure-import", args=[dataset.pk, version.pk]),
+            "manifest.csv",
+            MANIFEST.encode(),
+            django_capture_on_commit_callbacks,
+        )
+
+        assert _run_structure_import(record).state == StructureImportState.DONE
+        assert "datasets/gov/ivpk/adk/Dataset" in _current_names(version, ModelElement)
+        assert {"id", "title"} <= set(_current_names(version, PropertyElement))
+
+    def test_upload_with_a_bad_suffix_is_refused_before_any_record(self, app: DjangoTestApp):
+        dataset = _named_dataset()
+        version = VersionFactory(dataset=dataset, status=VersionStatus.DRAFT)
+        app.set_user(UserFactory(is_superuser=True))
+        form = app.get(reverse("dataset-structure-import", args=[dataset.pk, version.pk])).forms[
+            "dataset-structure-form"
+        ]
+        form["file"] = Upload("manifest.json", MANIFEST.encode())
+
+        response = form.submit()
+
+        assert response.status_code == 200
+        assert StructureImport.objects.count() == 0
+        assert not DatasetStructure.objects.filter(dataset=dataset).exists()
+
+
+def _current_names(version, model) -> list[str]:
+    rows = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(model), current_id__isnull=False
+    ).prefetch_related("current")
+    return [row.current.name for row in rows]
 
 
 def test_dataset_structure_history_url(app: DjangoTestApp):

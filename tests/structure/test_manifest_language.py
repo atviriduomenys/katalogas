@@ -6,6 +6,8 @@ import csv
 import io
 
 import pytest
+from unittest.mock import patch
+
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
@@ -27,10 +29,12 @@ from vitrina.structure import spinta as adapter
 from vitrina.structure.factories import VersionFactory
 from vitrina.structure.manifest import COLUMNS, render_manifest
 from vitrina.structure.manifest_build import build_manifest, export_csv
-from vitrina.structure.models import Manifest, Metadata, Model, ModelElement, Version, VersionElement
+from vitrina.structure.imports import run_structure_import
+from vitrina.structure.models import Manifest, Metadata, Model, ModelElement, StructureImport, Version, VersionElement
 from vitrina.structure.release_checks import STRUCTURE_ERRORS_MESSAGE, release_problems
 from vitrina.structure.semver import VersionNumber
 from vitrina.structure.services import create_structure_objects, datasets_to_tabular
+from vitrina.structure.tasks import build_manifest_task, run_structure_import_task
 from vitrina.users.factories import UserFactory
 
 GROUP = "datasets/gov/lang/"
@@ -344,6 +348,9 @@ def test_import_form_has_the_language_of_the_ui_and_imports_in_the_chosen_one(ap
     form["language"] = "en"
     form["file"] = Upload("file.csv", _file(GROUP + "form", lang_rows=False, title="Person").encode())
     assert form.submit().status_code == 302
+    record = StructureImport.objects.get()
+    with patch.object(run_structure_import_task, "apply_async"), patch.object(build_manifest_task, "apply_async"):
+        run_structure_import(record.pk, record.task_id)
 
     model = ModelElement.objects.get(translations__language_code="en", translations__title="Person")
     assert model.safe_translation_getter("title", language_code="en") == "Person"

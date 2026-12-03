@@ -167,12 +167,12 @@ from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.statistics.helpers import get_start_date_based_on_frequency
 from vitrina.statistics.models import DatasetStats, ModelDownloadStats
 from vitrina.statistics.views import StatsMixin
+from vitrina.structure.imports import upload_structure_import
 from vitrina.structure.services import (
     create_draft,
     list_order,
     newest_first_order,
     set_upstream_version,
-    create_structure_objects,
     ensure_dataset_header,
     sync_draft_headers,
     sync_draft_model_names,
@@ -1554,8 +1554,12 @@ class DatasetStructureImportView(
         self.object.dataset.current_structure = self.object
         self.object.dataset.save()
 
-        self.metadata_version = create_structure_objects(self.object, draft, language=form.cleaned_data["language"])
-        self.object.dataset.save()
+        with self.object.file.file.open("rb") as stream:
+            data = stream.read()
+        upload_structure_import(
+            draft, data, self.object.file.original_filename, self.request.user, form.cleaned_data["language"]
+        )
+        self.metadata_version = draft
         return HttpResponseRedirect(self.get_success_url())
 
     def get_plan_object(self):

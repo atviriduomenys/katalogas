@@ -40,15 +40,18 @@ def format_of_file_name(file_name: str) -> str:
     return FORMATS[suffix]
 
 
-def upload_structure_import(version: Version, data: bytes, file_name: str, user=None) -> StructureImport:
+def upload_structure_import(
+    version: Version, data: bytes, file_name: str, user=None, language: str | None = None
+) -> StructureImport:
     """Store `data` as the import of the draft `version` and queue its job after commit. Refuses a released version
-    and a file name with no accepted suffix, before any record is created."""
+    and a file name with no accepted suffix, before any record is created. `language` defaults to the site's."""
     _ensure_draft(version)
     format_of_file_name(file_name)
     task_id = str(uuid.uuid4())
     record = StructureImport.objects.create(
         version=version,
         file_name=file_name,
+        language=language or settings.LANGUAGE_CODE,
         content=data,
         sha256=hashlib.sha256(data).hexdigest(),
         task_id=task_id,
@@ -80,7 +83,7 @@ def _read_file(structure_import: StructureImport) -> None:
     import_structure_file(
         structure_import.version,
         bytes(structure_import.content),
-        language=settings.LANGUAGE_CODE,
+        language=structure_import.language,
         format=format_of_file_name(structure_import.file_name),
     )
 

@@ -28,6 +28,7 @@ from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Field, Submit, Layout, HTML
 from vitrina.search.models import DatasetSearchDoc, DatasetSearchFacet
 from vitrina.search.forms import SearchForm
+from vitrina.structure.imports import UnsupportedFileFormat, format_of_file_name
 from vitrina.structure.models import Version
 from vitrina.search.queries import text_query
 from treebeard.forms import MoveNodeForm
@@ -812,6 +813,14 @@ class DatasetStructureImportForm(FilerFormMixin, forms.ModelForm):
             Field("file"),
             Submit("submit", _("Patvirtinti"), css_class="button is-primary"),
         )
+
+    def clean_file(self):
+        file = self.cleaned_data["file"]
+        try:
+            format_of_file_name(file.name)
+        except UnsupportedFileFormat as error:
+            raise forms.ValidationError(str(error))
+        return file
 
     def clean(self):
         cleaned_data = super().clean()

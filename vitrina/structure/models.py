@@ -1175,6 +1175,8 @@ class StructureImport(models.Model):
     state_at = models.DateTimeField(default=timezone.now, help_text="When the current state was set.")
     task_id = models.CharField(max_length=255, blank=True, null=True)
     file_name = models.CharField(max_length=255)
+    # The language of the file's texts (spec 6.9), chosen on the form.
+    language = models.CharField(max_length=10, default="lt")
     # The file as it was uploaded, unchanged.
     content = models.BinaryField()
     sha256 = models.CharField(max_length=64)

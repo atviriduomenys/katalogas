@@ -469,6 +469,22 @@ def test_job__reads_the_uploaded_file_and_starts_the_post_processing(broker, dja
 
 
 @pytest.mark.django_db
+def test_job__reads_the_file_in_the_language_of_its_record(broker, django_capture_on_commit_callbacks):
+    """The language the import form selects is kept on the record, and the job reads the texts in it (spec 6.6, 6.9)."""
+    version = _draft(GOLDEN_FIXTURES["models_properties_enums"])
+    with django_capture_on_commit_callbacks(execute=True):
+        record = upload_structure_import(
+            version, (GOLDEN / "models_properties_enums.csv").read_bytes(), "basic.csv", language="en"
+        )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        run_structure_import(record.pk, record.task_id)
+
+    assert StructureImport.objects.get(pk=record.pk).language == "en"
+    assert translation_map(_model(version, "Person").current, "title") == {"en": "Person"}
+
+
+@pytest.mark.django_db
 def test_import__a_second_import_reuses_the_dependency_pin():
     provider = DatasetFactory(metadata="datasets/gov/golden/provider")
     VersionFactory(dataset=provider, status=VersionStatus.PRE_RELEASE, draft=False, major=1, minor=0, patch=0)

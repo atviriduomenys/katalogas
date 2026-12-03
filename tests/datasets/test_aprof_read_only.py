@@ -1,14 +1,60 @@
 """APROF resources are read-only, except re-import and translation of title and description (semantic-layer-aprof 4.1)."""
 
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
+from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from django_webtest import DjangoTestApp
+from webtest import Upload
 
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset, DCATResourceSubclass
-from vitrina.orgs.factories import OrganizationFactory
-from vitrina.structure.factories import VersionFactory
+from vitrina.orgs.factories import OrganizationFactory, WhitelistedCodeNameFactory
+from vitrina.orgs.models import WhitelistedCodeName
+from vitrina.structure.factories import VersionFactory, get_or_create_root_draft
+from vitrina.structure.imports import run_structure_import
+from vitrina.structure.models import (
+    ModelElement,
+    PrefixElement,
+    PropertyElement,
+    StructureImport,
+    StructureImportState,
+    VersionElement,
+)
+from vitrina.structure.tasks import build_manifest_task, run_structure_import_task
 from vitrina.users.factories import UserFactory
+
+VOCAB = Path(__file__).parent.parent / "structure" / "golden" / "vocab_locn.csv"
+# The 25 `locn` property rows of the file. The other 6 property rows belong to the `dc` and `rdfs` blocks.
+_LOCN_PROPERTIES = [
+    "code[]",
+    "level[]",
+    "label[]",
+    "locator_designator_designator[]",
+    "locator_designator_type[]",
+    "admin_unit[]",
+    "has_locator_designator[]",
+    "address_area[]",
+    "address_id[]",
+    "admin_unit_l1[]",
+    "admin_unit_l2[]",
+    "full_address[]",
+    "locator_designator[]",
+    "locator_name[]",
+    "po_box[]",
+    "post_code[]",
+    "post_name[]",
+    "thoroughfare[]",
+    "coordinates[]",
+    "crs[]",
+    "geometry_type[]",
+    "latitude[]",
+    "longitude[]",
+    "as_gml[]",
+    "as_wkt[]",
+]
 
 pytestmark = pytest.mark.django_db
 
@@ -136,3 +182,69 @@ def test_structure_page_of_an_aprof_draft_hides_import_and_export_from_a_user_wi
 
     assert reverse("dataset-structure-import", args=[dataset.pk, version.pk]) not in html
     assert reverse("dataset-structure-export", args=[dataset.pk, version.pk]) not in html
+
+
+def _locn_draft() -> tuple[Dataset, object]:
+    """An APROF `locn` whose organization has `locn` as a vocabulary prefix, with its root draft."""
+    organization = OrganizationFactory()
+    WhitelistedCodeNameFactory(organization=organization, code_name="locn", allowed_where=[WhitelistedCodeName.VOCAB])
+    dataset = DatasetFactory(
+        metadata="locn",
+        organization=organization,
+        subclass=DCATResourceSubclass.objects.get(name=DCATResourceSubclass.APROF),
+        title={"en": "Title", "lt": "Title"},
+        description={"en": "Description", "lt": "Description"},
+    )
+    return dataset, get_or_create_root_draft(dataset)
+
+
+def test_structure_import_of_vocab_csv_writes_the_locn_block_when_its_job_runs(
+    app: DjangoTestApp, django_capture_on_commit_callbacks
+):
+    dataset, draft = _locn_draft()
+    app.set_user(UserFactory(is_superuser=True))
+    form = app.get(reverse("dataset-structure-import", args=[dataset.pk, draft.pk])).forms["dataset-structure-form"]
+    form["upstream_version"] = "2.1.1"
+    form["file"] = Upload("vocab.csv", VOCAB.read_bytes())
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        patch.object(run_structure_import_task, "apply_async"),
+    ):
+        form.submit()
+    record = StructureImport.objects.get()
+
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        patch.object(run_structure_import_task, "apply_async"),
+        patch.object(build_manifest_task, "apply_async"),
+    ):
+        run_structure_import(record.pk, record.task_id)
+
+    record.refresh_from_db()
+    assert record.state == StructureImportState.DONE, record.error
+    models = _names(draft, ModelElement)
+    assert set(models) == {"locn/AdminUnit", "locn/LocatorDesignator", "locn/Address", "locn/Geometry"}
+    assert sorted(_names(draft, PropertyElement)) == sorted(_LOCN_PROPERTIES)
+    assert _names(draft, PrefixElement) == ["rdfs"]
+    assert "dc/Location" not in _names(draft, ModelElement)
+
+
+def test_structure_import_of_an_aprof_with_a_bad_suffix_creates_no_record(app: DjangoTestApp):
+    dataset, draft = _locn_draft()
+    app.set_user(UserFactory(is_superuser=True))
+    form = app.get(reverse("dataset-structure-import", args=[dataset.pk, draft.pk])).forms["dataset-structure-form"]
+    form["upstream_version"] = "2.1.1"
+    form["file"] = Upload("vocab.json", VOCAB.read_bytes())
+
+    response = form.submit()
+
+    assert response.status_code == 200
+    assert StructureImport.objects.count() == 0
+    assert _names(draft, ModelElement) == []
+
+
+def _names(version, model) -> list[str]:
+    rows = VersionElement.objects.filter(
+        version=version, element_type=ContentType.objects.get_for_model(model), current_id__isnull=False
+    ).prefetch_related("current")
+    return [row.current.name for row in rows]

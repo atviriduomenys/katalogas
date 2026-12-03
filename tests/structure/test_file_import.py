@@ -28,7 +28,7 @@ from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.factories import VersionFactory, get_or_create_root_draft
 from vitrina.structure.helpers import translation_map
-from vitrina.structure.file_import import FileImportError, import_structure_file
+from vitrina.structure.file_import import FileImportError, dataset_names, import_structure_file
 from vitrina.structure.imports import run_structure_import, upload_structure_import
 from vitrina.structure.models import Manifest, ManifestState, StructureImport, StructureImportState
 from vitrina.structure.tasks import build_manifest_task, run_structure_import_task
@@ -748,3 +748,15 @@ def test_import__referenced_blocks_of_an_aprof_get_no_dependency_pin():
     import_structure_file(version, SHAPES.read_bytes(), language="lt", format="rdf")
 
     assert not DatasetRelation.objects.filter(version=version).exists()
+
+
+def test_dataset_names__lists_the_datasets_of_the_file_in_order():
+    header = (GOLDEN / "models_properties_enums.csv").read_text(encoding="utf-8").splitlines()[0]
+    content = "\n".join(
+        [
+            header,
+            ",datasets/gov/x/first,,,,,,,,,,,,,,,,First,First",
+            ",datasets/gov/x/second,,,,,,,,,,,,,,,,Second,Second",
+        ]
+    )
+    assert dataset_names(content.encode("utf-8"), "csv") == ["datasets/gov/x/first", "datasets/gov/x/second"]

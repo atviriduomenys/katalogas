@@ -166,6 +166,12 @@ def read_elements(content: bytes, dataset_name: str, format: str) -> tuple[list[
     return elements, messages
 
 
+def dataset_names(content: bytes, format: str) -> list[str]:
+    """The names of the datasets in `content` read as `format`, in file order (an export lists its dependencies first)."""
+    doc = spinta_adapter.copy(content, format, on_error=lambda _error, _raised: None)
+    return list((doc or {}).get("dataset", {}))
+
+
 def _owner_path(path: str, dataset_paths: list[str]) -> str | None:
     """The path of the dataset a row is in: the longest of `dataset_paths` that is `path` or its prefix."""
     return next((name for name in dataset_paths if path == name or path.startswith(f"{name}/")), None)

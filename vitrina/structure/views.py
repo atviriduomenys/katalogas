@@ -109,6 +109,7 @@ from vitrina.structure.element_rows import (
     shown_property_rows,
 )
 from vitrina.structure import spinta as spinta_adapter
+from vitrina.structure.file_import import dataset_names
 from vitrina.structure.helpers import get_type_repr
 from vitrina.structure.imports import shown_import
 from vitrina.structure.manifest_build import ManifestNotExportable, export_csv, ready_manifest, start_manifest_job
@@ -116,7 +117,6 @@ from vitrina.structure.services import (
     structure_error_messages,
     get_data_from_spinta,
     list_order,
-    _get_manifest_datasets_to_process,
     get_model_name,
     get_srid,
     transform_coordinates,
@@ -141,7 +141,6 @@ from vitrina.structure.services import (
     write_model_base,
     write_param,
 )
-from vitrina.datasets.structure import read as read_structure
 from vitrina.structure.release_checks import ReleaseBlocked
 from vitrina.structure.utils import TYPE_CHECKER_MAP
 from vitrina.tasks.models import Task
@@ -1592,10 +1591,11 @@ class DatasetStructureExportOpenAPIView(DatasetStructureMixin, PermissionRequire
             return _manifest_status_redirect(request, version)
 
         try:
-            manifest_stream = StringIO(export_csv(manifest.document, language).decode("utf-8"))
+            content = export_csv(manifest.document, language)
         except ManifestNotExportable as exc:
             return _not_exportable(exc)
-        main_dataset_name = self._get_main_dataset_name(manifest_stream, self.dataset)
+        main_dataset_name = self._get_main_dataset_name(content, self.dataset)
+        manifest_stream = StringIO(content.decode("utf-8"))
 
         manifest_stream.seek(0)
         manifest_path = ManifestPath(file=self._prepare_for_openapi(manifest_stream))
@@ -1630,17 +1630,13 @@ class DatasetStructureExportOpenAPIView(DatasetStructureMixin, PermissionRequire
         prepared.seek(0)
         return prepared
 
-    def _get_main_dataset_name(self, manifest_stream: StringIO, dataset: Dataset) -> str | None:
+    def _get_main_dataset_name(self, content: bytes, dataset: Dataset) -> str | None:
         """
-        Identify the main dataset name from the exported manifest.
+        Identify the main dataset name from the exported manifest: the first dataset named `dataset.name`, else the last.
         """
-        manifest_stream.seek(0)
-        state = read_structure(csv.DictReader(manifest_stream))
-        datasets = _get_manifest_datasets_to_process(state, dataset)
-        if not datasets:
-            return None
-        _, meta = datasets[0]
-        return meta.name
+        names = dataset_names(content, "csv")
+        matches = [name for order, name in enumerate(names, 1) if name == dataset.name or order == len(names)]
+        return matches[0] if matches else None
 
 
 def _legacy_object(version: _Version, model_cls: type, element_uuid: str):

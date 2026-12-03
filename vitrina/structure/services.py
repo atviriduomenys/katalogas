@@ -1576,31 +1576,6 @@ def delete_distribution_element(version: Version | None, uuid_: str) -> None:
         delete_element(version, uuid_)
 
 
-def _get_manifest_datasets_to_process(state: struct.State, dataset: Dataset) -> list[tuple[int, struct.Dataset]]:
-    """
-    Get manifest datasets to process, accounting for dependency exports.
-
-    - Export with dependencies: dependent datasets appear first, main dataset is last.
-    - First import: dataset.name may be empty/generic, so can't match by name.
-    - Re-import: dataset.name matches the CSV name.
-
-    Process dataset if:
-    1. Name matches dataset.name (re-import case), OR
-    2. Is the last dataset (first import OR main dataset in export with dependencies).
-
-    This automatically skips dependency datasets since they:
-    - Don't match dataset.name (different datasets).
-    - Are not last (main dataset is always last in export).
-    """
-    datasets = list(state.manifest.datasets.values())
-    result: list[tuple[int, struct.Dataset]] = []
-    for order, meta in enumerate(datasets, 1):
-        is_last = order == len(datasets)
-        if meta.name == dataset.name or is_last:
-            result.append((order, meta))
-    return result
-
-
 def _get_manifest_datasets_to_import(
     state: struct.State, dataset: Dataset
 ) -> tuple[list[tuple[int, struct.Dataset]], list[str]]:

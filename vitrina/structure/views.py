@@ -1569,7 +1569,7 @@ class DatasetStructureExportView(DatasetStructureMixin, PermissionRequiredMixin,
         )
 
         try:
-            content = export_csv(manifest.document, language)
+            content = export_csv(manifest.document, language, self.dataset)
         except ManifestNotExportable as exc:
             return _not_exportable(exc)
         response = HttpResponse(content, content_type="text/csv")

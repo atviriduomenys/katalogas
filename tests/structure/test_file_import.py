@@ -26,6 +26,7 @@ from vitrina.datasets.models import DatasetRelation, DCATResourceSubclass, Relat
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest import render_manifest
+from vitrina.structure.manifest_build import export_csv
 from vitrina.structure.factories import VersionFactory, get_or_create_root_draft
 from vitrina.structure.helpers import translation_map
 from vitrina.structure.file_import import FileImportError, dataset_names, import_structure_file
@@ -43,7 +44,7 @@ from vitrina.structure.models import (
     Version,
     VersionElement,
 )
-from vitrina.structure.services import FrozenVersionError, create_draft
+from vitrina.structure.services import FrozenVersionError, create_draft, ensure_dataset_header
 
 GOLDEN = Path(__file__).parent / "golden"
 SHAPES = Path(__file__).parent / "shacl" / "dcat-ap-3.0.1" / "shapes.ttl"
@@ -748,6 +749,202 @@ def test_import__referenced_blocks_of_an_aprof_get_no_dependency_pin():
     import_structure_file(version, SHAPES.read_bytes(), language="lt", format="rdf")
 
     assert not DatasetRelation.objects.filter(version=version).exists()
+
+
+IS_NAME = "datasets/gov/rc/ar"
+ADDRESSES = [
+    {"dataset": "addresses", "title": "Addresses", "description": "Addresses description"},
+    {"model": "AdminUnit", "ref": "code", "title": "Admin unit"},
+    {"property": "code", "type": "string", "level": "2", "access": "open", "title": "Code"},
+    {"property": "level", "type": "string", "level": "4", "access": "open", "title": "Level"},
+    {"type": "enum", "source": "apskritis", "level": "5", "access": "open", "title": "County"},
+    {"type": "enum", "source": "savivaldybe", "level": "5", "access": "open", "title": "Municipality"},
+    {"property": "parent", "type": "ref", "ref": "AdminUnit[code]", "level": "4", "access": "open"},
+]
+
+
+def _is_draft(allowed: list[str], name: str = IS_NAME) -> Version:
+    """The root draft of an information system named `name`, whose organization has `allowed` as its `is` rows."""
+    organization = OrganizationFactory()
+    for code_name in allowed:
+        WhitelistedCodeNameFactory(
+            organization=organization, code_name=code_name, allowed_where=[WhitelistedCodeName.IS]
+        )
+    dataset = DatasetFactory(
+        metadata=name,
+        organization=organization,
+        subclass=DCATResourceSubclassFactory(name=DCATResourceSubclass.INFORMATION_SYSTEM),
+        title={"en": "Title", "lt": "Title"},
+        description={"en": "Description", "lt": "Description"},
+    )
+    return get_or_create_root_draft(dataset)
+
+
+@pytest.mark.django_db
+def test_import__is_file_named_by_an_is_row_is_imported_under_that_name():
+    version = _is_draft(allowed=["addresses"])
+
+    _import(version, ADDRESSES)
+
+    assert set(_current(version, ModelElement)) == {"addresses/AdminUnit"}
+    assert set(_current(version, PropertyElement)) == {"code", "level", "parent"}
+    assert {row.current.source for row in _current_items(version)} == {"apskritis", "savivaldybe"}
+
+
+@pytest.mark.django_db
+def test_import__is_header_keeps_the_catalogue_name_and_references_use_the_file_name():
+    version = _is_draft(allowed=["addresses"])
+
+    _import(version, ADDRESSES)
+
+    header = VersionElement.objects.get(
+        version=version, element_type=ContentType.objects.get_for_model(DatasetHeader), current_id__isnull=False
+    )
+    assert header.current.name == IS_NAME
+    assert _current(version, PropertyElement)["parent"].current.ref == "addresses/AdminUnit"
+
+
+@pytest.mark.django_db
+def test_import__is_file_named_by_the_catalogue_name_is_refused_and_lists_the_allowed_names():
+    version = _is_draft(allowed=["addresses"])
+    rows = [{**ADDRESSES[0], "dataset": IS_NAME}, *ADDRESSES[1:]]
+
+    with pytest.raises(FileImportError, match="addresses"):
+        _import(version, rows)
+
+    assert _current_rows(version, ModelElement) == []
+    assert _current_rows(version, PropertyElement) == []
+
+
+@pytest.mark.django_db
+def test_import__is_file_with_no_allowed_name_is_refused():
+    version = _is_draft(allowed=[])
+
+    with pytest.raises(FileImportError, match="allowed"):
+        _import(version, ADDRESSES)
+
+    assert _current_rows(version, ModelElement) == []
+
+
+@pytest.mark.django_db
+def test_import__is_row_of_another_organization_does_not_allow_the_file():
+    version = _is_draft(allowed=[])
+    _is_draft(allowed=["addresses"], name="datasets/gov/other/ar")
+
+    with pytest.raises(FileImportError, match="allowed"):
+        _import(version, ADDRESSES)
+
+
+@pytest.mark.django_db
+def test_import__is_file_naming_two_allowed_names_is_refused_and_names_both():
+    version = _is_draft(allowed=["addresses", "registry"])
+    rows = [*ADDRESSES, {"dataset": "registry", "title": "Registry"}]
+
+    with pytest.raises(FileImportError, match="addresses") as error:
+        _import(version, rows)
+
+    assert "registry" in str(error.value)
+    assert _current_rows(version, ModelElement) == []
+
+
+@pytest.mark.django_db
+def test_import__is_reimport_of_the_same_file_replaces_the_rows_without_duplicates():
+    version = _is_draft(allowed=["addresses"])
+    _import(version, ADDRESSES)
+    before = _variations(version)
+
+    _import(version, ADDRESSES)
+
+    assert _variations(version) == before
+    assert len(_current_rows(version, ModelElement)) == 1
+    assert len(_current_rows(version, PropertyElement)) == 3
+    assert len(_current_rows(version, EnumElement)) == 1
+    assert len(_current_items(version)) == 2
+
+
+@pytest.mark.django_db
+def test_import__is_reimport_without_a_row_removes_it():
+    version = _is_draft(allowed=["addresses"])
+    _import(version, ADDRESSES)
+
+    rows = [row for row in ADDRESSES if row.get("property") != "level" and row.get("type") != "enum"]
+
+    _import(version, rows)
+
+    assert set(_current(version, PropertyElement)) == {"code", "parent"}
+    assert _current_items(version).count() == 0
+
+
+@pytest.mark.django_db
+def test_import__a_dataset_file_named_by_an_is_row_is_still_refused():
+    version = _draft("datasets/gov/rc/adp")
+    WhitelistedCodeNameFactory(organization=version.dataset.organization, code_name="addresses", allowed_where=["is"])
+
+    with pytest.raises(FileImportError, match="no rows of dataset"):
+        _import(version, ADDRESSES)
+
+
+def _export_csv(version: Version) -> bytes:
+    """The CSV the download gives for the draft, with the dataset of the version (D-107)."""
+    return export_csv(render_manifest(version), "lt", dataset=version.dataset)
+
+
+def _csv_column(content: bytes, column: str) -> list[str]:
+    return [row[column] for row in csv.DictReader(io.StringIO(content.decode("utf-8"))) if row[column]]
+
+
+@pytest.mark.django_db
+def test_export__an_information_system_csv_is_named_by_its_is_row():
+    version = _is_draft(allowed=["addresses"])
+    _import(version, ADDRESSES)
+
+    content = _export_csv(version)
+
+    assert _csv_column(content, "dataset") == ["addresses"]
+    assert _csv_column(content, "model") == ["AdminUnit"]
+
+
+@pytest.mark.django_db
+def test_export__an_information_system_csv_imports_back_into_the_same_draft():
+    version = _is_draft(allowed=["addresses"])
+    _import(version, ADDRESSES)
+
+    import_structure_file(version, _export_csv(version), language="lt", format="csv")
+
+    assert set(_current(version, ModelElement)) == {"addresses/AdminUnit"}
+    assert _current(version, PropertyElement)["parent"].current.ref == "addresses/AdminUnit"
+
+
+@pytest.mark.django_db
+def test_export__an_organization_with_two_is_rows_names_the_csv_by_the_one_its_models_use():
+    version = _is_draft(allowed=["addresses", "registry"])
+    _import(version, [{**ADDRESSES[0], "dataset": "registry"}, *ADDRESSES[1:]])
+
+    assert _csv_column(_export_csv(version), "dataset") == ["registry"]
+
+
+@pytest.mark.django_db
+def test_export__an_information_system_with_one_is_row_and_no_model_is_named_by_it():
+    version = _is_draft(allowed=["addresses"])
+    _import(version, [{"dataset": "addresses", "title": "Addresses"}])
+
+    assert _csv_column(_export_csv(version), "dataset") == ["addresses"]
+
+
+@pytest.mark.django_db
+def test_export__an_information_system_without_an_is_row_keeps_the_catalogue_name():
+    version = _is_draft(allowed=[])
+    ensure_dataset_header(version, None)
+
+    assert _csv_column(_export_csv(version), "dataset") == [IS_NAME]
+
+
+@pytest.mark.django_db
+def test_export__a_dataset_csv_keeps_the_catalogue_name():
+    version = _draft()
+    _import(version, BASIC)
+
+    assert _csv_column(_export_csv(version), "dataset") == [NAME]
 
 
 def test_dataset_names__lists_the_datasets_of_the_file_in_order():

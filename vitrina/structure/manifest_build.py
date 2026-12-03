@@ -24,8 +24,9 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import get_language
 
-from vitrina.datasets.models import DatasetRelation
+from vitrina.datasets.models import Dataset, DatasetRelation
 from vitrina.structure import spinta as spinta_adapter
+from vitrina.structure.file_import import allowed_is_names
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import MANIFEST_ACTIVE_STATES, Manifest, ManifestState, Version
 from vitrina.structure.services import PINNED_RELATIONS, record_implied, write_structure_errors
@@ -71,19 +72,82 @@ def structure_csv(version: Version, language: str | None = None) -> bytes:
     """The CSV of the Manifest of `version`, in `language`. Builds the Manifest now if it is not current, for callers that
     cannot redirect."""
     manifest = ready_manifest(version) or build_manifest(version)
-    return export_csv(manifest.document, language)
+    return export_csv(manifest.document, language, version.dataset)
 
 
-def export_csv(document: dict[str, Any], language: str | None = None) -> bytes:
+def export_csv(document: dict[str, Any], language: str | None = None, dataset: Dataset | None = None) -> bytes:
     """The CSV of a stored Manifest document, in `language` (spec 6.9). Raises `ManifestNotExportable` when Spinta cannot
-    write it."""
+    write it.
+
+    `dataset` is the dataset of the document. An information system's CSV is named by its `is` row (D-107).
+    """
     language = language or get_language() or settings.LANGUAGE_CODE
-    text = spinta_adapter.export(spinta_adapter.flatten(document, language), "csv")
+    flat = spinta_adapter.flatten(document, language)
+    if dataset is not None and dataset.subclass.is_information_system:
+        flat = _named_as_is_file(flat, _is_file_name(document, allowed_is_names(dataset)))
+    text = spinta_adapter.export(flat, "csv")
     if text is None:
         raise ManifestNotExportable(
             "Spinta cannot write this Manifest as CSV, because one of its elements has no table form."
         )
     return text
+
+
+def _is_file_name(document: dict[str, Any], names: list[str]) -> str | None:
+    """The `is` row that names an information system's CSV: the one that most of its own models are named under. With no
+    model under any of them, the only `is` row. None keeps the catalogue name (D-107)."""
+    header = next(iter(document.get("dataset", {})), None)
+    if header is None or not names:
+        return None
+    counts = dict.fromkeys(sorted(names), 0)
+    for path, row in document.get("model", {}).items():
+        if (row.get("parent") or {}).get("path") == header:
+            first = _under(path, header).partition("/")[0]
+            if first in counts:
+                counts[first] += 1
+    best = max(counts, key=counts.__getitem__)
+    if counts[best]:
+        return best
+    return names[0] if len(names) == 1 else None
+
+
+def _named_as_is_file(flat: dict[str, Any], name: str | None) -> dict[str, Any]:
+    """The flattened document with the dataset named `name` (D-107). The header's path and the paths of its elements move
+    to `name`, a model or a property keeps its name relative to `name`, and a property's reference loses the `name/` prefix.
+    `flat` is changed in place; the stored document is not used here."""
+    if name is None:
+        return flat
+    header = next(iter(flat["dataset"]))
+    for type_, rows in flat.items():
+        if type_ in spinta_adapter.SECTIONS:
+            continue
+        moved = {}
+        for path, row in rows.items():
+            for key in ("resource", "base"):
+                if isinstance(row.get(key), str):
+                    row[key] = _as_is_path(row[key], header, name)
+            if row.get("parent") and row["parent"].get("path"):
+                row["parent"] = {**row["parent"], "path": _as_is_path(row["parent"]["path"], header, name)}
+            given = row.get("given") or {}
+            if type_ == "property" and given.get("type") == "ref" and given.get("ref", "").startswith(f"{name}/"):
+                given["ref"] = given["ref"][len(name) + 1 :]
+            moved[_as_is_path(path, header, name)] = row
+        flat[type_] = moved
+    return flat
+
+
+def _as_is_path(path: str, header: str, name: str) -> str:
+    """A path under the header `header` moved to the dataset `name`: `name/x` stays `name/x`, `x` becomes `name/x`."""
+    if path == header:
+        return name
+    if not path.startswith(f"{header}/"):
+        return path
+    relative = _under(path, header)
+    return f"{name}/{_under(relative, name)}"
+
+
+def _under(path: str, parent: str) -> str:
+    return path[len(parent) + 1 :] if path.startswith(f"{parent}/") else path
 
 
 def start_manifest_job(version: Version) -> str | None:

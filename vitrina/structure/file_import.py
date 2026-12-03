@@ -1,7 +1,8 @@
 """The structure file, read with Spinta and written into a draft (spec 6.6 steps 2 to 4, 6.3, 6.4, 6.9).
 
 `import_structure_file` reads the bytes with `copy(bytes, format)` through the adapter (`csv`, `xlsx` or `ascii`, D-087),
-keeps the rows of the dataset the file is imported to (found by `Dataset.name`) and ignores the rows of other datasets.
+keeps the rows of the dataset the file is imported to (found by `Dataset.name`, or for an information system by one of
+its `is` rows) and ignores the rows of other datasets.
 Each own row is matched with a row of the draft: by the element `uuid` in the `id` column when the file has one, else by
 its key (owner and name). A match is edited with copy on write (`edit_element`, spec 6.3), so an unchanged element gets no
 new variation. A row of the draft that no row of the file matches is deleted. Each dataset that a reference names gets a
@@ -53,7 +54,6 @@ from vitrina.structure.services import (
     end_index,
     enum_uuid,
     ensure_dataset_header,
-    get_model_name,
     lock_manifest,
     store_import_errors,
     write_model_base,
@@ -102,7 +102,7 @@ def import_structure_file(version: Version, content: bytes, language: str, forma
     marked stale by the writes, and the caller starts its post-processing job.
     """
     _ensure_draft(version)
-    elements, messages = read_elements(content, version.dataset.name, format)
+    elements, messages = read_elements(content, version.dataset, format)
     _check_vocab_block(version)
     with transaction.atomic():
         lock_manifest(version)
@@ -124,9 +124,12 @@ def _check_vocab_block(version: Version) -> None:
     raise FileImportError(message)
 
 
-def read_elements(content: bytes, dataset_name: str, format: str) -> tuple[list[FileElement], list[str]]:
-    """The rows of the dataset `dataset_name` in `content` read as `format`, in index order, and the messages of the rows
-    Spinta ignored."""
+def read_elements(content: bytes, dataset: Dataset, format: str) -> tuple[list[FileElement], list[str]]:
+    """The rows of `dataset` in `content` read as `format`, in index order, and the messages of the rows Spinta ignored.
+
+    The rows are read under the file's dataset name (`_file_name`), which is the catalogue name except for an information
+    system.
+    """
     messages: list[str] = []
     if format == "rdf":
         # Spinta writes the RDF as CSV first, and the CSV is read as any other (D-095).
@@ -134,8 +137,7 @@ def read_elements(content: bytes, dataset_name: str, format: str) -> tuple[list[
     doc = spinta_adapter.copy(content, format, on_error=lambda error, _raised: messages.append(error["message"]))
     if doc is None:
         raise FileImportError("; ".join(messages) or "The file cannot be read.")
-    if not dataset_name:
-        raise FileImportError("The dataset has no name, so its rows cannot be found in the file.")
+    dataset_name = _file_name(dataset, list(doc.get("dataset", {})))
     # A row belongs to the dataset whose path is its longest prefix, so `a/b` does not take the rows of `a/b/c`.
     dataset_paths = sorted(doc.get("dataset", {}), key=len, reverse=True)
     elements = []
@@ -166,6 +168,31 @@ def read_elements(content: bytes, dataset_name: str, format: str) -> tuple[list[
     return elements, messages
 
 
+def _file_name(dataset: Dataset, names: list[str]) -> str:
+    """The name the file's rows are read under. A catalogue name is the name of its dataset. An information system takes
+    the one `is` row of its organization that the file names (spec 2.1 step 7, 4.4, R1 to R3)."""
+    if not dataset.subclass.is_information_system:
+        if not dataset.name:
+            raise FileImportError("The dataset has no name, so its rows cannot be found in the file.")
+        return dataset.name
+    allowed = allowed_is_names(dataset)
+    found = [name for name in names if name in allowed]
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        listing = ", ".join(f'"{name}"' for name in allowed) or "none, the organization has no is row"
+        raise FileImportError(f"The file names no allowed dataset. Allowed names (is rows): {listing}.")
+    listing = ", ".join(f'"{name}"' for name in found)
+    raise FileImportError(f"The file names more than one allowed dataset: {listing}. Keep one.")
+
+
+def allowed_is_names(dataset: Dataset) -> list[str]:
+    """The `is` rows of the dataset's organization: the names an information system file may use."""
+    if dataset.organization is None:
+        return []
+    return dataset.organization.whitelisted_names_allowing(WhitelistedCodeName.IS)
+
+
 def dataset_names(content: bytes, format: str) -> list[str]:
     """The names of the datasets in `content` read as `format`, in file order (an export lists its dependencies first)."""
     doc = spinta_adapter.copy(content, format, on_error=lambda _error, _raised: None)
@@ -180,6 +207,13 @@ def _owner_path(path: str, dataset_paths: list[str]) -> str | None:
 def _under(path: str, parent: str) -> str:
     """The name of `path` under `parent`: the path without the parent and its slash."""
     return path[len(parent) + 1 :] if path.startswith(f"{parent}/") else path
+
+
+def _model_name(dataset_name: str, name: str) -> str:
+    """`get_model_name` for the file's dataset name: `/a/M` is absolute, `M` is in the dataset (spec 6.9)."""
+    if name.startswith("/"):
+        return name[1:]
+    return f"{dataset_name}/{name}" if dataset_name else name
 
 
 def _text(given: dict[str, str], key: str) -> str:
@@ -225,6 +259,8 @@ class _Writer:
     def __init__(self, version: Version, language: str) -> None:
         self.version = version
         self.dataset: Dataset = version.dataset
+        # The name the file's rows are read under: the dataset path of its header row, set by `write`.
+        self.name = ""
         self.language = language
         self.header_uuid = ""
         # The uuid of each written element, by its kind and its path in the file.
@@ -250,12 +286,14 @@ class _Writer:
 
     def write(self, elements: Iterable[FileElement]) -> None:
         elements = list(elements)
-        ensure_dataset_header(self.version, next((e.id for e in elements if e.type == "dataset"), None))
+        header_row = next(e for e in elements if e.type == "dataset")
+        self.name = header_row.path
+        ensure_dataset_header(self.version, header_row.id)
         header = VersionElement.objects.get(
             version=self.version, element_type=_ct(DatasetHeader), current_id__isnull=False
         )
         self.header_uuid = header.uuid
-        self.uuid_of[("dataset", self.dataset.name)] = header.uuid
+        self.uuid_of[("dataset", self.name)] = header.uuid
         self.bases = {element.path: element for element in elements if element.type == "base"}
         for element in elements:
             if not element.in_file:
@@ -280,7 +318,7 @@ class _Writer:
         )
 
     def _prefix(self, element: FileElement) -> None:
-        name = _under(element.path, self.dataset.name)
+        name = _under(element.path, self.name)
         values = {
             "name": name,
             "uri": _text(element.given, "uri"),
@@ -291,7 +329,7 @@ class _Writer:
         self._store(PrefixElement, row, values, element.id)
 
     def _resource(self, element: FileElement) -> None:
-        name = _under(element.path, self.dataset.name)
+        name = _under(element.path, self.name)
         given = element.given
         values = {
             "name": name,
@@ -307,7 +345,7 @@ class _Writer:
         self.uuid_of[("resource", element.path)] = self._store(DistributionElement, row, values, element.id)
 
     def _model(self, element: FileElement) -> None:
-        name = get_model_name(self.dataset, _under(element.path, self.dataset.name))
+        name = _model_name(self.name, _under(element.path, self.name))
         given = element.given
         resource = self.uuid_of.get(("resource", element.resource), "") if element.resource else ""
         values = {
@@ -541,9 +579,7 @@ class _Writer:
         """A model name as the file writes it: `/a/b/Model` is absolute, `Model` is in this dataset (spec 6.9)."""
         if not name:
             return ""
-        if name.startswith("/"):
-            return name[1:]
-        return get_model_name(self.dataset, name)
+        return _model_name(self.name, name)
 
 
 # The key of each kind's element: what the file's row is matched by, when it has no uuid (spec 6.6, step 2).

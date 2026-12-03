@@ -44,6 +44,11 @@ https://github.com/atviriduomenys/katalogas/issues/2904
 - Remove N+1 queries from the RDF export (public feed: 69049 -> 932 queries, 40 s -> 7 s).
 - Order RDF datasets by ``published`` and ``pk``, so that the feed is stable between builds.
 
+https://github.com/atviriduomenys/katalogas/issues/2897
+
+- Fix the login error ``'NoneType' object has no attribute 'path'``. The task list now skips a
+  representative of a dataset without an organization, or of a deleted organization or dataset.
+
 
 v 1.29.0 (2026-11-30)
 ==================

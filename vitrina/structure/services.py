@@ -1104,7 +1104,7 @@ def add_relation(
 
     A new row is pinned to `target_version`, or to the latest released version of `part_of` when that is None. With no
     released version the reference stays unresolved. An existing row of the same version is reused, and only an
-    explicit `target_version` repins it.
+    explicit `target_version` repins it, or a row with no target, which takes the latest release (D-110).
     """
     if relation.name not in PINNED_RELATIONS:
         raise ValueError(f"Relation {relation.name} has no version pin.")
@@ -1117,6 +1117,8 @@ def add_relation(
             row = DatasetRelation.objects.create(
                 version=version, relation=relation, dataset=version.dataset, part_of=part_of
             )
+            target_version = target_version or latest_released_version(part_of)
+        elif row.target_version_id is None:
             target_version = target_version or latest_released_version(part_of)
         if target_version is not None:
             pin_relation(row, target_version)

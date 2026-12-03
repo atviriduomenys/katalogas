@@ -28,7 +28,7 @@ from vitrina.datasets.models import DatasetRelation, DCATResourceSubclass, Relat
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest import render_manifest
-from vitrina.structure.manifest_build import build_manifest, export_csv
+from vitrina.structure.manifest_build import build_manifest, export_csv, structure_csv
 from vitrina.structure.factories import VersionFactory, get_or_create_root_draft
 from vitrina.structure.helpers import translation_map
 from vitrina.structure.file_import import FileImportError, dataset_names, import_structure_file
@@ -1312,9 +1312,21 @@ def test_job__a_base_missing_from_the_released_vocab_is_still_reported():
 
 
 @pytest.mark.django_db
-@pytest.mark.xfail(
-    strict=True, reason="a numbered IS release is named <header>/<major>: the name rule is open (question-1)"
-)
+def test_job__a_base_of_an_information_system_released_without_a_number_is_not_reported():
+    """(e) The IS released without a number has the DSA's base `addresses/Location`: the job reports nothing (D-111)."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    holder = _is_holding_location(organization, CHAIN_IS)
+    _released_without_number(holder)
+    version = _dsa_with_base(organization)
+
+    build_manifest(version)
+
+    assert _pins(version) == {CHAIN_IS}
+    assert _job_messages_naming(version, "addresses/Location") == []
+
+
+@pytest.mark.django_db
 def test_job__a_base_pinned_to_a_numbered_release_of_the_information_system_is_not_reported():
     """The IS released with major 1 has the DSA's base `addresses/Location` (architect-2 fact 3)."""
     organization = _chain_organization()
@@ -1328,3 +1340,81 @@ def test_job__a_base_pinned_to_a_numbered_release_of_the_information_system_is_n
 
     assert _pins(version) == {CHAIN_IS}
     assert _job_messages_naming(version, "addresses/Location") == []
+
+
+@pytest.mark.django_db
+def test_job__a_base_pinned_to_a_numbered_release_of_an_aprof_is_not_reported():
+    """(f) The APROF released with major 1 has the kdsa's base `/locn/AdminUnit`: the job reports nothing (D-111)."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
+    _chain_import(vocab, GOLDEN / "vocab_locn.csv")
+    _released_with_number(vocab, 1)
+    information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+    _chain_import(information_system, BUG12 / "kdsa_base.csv")
+
+    build_manifest(information_system)
+
+    assert _pins(information_system) == {"locn"}
+    assert _job_messages_naming(information_system, "locn/AdminUnit") == []
+
+
+@pytest.mark.django_db
+def test_job__a_reference_to_a_numbered_release_of_a_dataset_is_not_reported():
+    """(g) The DATASET released with major 1 has the model that another DSA references: the job reports nothing (D-111)."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    provider = _chain_draft(CHAIN_DATASET, DCATResourceSubclass.DATASET, organization)
+    _import(provider, [CHAIN_HEADER, {"model": "Office", "ref": "code", "title": "Office"}, *CHAIN_BASE[2:]])
+    _released_with_number(provider, 1)
+    consumer = _chain_draft("datasets/gov/rc/ar/uapi/consumer", DCATResourceSubclass.DATASET, organization)
+    _import(
+        consumer,
+        [
+            {"dataset": "datasets/gov/rc/ar/uapi/consumer", "title": "Consumer", "description": "Consumer description"},
+            {"model": "Visit", "ref": "code", "title": "Visit"},
+            {"property": "code", "type": "integer", "level": "5", "access": "open", "title": "Code"},
+            {"property": "office", "type": "ref", "ref": f"/{CHAIN_DATASET}/Office", "level": "4", "access": "open"},
+        ],
+    )
+
+    build_manifest(consumer)
+
+    assert _pins(consumer) == {CHAIN_DATASET}
+    assert _job_messages_naming(consumer, f"{CHAIN_DATASET}/Office") == []
+
+
+@pytest.mark.django_db
+def test_import__a_pin_with_no_target_is_repinned_by_the_next_import_once_the_target_is_released():
+    """(h) D-110: the pin made while the vocab had no release gets the release when the kdsa is imported again."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
+    _chain_import(vocab, GOLDEN / "vocab_locn.csv")
+    information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+    _chain_import(information_system, BUG12 / "kdsa_base.csv")
+    assert DatasetRelation.objects.get(version=information_system).target_version is None
+    _released_without_number(vocab)
+
+    _chain_import(information_system, BUG12 / "kdsa_base.csv")
+
+    assert DatasetRelation.objects.get(version=information_system).target_version == vocab
+    build_manifest(information_system)
+    assert _job_messages_naming(information_system, "locn/AdminUnit") == []
+
+
+@pytest.mark.django_db
+def test_job__a_dataset_with_a_pinned_base_imports_its_csv_back_with_no_error():
+    """(i) After the job, the CSV of the DSA imports back into the same draft: no error, the same own models (D-111)."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    holder = _is_holding_location(organization, CHAIN_IS)
+    _released_without_number(holder)
+    version = _dsa_with_base(organization)
+    build_manifest(version)
+    models = set(_current(version, ModelElement))
+
+    import_structure_file(version, structure_csv(version), language="lt", format="csv")
+
+    assert structure_error_messages(version) == []
+    assert set(_current(version, ModelElement)) == models

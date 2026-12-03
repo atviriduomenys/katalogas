@@ -111,12 +111,33 @@ def _is_file_name(document: dict[str, Any], names: list[str]) -> str | None:
     return names[0] if len(names) == 1 else None
 
 
+def _named_as_dependency(version: Version, document: dict[str, Any], flat: dict[str, Any]) -> dict[str, Any]:
+    """The flattened dependency document named as the references of the importing version name it (D-111, the job's copy
+    only): an information system by its `is` row (D-107), an APROF or dataset without its major. `flat` is changed in place."""
+    if version.dataset.subclass.is_information_system:
+        return _named_as_is_file(flat, _is_file_name(document, allowed_is_names(version.dataset)))
+    header = next(iter(flat["dataset"]))
+    if version.major is not None and header.endswith(f"/{version.major}"):
+        _move_header(flat, header[: -len(f"/{version.major}")])
+    return flat
+
+
 def _named_as_is_file(flat: dict[str, Any], name: str | None) -> dict[str, Any]:
     """The flattened document with the dataset named `name` (D-107). The header's path and the paths of its elements move
     to `name`, a model or a property keeps its name relative to `name`, and a property's reference loses the `name/` prefix.
     `flat` is changed in place; the stored document is not used here."""
     if name is None:
         return flat
+    _move_header(flat, name)
+    for row in flat.get("property", {}).values():
+        given = row.get("given") or {}
+        if given.get("type") == "ref" and given.get("ref", "").startswith(f"{name}/"):
+            given["ref"] = given["ref"][len(name) + 1 :]
+    return flat
+
+
+def _move_header(flat: dict[str, Any], name: str) -> None:
+    """Moves the header of the flattened document, and the paths under it, to `name`. References are not changed here."""
     header = next(iter(flat["dataset"]))
     for type_, rows in flat.items():
         if type_ in spinta_adapter.SECTIONS:
@@ -128,12 +149,8 @@ def _named_as_is_file(flat: dict[str, Any], name: str | None) -> dict[str, Any]:
                     row[key] = _as_is_path(row[key], header, name)
             if row.get("parent") and row["parent"].get("path"):
                 row["parent"] = {**row["parent"], "path": _as_is_path(row["parent"]["path"], header, name)}
-            given = row.get("given") or {}
-            if type_ == "property" and given.get("type") == "ref" and given.get("ref", "").startswith(f"{name}/"):
-                given["ref"] = given["ref"][len(name) + 1 :]
             moved[_as_is_path(path, header, name)] = row
         flat[type_] = moved
-    return flat
 
 
 def _as_is_path(path: str, header: str, name: str) -> str:
@@ -233,7 +250,7 @@ def _copy(version: Version, copied: list[ManifestError]) -> dict[str, Any]:
     """
     own = render_manifest(version)
     arguments = base_arguments(version)
-    dependencies = dependency_documents(version)
+    dependencies = [(target, render_manifest(target)) for target in dependency_versions(version)]
     documents = {}
     for language in spinta_adapter.languages():
         linked = spinta_adapter.copy(
@@ -242,9 +259,11 @@ def _copy(version: Version, copied: list[ManifestError]) -> dict[str, Any]:
             on_error=partial(_keep_base_error, copied),
             **_in_language(arguments, language),
         )
-        documents[language] = spinta_adapter.copy(
-            linked, "simple", include=[spinta_adapter.flatten(document, language) for document in dependencies]
-        )
+        included = [
+            _named_as_dependency(target, document, spinta_adapter.flatten(document, language))
+            for target, document in dependencies
+        ]
+        documents[language] = spinta_adapter.copy(linked, "simple", include=included)
     return spinta_adapter.unflatten(documents)
 
 
@@ -278,21 +297,26 @@ def base_arguments(version: Version) -> dict[str, Any]:
 
 def dependency_documents(version: Version) -> list[dict[str, Any]]:
     """The own rows, with language maps, of every version that `version` reaches through pins (spec 6.4, 5.8), in
-    discovery order.
+    discovery order."""
+    return [render_manifest(target) for target in dependency_versions(version)]
+
+
+def dependency_versions(version: Version) -> list[Version]:
+    """Every version that `version` reaches through pins (spec 6.4, 5.8), in discovery order.
 
     Pins may form cycles, so each version is read once. `version` itself is marked seen first.
     """
     seen = {version.pk}
-    documents = []
+    found = []
     todo = deque(pinned_versions(version))
     while todo:
         target = todo.popleft()
         if target.pk in seen:
             continue
         seen.add(target.pk)
-        documents.append(render_manifest(target))
+        found.append(target)
         todo.extend(pinned_versions(target))
-    return documents
+    return found
 
 
 def pinned_versions(version: Version) -> list[Version]:

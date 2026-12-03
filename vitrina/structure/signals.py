@@ -5,8 +5,7 @@ from django.db.models import Model as DjangoModel, Q
 from django.db.models.signals import post_save, post_delete
 
 from vitrina.resources.models import DatasetDistribution
-from vitrina.structure.manifest_build import schedule_manifest_job
-from vitrina.structure import VersionStatus
+from vitrina.structure.manifest_build import mark_reaching_stale, schedule_manifest_job
 from vitrina.structure.models import (
     Base,
     BaseElement,
@@ -16,7 +15,6 @@ from vitrina.structure.models import (
     EnumElement,
     EnumItem,
     EnumItemElement,
-    Manifest,
     Model,
     ModelElement,
     ModelScopeElement,
@@ -100,8 +98,9 @@ def _on_delete(
 
 def _on_change(sender: type[DjangoModel], instance: DjangoModel, **kwargs: Any) -> None:
     """A change of a draft makes its Manifest stale and starts the post-processing job after commit (spec 6.5)."""
-    for version_id in _versions_of(instance):
-        Manifest.objects.filter(version_id=version_id, version__status=VersionStatus.DRAFT).update(stale=True)
+    version_ids = _versions_of(instance)
+    mark_reaching_stale(version_ids)
+    for version_id in version_ids:
         schedule_manifest_job(version_id)
 
 

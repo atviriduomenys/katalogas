@@ -788,9 +788,11 @@ def lock_manifest(version: Version) -> None:
 
 def _mark_changed(version: Version) -> None:
     """A write makes the draft's Manifest stale and starts its job after commit (spec 6.5)."""
-    from vitrina.structure.manifest_build import schedule_manifest_job  # manifest_build imports this module
+    # manifest_build imports this module
+    from vitrina.structure.manifest_build import mark_reaching_stale, schedule_manifest_job
 
     Manifest.objects.filter(version=version).update(stale=True)
+    mark_reaching_stale({version.pk})
     schedule_manifest_job(version.pk)
 
 

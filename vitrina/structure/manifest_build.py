@@ -16,7 +16,7 @@ import logging
 import uuid
 from collections import deque
 from functools import partial
-from typing import Any
+from typing import Any, Iterable
 
 from celery.result import AsyncResult
 from django.conf import settings
@@ -25,10 +25,17 @@ from django.utils import timezone
 from django.utils.translation import get_language
 
 from vitrina.datasets.models import Dataset, DatasetRelation
+from vitrina.structure import VersionStatus
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.file_import import allowed_is_names
 from vitrina.structure.manifest import render_manifest
-from vitrina.structure.models import MANIFEST_ACTIVE_STATES, Manifest, ManifestState, Version
+from vitrina.structure.models import (
+    MANIFEST_ACTIVE_STATES,
+    Manifest,
+    ManifestState,
+    ServiceMember,
+    Version,
+)
 from vitrina.structure.services import PINNED_RELATIONS, record_implied, write_structure_errors
 from vitrina.structure.spinta import ManifestError
 
@@ -353,6 +360,33 @@ def pinned_versions(version: Version) -> list[Version]:
     )
     targets = [pin.target_version for pin in pins]
     return targets + ([version.base] if version.base_id is not None else [])
+
+
+def mark_reaching_stale(version_ids: Iterable[int]) -> None:
+    """Marks stale the draft Manifests of the versions that reach `version_ids`, and the composites of the draft service
+    versions that hold one of them as a member (spec 6.5). Nothing is scheduled: the status view starts the job of a draft."""
+    ids = set(version_ids)
+    if not ids:
+        return
+    reached = reaching_version_ids(ids)
+    Manifest.objects.filter(version_id__in=reached, version__status=VersionStatus.DRAFT).update(stale=True)
+    services = ServiceMember.objects.filter(version_id__in=reached).values("service_version_id")
+    Manifest.objects.filter(version_id__in=services, version__status=VersionStatus.DRAFT).update(stale=True)
+
+
+def reaching_version_ids(version_ids: set[int]) -> set[int]:
+    """`version_ids` and every version that reaches them through pins or base (spec 6.4, 5.8). One query per level of the
+    walk. Each version is visited once, so a cycle ends."""
+    reached = set(version_ids)
+    frontier = set(version_ids)
+    while frontier:
+        pinning = DatasetRelation.objects.filter(
+            relation__name__in=PINNED_RELATIONS, target_version_id__in=frontier, version__isnull=False
+        ).values_list("version_id", flat=True)
+        based = Version.objects.filter(base_id__in=frontier).values_list("pk", flat=True)
+        frontier = set(pinning.union(based)) - reached
+        reached |= frontier
+    return reached
 
 
 def _save_document(version_id: int, doc: dict[str, Any], task_id: str | None, state: str) -> Manifest | None:

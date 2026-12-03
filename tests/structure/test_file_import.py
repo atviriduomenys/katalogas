@@ -15,6 +15,7 @@ from typing import Callable
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rdflib import Graph
 from rdflib.namespace import SH
 
@@ -1236,3 +1237,94 @@ def test_import__a_base_is_pinned_to_the_latest_release_of_its_information_syste
     version = _dsa_with_base(organization)
 
     assert DatasetRelation.objects.get(version=version).target_version == root
+
+
+def _released_without_number(version: Version) -> None:
+    """Releases an APROF draft with no number (spec 5.7, D-094). Set directly: `release_draft` is blocked by the skos check
+    errors of the vocab file (D-105)."""
+    Version.objects.filter(pk=version.pk).update(
+        draft=False, status=VersionStatus.PRE_RELEASE, released=timezone.now(), major=None, minor=None, patch=None
+    )
+    version.refresh_from_db()
+
+
+def _released_with_number(version: Version, major: int) -> None:
+    Version.objects.filter(pk=version.pk).update(
+        draft=False, status=VersionStatus.PRE_RELEASE, released=timezone.now(), major=major, minor=0, patch=0
+    )
+    version.refresh_from_db()
+
+
+def _job_messages_naming(version: Version, name: str) -> list[str]:
+    """The structure error messages of `version` that name `name`, as the job wrote them (bug-12 subtask 04)."""
+    return [message for message in structure_error_messages(version) if name in message]
+
+
+@pytest.mark.django_db
+def test_job__a_base_pinned_to_a_released_vocab_is_not_reported():
+    """(a) The pin resolves `locn/AdminUnit` in the released vocab, so the job reports no "not found" for it."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
+    _chain_import(vocab, GOLDEN / "vocab_locn.csv")
+    _released_without_number(vocab)
+    information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+    _chain_import(information_system, BUG12 / "kdsa_base.csv")
+
+    build_manifest(information_system)
+
+    assert _pins(information_system) == {"locn"}
+    assert _job_messages_naming(information_system, "locn/AdminUnit") == []
+
+
+@pytest.mark.django_db
+def test_job__a_base_pinned_to_an_unreleased_vocab_is_still_reported():
+    """(b) The pin has no target yet, so the job still reports `locn/AdminUnit` as not found."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
+    _chain_import(vocab, GOLDEN / "vocab_locn.csv")
+    information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+    _chain_import(information_system, BUG12 / "kdsa_base.csv")
+
+    build_manifest(information_system)
+
+    assert _pins(information_system) == {"locn"}
+    assert len(_job_messages_naming(information_system, "locn/AdminUnit")) == 1
+
+
+@pytest.mark.django_db
+def test_job__a_base_missing_from_the_released_vocab_is_still_reported():
+    """(c) The pin resolves to the released vocab, which has no `locn/Missing`, so the job still reports it."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
+    _chain_import(vocab, GOLDEN / "vocab_locn.csv")
+    _released_without_number(vocab)
+    information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+    content = (BUG12 / "kdsa_base.csv").read_bytes().replace(b",,,/locn/AdminUnit,", b",,,/locn/Missing,")
+    import_structure_file(information_system, content, language="lt", format="csv")
+
+    build_manifest(information_system)
+
+    assert _pins(information_system) == {"locn"}
+    assert len(_job_messages_naming(information_system, "locn/Missing")) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.xfail(
+    strict=True, reason="a numbered IS release is named <header>/<major>: the name rule is open (question-1)"
+)
+def test_job__a_base_pinned_to_a_numbered_release_of_the_information_system_is_not_reported():
+    """The IS released with major 1 has the DSA's base `addresses/Location` (architect-2 fact 3)."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    holder = _is_holding_location(organization, CHAIN_IS)
+    _released_with_number(holder, 1)
+    create_draft(holder.dataset, parent=holder)
+    version = _dsa_with_base(organization)
+
+    build_manifest(version)
+
+    assert _pins(version) == {CHAIN_IS}
+    assert _job_messages_naming(version, "addresses/Location") == []

@@ -2,6 +2,7 @@ import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 
+from vitrina.datasets.factories import DatasetFactory
 from vitrina.orgs.factories import OrganizationFactory, RepresentativeFactory
 from vitrina.orgs.models import Representative
 from vitrina.tasks.factories import TaskFactory
@@ -218,3 +219,25 @@ def test_get_active_tasks_with_staff_after_10_work_days(role: str):
         task_for_child_organization1,
         task_for_child_organization2,
     }
+
+
+@pytest.mark.django_db
+def test_get_active_tasks_skips_dataset_without_organization():
+    dataset = DatasetFactory(organization=None)
+    representative = RepresentativeFactory(
+        content_type=ContentType.objects.get_for_model(dataset), object_id=dataset.pk
+    )
+    task_for_user = TaskFactory(user=representative.user)
+
+    assert list(get_active_tasks(representative.user)) == [task_for_user]
+
+
+@pytest.mark.django_db
+def test_get_active_tasks_skips_deleted_organization():
+    organization = OrganizationFactory()
+    representative = RepresentativeFactory(
+        content_type=ContentType.objects.get_for_model(organization), object_id=organization.pk + 1000
+    )
+    task_for_user = TaskFactory(user=representative.user)
+
+    assert list(get_active_tasks(representative.user)) == [task_for_user]

@@ -112,7 +112,7 @@ def _is_file_name(document: dict[str, Any], names: list[str]) -> str | None:
     return names[0] if len(names) == 1 else None
 
 
-def _named_as_dependency(version: Version, document: dict[str, Any], flat: dict[str, Any]) -> dict[str, Any]:
+def named_as_dependency(version: Version, document: dict[str, Any], flat: dict[str, Any]) -> dict[str, Any]:
     """The flattened dependency document named as the references of the importing version name it (D-111, the job's copy
     only): an information system by its `is` row (D-107), an APROF or dataset without its major. `flat` is changed in place."""
     if version.dataset.subclass.is_information_system:
@@ -283,7 +283,7 @@ def _copy(version: Version, copied: list[ManifestError]) -> dict[str, Any]:
             **_in_language(arguments, language),
         )
         included = [
-            _named_as_dependency(target, document, spinta_adapter.flatten(document, language))
+            named_as_dependency(target, document, spinta_adapter.flatten(document, language))
             for target, document in dependencies
         ]
         documents[language] = spinta_adapter.copy(linked, "simple", include=included)

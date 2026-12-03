@@ -4125,7 +4125,7 @@ def test_dataset_dynamic_resources(app: DjangoTestApp):
         [
             "",
             resource.title,
-            "-",
+            str(resource.file.size),
             "Saugykla API",
             resource.created.strftime("%Y-%m-%d"),
             resource.modified.strftime("%Y-%m-%d"),
@@ -4219,7 +4219,7 @@ def test_dataset_dynamic_resources_multiple_models(app: DjangoTestApp):
         [
             "",
             resource.title,
-            "-",
+            str(resource.file.size),
             "Saugykla API",
             resource.created.strftime("%Y-%m-%d"),
             resource.modified.strftime("%Y-%m-%d"),

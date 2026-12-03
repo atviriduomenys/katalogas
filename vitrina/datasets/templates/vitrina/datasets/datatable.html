@@ -155,7 +155,7 @@
             <td class="has-text-centered">
                 {{ r.format|default:"-" }}
             </td>
-            <td>{{  r.created|default:"-"|date:"SHORT_DATE_FORMAT" }}</td>
+            <td>{{ r.issued|parse_date_value|default:r.created|default:"-"|date:"SHORT_DATE_FORMAT" }}</td>
             <td>{{ r.data_last_updated|default:r.created|default:"-"|date:"SHORT_DATE_FORMAT" }}</td>
 
             {% if can_add_resource %}

@@ -76,6 +76,8 @@ from vitrina.structure.models import (
     ModelElement,
     Manifest,
     ManifestState,
+    StructureImport,
+    StructureImportState,
 )
 from vitrina.structure import access as structure_access
 from vitrina.structure.models import Version as _Version
@@ -108,8 +110,10 @@ from vitrina.structure.element_rows import (
 )
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.helpers import get_type_repr
+from vitrina.structure.imports import shown_import
 from vitrina.structure.manifest_build import ManifestNotExportable, export_csv, ready_manifest, start_manifest_job
 from vitrina.structure.services import (
+    structure_error_messages,
     get_data_from_spinta,
     list_order,
     _get_manifest_datasets_to_process,
@@ -336,6 +340,10 @@ class DatasetStructureView(
         context["is_disabled"] = not self.metadata_version.is_draft() if self.metadata_version else True
         context["versions"] = _Version.objects.filter(dataset=dataset).order_by(*list_order(dataset))
         context["errors"] = []
+        context["structure_import"] = None
+        if self.metadata_version is not None:
+            context["structure_import"] = shown_import(self.metadata_version)
+            context["errors"] = _structure_errors(self.metadata_version, context["structure_import"])
         context["manifest"] = None
         context["structure"] = structure
         context["dataset"] = dataset
@@ -3914,6 +3922,12 @@ class ModelScopeDetailView(_ModelScopeMixin, DatasetBreadcrumbsMixin, TemplateVi
             }
         )
         return context
+
+
+def _structure_errors(version: _Version, record: StructureImport | None) -> list[str]:
+    """The structure errors of a draft, without the error its failed import already shows (bug-10)."""
+    shown = record.error if record is not None and record.state == StructureImportState.FAILED else None
+    return [message for message in structure_error_messages(version) if message != shown]
 
 
 def _follow_manifest_job(version: _Version) -> Manifest | None:

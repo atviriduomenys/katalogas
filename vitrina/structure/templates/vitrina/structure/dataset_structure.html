@@ -18,6 +18,15 @@
 
 {% include 'vitrina/datasets/tabs.html' %}
 
+{% if structure_import %}
+    <div class="message {% if structure_import.error %}is-danger{% else %}is-info{% endif %}" id="structure-import">
+        <div class="message-body">
+            <p>{% translate "Struktūros failas" %}: {{ structure_import.file_name }} ({{ structure_import.get_state_display }})</p>
+            {% if structure_import.error %}<p>{{ structure_import.error }}</p>{% endif %}
+        </div>
+    </div>
+{% endif %}
+
 {% if errors %}
     <div class="message is-danger">
         <div class="message-body">

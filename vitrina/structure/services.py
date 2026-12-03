@@ -800,6 +800,16 @@ def write_structure_errors(version: Version, messages: list[str]) -> None:
         )
 
 
+def structure_error_messages(version: Version) -> list[str]:
+    """The messages of the `STRUCTURE_ERROR` comments of `version`, as the import and the check wrote them (spec 6.5)."""
+    ct = ContentType.objects.get_for_model(Version)
+    return list(
+        Comment.objects.filter(content_type=ct, object_id=version.pk, type=Comment.STRUCTURE_ERROR)
+        .order_by("pk")
+        .values_list("body", flat=True)
+    )
+
+
 def _param_owner_errors(state: struct.State) -> list[str]:
     """The errors of the params a dataset or a model has in the file. A param belongs to a resource, so none is written (spec 6.9)."""
     errors = []

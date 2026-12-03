@@ -1,0 +1,7 @@
+id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description
+,datasets/gov/golden/clean_own_ref,,,,,,,,,,,,,,,,Clean own ref,Ref to a model of the same block
+,,,,Invoice,,,,,,,,,,,,,Invoice,
+,,,,,id,integer,,,,,5,,,open,,,Identifier,
+,,,,,customer,ref,Customer,,,,4,,,open,,,Customer,
+,,,,Customer,,,,,,,,,,,,,Customer,
+,,,,,id,integer,,,,,5,,,open,,,Identifier,

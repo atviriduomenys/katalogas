@@ -61,6 +61,12 @@ def upload_structure_import(
     return record
 
 
+def shown_import(version: Version) -> StructureImport | None:
+    """The latest import of `version` when it is queued, running or failed. A done import shows nothing (bug-10)."""
+    record = StructureImport.objects.filter(version=version).order_by("-pk").first()
+    return record if record is not None and record.state != StructureImportState.DONE else None
+
+
 def run_structure_import(import_id: int, task_id: str) -> None:
     """The import job: read the file, then start the draft's post-processing. Writes only while `task_id` owns the record."""
     if not _claim(import_id, task_id):

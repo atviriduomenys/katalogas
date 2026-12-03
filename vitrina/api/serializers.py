@@ -18,8 +18,8 @@ from reversion import set_user
 from vitrina.catalogs.models import Catalog
 from vitrina.classifiers.models import Licence, Category, Frequency
 from vitrina.datasets.models import Dataset, DatasetStructure
-from vitrina.helpers import get_current_domain, validate_file
-from vitrina.resources.models import DatasetDistribution
+from vitrina.helpers import get_current_domain, validate_file, get_file_extension
+from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.statistics.models import ModelDownloadStats
 from vitrina.tasks.models import Task
 
@@ -515,6 +515,9 @@ class PostDatasetDistributionSerializer(DatasetDistributionSerializer):
         if file:
             instance.file = File.objects.create(file=file, original_filename=file.name, folder=upload_folder)
             instance.type = "FILE"
+            extension = get_file_extension(file.name)
+            if frm := Format.objects.filter(extension__iexact=extension).first():
+                instance.format = frm
         elif url:
             instance.type = "URL"
             instance.download_url = url
@@ -600,6 +603,9 @@ class PatchDatasetDistributionSerializer(DatasetDistributionSerializer):
             instance.file = File.objects.create(file=file, original_filename=file.name, folder=upload_folder)
             instance.type = "FILE"
             instance.download_url = None
+            extension = get_file_extension(file.name)
+            if frm := Format.objects.filter(extension__iexact=extension).first():
+                instance.format = frm
         elif url:
             instance.type = "URL"
             instance.download_url = url

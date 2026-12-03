@@ -3675,16 +3675,15 @@ class TestStructure(BaseTestCreateManifest):
 
         assert response.status_code == HTTPStatus.OK
         assert response.text.splitlines() == [
-            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r",
-            "1,datasets/gov/ivpk/example,,,,,,,,,,,,,,,,,,Dataset,Dataset with ref property\r",
-            ",,,,,,,,,,,,,,,,,,,,\r",
-            "2,,,,Animal,,,,,,,,,0,completed,public,,,,,\r",
-            "3,,,,,id,string,,source_animal_id,,,,,4,completed,package,protected,,,,\r",
-            ",,,,,,,,,,,,,,,,,,,,\r",
-            "4,,,Animal,,,,,,,,,,,,,,,,,\r",
-            "5,,,,Dog,,,,,,,,,0,completed,public,,,,,\r",
-            "6,,,,,action,string,,source_dog_action,,,,,4,completed,package,protected,,,,\r",
-            "",
+            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description",
+            "1,datasets/gov/ivpk/example,,,,,,,,,,,,,,,,,,Dataset,Dataset with ref property",
+            ",,,,,,,,,,,,,,,,,,,,",
+            "2,,,,Animal,,,,,,,,,0,completed,public,,,,,",
+            "3,,,,,id,string,,source_animal_id,,,,,4,completed,package,protected,,,,",
+            ",,,,,,,,,,,,,,,,,,,,",
+            "4,,,Animal,,,,,,,,,,,,,,,,,",
+            "5,,,,Dog,,,,,,,,,0,completed,public,,,,,",
+            "6,,,,,action,string,,source_dog_action,,,,,4,completed,package,protected,,,,",
         ]
 
     @pytest.mark.xfail(strict=True, reason="dependency documents missing from Manifest (task 54, section 5)")
@@ -3866,14 +3865,13 @@ class TestStructure(BaseTestCreateManifest):
 
         assert response.status_code == HTTPStatus.OK
         assert response.text.splitlines() == [
-            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r",
-            "1,datasets/gov/ivpk/dataset,,,,,,,,,,,,,,,,,,Dataset,Dataset\r",
-            ",,,,,,,,,,,,,,,,,,,,\r",
-            "2,,,,Approver,,,,,,,,,1,develop,,,,,,\r",
-            "3,,,,,is_active,boolean,,IsActive/text(),,,,,,develop,,,,,,\r",
-            "4,,,,,,enum,,True,,true,,,,develop,,,,,,\r",
-            "5,,,,,,,,False,,false,,,,develop,,,,,,\r",
-            "",
+            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description",
+            "1,datasets/gov/ivpk/dataset,,,,,,,,,,,,,,,,,,Dataset,Dataset",
+            ",,,,,,,,,,,,,,,,,,,,",
+            "2,,,,Approver,,,,,,,,,1,develop,,,,,,",
+            "3,,,,,is_active,boolean,,IsActive/text(),,,,,,develop,,,,,,",
+            "4,,,,,,enum,,True,,true,,,,develop,,,,,,",
+            "5,,,,,,,,False,,false,,,,develop,,,,,,",
         ]
 
     @pytest.mark.xfail(
@@ -3897,14 +3895,13 @@ class TestStructure(BaseTestCreateManifest):
 
         assert response.status_code == HTTPStatus.OK
         assert response.text.splitlines() == [
-            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description\r",
-            "1,datasets/gov/ivpk/example,,,,,,,,,,,,,,,,,,Dataset,Dataset\r",
-            ",,,,,,,,,,,,,,,,,,,,\r",
-            "2,,,,Dataset,,,,,,,,,1,develop,,,,,,\r",
-            "3,,,,,type,number required,,TypeID/text(),,,,,,develop,,,,,,\r",
-            "4,,,,,,enum,,1.1,,1.2,,,,develop,,,,,,\r",
-            "5,,,,,,,,1.3,,1.4,,,,develop,,,,,,\r",
-            "",
+            "id,dataset,resource,base,model,property,type,ref,source,source.type,prepare,origin,count,level,status,visibility,access,uri,eli,title,description",
+            "1,datasets/gov/ivpk/example,,,,,,,,,,,,,,,,,,Dataset,Dataset",
+            ",,,,,,,,,,,,,,,,,,,,",
+            "2,,,,Dataset,,,,,,,,,1,develop,,,,,,",
+            "3,,,,,type,number required,,TypeID/text(),,,,,,develop,,,,,,",
+            "4,,,,,,enum,,1.1,,1.2,,,,develop,,,,,,",
+            "5,,,,,,,,1.3,,1.4,,,,develop,,,,,,",
         ]
 
     @pytest.mark.django_db

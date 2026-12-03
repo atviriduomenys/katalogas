@@ -26,7 +26,7 @@ from vitrina.datasets.models import DatasetRelation, DCATResourceSubclass, Relat
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest import render_manifest
-from vitrina.structure.manifest_build import export_csv
+from vitrina.structure.manifest_build import build_manifest, export_csv
 from vitrina.structure.factories import VersionFactory, get_or_create_root_draft
 from vitrina.structure.helpers import translation_map
 from vitrina.structure.file_import import FileImportError, dataset_names, import_structure_file
@@ -44,7 +44,12 @@ from vitrina.structure.models import (
     Version,
     VersionElement,
 )
-from vitrina.structure.services import FrozenVersionError, create_draft, ensure_dataset_header
+from vitrina.structure.services import (
+    FrozenVersionError,
+    create_draft,
+    ensure_dataset_header,
+    structure_error_messages,
+)
 
 GOLDEN = Path(__file__).parent / "golden"
 SHAPES = Path(__file__).parent / "shacl" / "dcat-ap-3.0.1" / "shapes.ttl"
@@ -873,6 +878,17 @@ def test_import__is_reimport_without_a_row_removes_it():
 
     assert set(_current(version, PropertyElement)) == {"code", "parent"}
     assert _current_items(version).count() == 0
+
+
+@pytest.mark.django_db
+def test_import__is_enum_items_with_only_a_source_get_no_error_and_no_hash_name():
+    version = _is_draft(allowed=["addresses"])
+
+    _import(version, ADDRESSES)
+    build_manifest(version)
+
+    assert structure_error_messages(version) == []
+    assert not any("#" in cell for cell in _csv_column(_export_csv(version), "ref"))
 
 
 @pytest.mark.django_db

@@ -445,7 +445,7 @@ class _Writer:
             "eli": _text(given, "eli"),
             **self._texts(element),
         }
-        row = self._match(EnumItemElement, element, (list_uuid, values["prepare"]))
+        row = self._match(EnumItemElement, element, (list_uuid, _item_key(values["prepare"], values["source"])))
         self._store(EnumItemElement, row, values, element.id)
 
     def _enum_list(self, owner: str, name: str) -> str:
@@ -586,12 +586,17 @@ class _Writer:
 KEYS: dict[type, Callable[[Any], Any]] = {
     PrefixElement: lambda e: (e.owner_uuid, e.name),
     EnumElement: lambda e: (e.owner_uuid, e.name),
-    EnumItemElement: lambda e: (e.enum_uuid, e.prepare),
+    EnumItemElement: lambda e: (e.enum_uuid, _item_key(e.prepare, e.source)),
     DistributionElement: lambda e: e.name,
     ModelElement: lambda e: e.name,
     PropertyElement: lambda e: (e.model_uuid, e.name),
     ModelScopeElement: lambda e: (e.model_uuid, e.ref),
 }
+
+
+def _item_key(prepare: str, source: str) -> str:
+    """The key of an enum item: its `prepare`, or its `source` when it has none (as the render names it)."""
+    return prepare or source
 
 
 def _element_of(row: VersionElement) -> Any:

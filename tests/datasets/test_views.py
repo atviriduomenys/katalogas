@@ -60,9 +60,9 @@ from vitrina.datasets.models import (
     Attribution,
 )
 from vitrina.messages.models import Subscription
-from vitrina.orgs.factories import OrganizationFactory
+from vitrina.orgs.factories import OrganizationFactory, WhitelistedCodeNameFactory
 from vitrina.orgs.factories import RepresentativeFactory
-from vitrina.orgs.models import Representative, Organization
+from vitrina.orgs.models import Representative, Organization, WhitelistedCodeName
 from vitrina.plans.factories import PlanFactory
 from vitrina.plans.models import Plan, PlanDataset
 from vitrina.projects.factories import ProjectFactory
@@ -4053,13 +4053,24 @@ def _upload_structure(app: DjangoTestApp, url: str, file_name: str, data: bytes,
 class TestDatasetStructureImportRunsTheFileImporter:
     """The Importuoti form stores the file as a StructureImport and its job writes the elements (bug-10)."""
 
-    @pytest.mark.parametrize("subclass", ["information_system", "dataset"])
+    @pytest.mark.parametrize(
+        ("subclass", "file_name", "model"),
+        [
+            ("information_system", "adk", "adk/Dataset"),
+            ("dataset", "datasets/gov/ivpk/adk", "datasets/gov/ivpk/adk/Dataset"),
+        ],
+    )
     def test_upload_writes_the_models_and_properties_of_the_file(
-        self, app: DjangoTestApp, subclass: str, django_capture_on_commit_callbacks
+        self, app: DjangoTestApp, subclass: str, file_name: str, model: str, django_capture_on_commit_callbacks
     ):
         dataset = _named_dataset()
         dataset.subclass = DCATResourceSubclassFactory(name=subclass)
         dataset.save()
+        if subclass == "information_system":
+            # An information system file is named by an `is` row of its organization (bug-12 R1).
+            WhitelistedCodeNameFactory(
+                organization=dataset.organization, code_name=file_name, allowed_where=[WhitelistedCodeName.IS]
+            )
         version = VersionFactory(dataset=dataset, status=VersionStatus.DRAFT)
         app.set_user(UserFactory(is_superuser=True))
 
@@ -4067,12 +4078,12 @@ class TestDatasetStructureImportRunsTheFileImporter:
             app,
             reverse("dataset-structure-import", args=[dataset.pk, version.pk]),
             "manifest.csv",
-            MANIFEST.encode(),
+            MANIFEST.replace("datasets/gov/ivpk/adk,", f"{file_name},", 1).encode(),
             django_capture_on_commit_callbacks,
         )
 
         assert _run_structure_import(record).state == StructureImportState.DONE
-        assert "datasets/gov/ivpk/adk/Dataset" in _current_names(version, ModelElement)
+        assert model in _current_names(version, ModelElement)
         assert {"id", "title"} <= set(_current_names(version, PropertyElement))
 
     def test_upload_with_a_bad_suffix_is_refused_before_any_record(self, app: DjangoTestApp):

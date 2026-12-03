@@ -220,7 +220,8 @@ class _Renderer:
         for row in items:
             element = row.current
             enum_name = names[element.enum_uuid]
-            item = _escape(spinta_adapter.canonical_expression(element.prepare))
+            # An item with no `prepare` is named by its source, so two items of a list do not share a path (`#2`).
+            item = _escape(spinta_adapter.canonical_expression(element.prepare) or element.source or "")
             path = _child(owner, f"{_escape(enum_name)}/{item}" if named and enum_name else item)
             self._add(
                 "enum",

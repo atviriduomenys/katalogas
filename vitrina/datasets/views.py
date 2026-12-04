@@ -900,6 +900,12 @@ class DatasetCreateView(
         return self.kwargs.get("parent_id")
 
     def has_permission(self):
+        subclass = get_object_or_404(DCATResourceSubclass, pk=self.kwargs.get("subclass_uuid"))
+        if subclass.name == DCATResourceSubclass.CATALOG and not (
+            self.request.user.is_superuser or self.request.user.is_staff
+        ):
+            return False
+
         next_url = self.request.GET.get("next")
         if next_url:
             match = resolve(next_url)
@@ -2150,7 +2156,7 @@ class AddRequestView(
 ):
     model = Dataset
     form_class = AddRequestForm
-    template_name = "base_form.html"
+    template_name = "vitrina/datasets/request_add.html"
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=self.kwargs.get("pk"))
@@ -3987,6 +3993,12 @@ class DatasetChildResourceCreateView(DatasetCreateView):
         return self.parent_dataset.organization_id
 
     def has_permission(self):
+        subclass = get_object_or_404(DCATResourceSubclass, pk=self.kwargs.get("subclass_uuid"))
+        if subclass.name == DCATResourceSubclass.CATALOG and not (
+            self.request.user.is_superuser or self.request.user.is_staff
+        ):
+            return False
+
         subclass = self.parent_dataset.subclass
         action = Action.INFORMATION_SYSTEM_UPDATE if subclass.is_information_system else Action.CREATE
         return has_perm(self.request.user, action, Dataset, self.parent_dataset)

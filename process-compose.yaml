@@ -5,11 +5,13 @@ processes:
   # Always succeeds, so local services start even when Docker is unavailable.
   docker-stop:
     command: "docker compose stop vitrina celery || echo 'docker compose stop failed, continuing'"
+    env_file: .env
     availability:
       restart: "no"
 
   django:
     command: python manage.py runserver 8002
+    env_file: .env
     depends_on:
       docker-stop:
         condition: process_completed_successfully
@@ -31,3 +33,23 @@ processes:
       paths:
         - path: ./vitrina
           include: ["*.py"]
+
+  spinta:
+    command: spinta --tb=native -o config=config.yml run --mode=external --port=8005 manifest.csv
+    working_dir: /home/sirex/dev/data/dvms/demos/cpva-final
+    availability:
+      restart: on_failure
+    watch:
+      paths:
+        - path: /home/sirex/dev/data/dvms/demos/cpva-final/config.yml
+        - path: /home/sirex/dev/data/dvms/demos/cpva-final/manifest.csv
+
+  saugykla:
+    command: spinta -o config=saugykla/config.yml run --mode=internal --port=8006 saugykla/manifest.csv
+    working_dir: /home/sirex/dev/data/dvms/demos/cpva-final
+    availability:
+      restart: on_failure
+    watch:
+      paths:
+        - path: /home/sirex/dev/data/dvms/demos/cpva-final/saugykla/config.yml
+        - path: /home/sirex/dev/data/dvms/demos/cpva-final/saugykla/manifest.csv

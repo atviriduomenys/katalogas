@@ -12,6 +12,11 @@ https://github.com/atviriduomenys/katalogas/issues/2859
 
 - Update user name validation to allow spaces and dashes.
 
+https://github.com/atviriduomenys/katalogas/issues/2534
+
+- Add search for requests in ``AddRequestForm``.
+- Order requests by title in ``AddRequestForm``.
+
 
 v 1.29.0 (2026-11-30)
 ==================
@@ -195,11 +200,6 @@ https://github.com/atviriduomenys/katalogas/issues/2799
 https://github.com/atviriduomenys/katalogas/issues/2831
 
 - Remove like button and stats related to it.
-
-https://github.com/atviriduomenys/katalogas/issues/2534
-
-- Add search for requests in ``AddRequestForm``.
-- Order requests by title in ``AddRequestForm``.
 
 https://github.com/atviriduomenys/katalogas/issues/2847
 

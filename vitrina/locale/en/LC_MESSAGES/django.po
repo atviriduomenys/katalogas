@@ -7871,3 +7871,7 @@ msgstr "Sources"
 #: vitrina/resources/forms.py
 msgid "Pašalinti schemas"
 msgstr "Remove schemas"
+
+#: vitrina/datasets/forms.py
+msgid "Rodyti pasirinktus poreikius"
+msgstr "Show selected requests"

@@ -7124,3 +7124,7 @@ msgstr ""
 #: vitrina/resources/forms.py
 msgid "Pašalinti schemas"
 msgstr ""
+
+#: vitrina/datasets/forms.py
+msgid "Rodyti pasirinktus poreikius"
+msgstr ""

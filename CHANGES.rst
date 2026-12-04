@@ -4,6 +4,11 @@ Changes
 v 1.30.0 (current)
 ==================
 
+https://github.com/atviriduomenys/katalogas/issues/2897
+
+- Fix the login error ``'NoneType' object has no attribute 'path'``. The task list now skips a
+  representative of a dataset without an organization, or of a deleted organization or dataset.
+
 
 v 1.29.0 (2026-11-30)
 ==================

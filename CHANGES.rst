@@ -4,6 +4,10 @@ Changes
 v 1.30.0 (current)
 ==================
 
+https://github.com/atviriduomenys/katalogas/issues/2840
+
+- Metadata catalog can be created only by administrator.
+
 
 v 1.29.0 (2026-11-30)
 ==================
@@ -185,6 +189,7 @@ https://github.com/atviriduomenys/katalogas/issues/2799
   locked itself.
 
 https://github.com/atviriduomenys/katalogas/issues/2831
+
 - Remove like button and stats related to it.
 
 https://github.com/atviriduomenys/katalogas/issues/2847

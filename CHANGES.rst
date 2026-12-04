@@ -8,6 +8,10 @@ https://github.com/atviriduomenys/katalogas/issues/2840
 
 - Metadata catalog can be created only by administrator.
 
+https://github.com/atviriduomenys/katalogas/issues/2859
+
+- Update user name validation to allow spaces and dashes.
+
 
 v 1.29.0 (2026-11-30)
 ==================

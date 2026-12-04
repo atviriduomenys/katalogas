@@ -419,6 +419,7 @@ FILER_MIME_TYPE_WHITELIST = [
     "application/json",
     "application/ld+json",
     "application/geo+json",
+    "application/yaml",  # .yaml/.yml, registered in vitrina.helpers.validate_file
     "application/xml",
     "text/xml",
     "application/rdf+xml",
@@ -786,6 +787,10 @@ USE_OTP_VALIDATION = env.bool("USE_OTP_VALIDATION", default=True)
 NOT_VERSIONED_MODELS = {}
 FLAGS = {
     "publish_button": [
+        {"condition": "boolean", "value": False},
+    ],
+    # DSA import into a DataService through the UAPI; on the website it is open to staff users only.
+    "dataservice_import_api": [
         {"condition": "boolean", "value": False},
     ],
 }

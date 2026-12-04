@@ -206,6 +206,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
         "metadata",
         "model_set",
         "datasetdistribution_set__format",
+        "subclass__translations",
     )
     paginate_by = 20
 

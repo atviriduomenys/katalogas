@@ -17,6 +17,11 @@ https://github.com/atviriduomenys/katalogas/issues/2534
 - Add search for requests in ``AddRequestForm``.
 - Order requests by title in ``AddRequestForm``.
 
+https://github.com/atviriduomenys/katalogas/issues/2876
+
+- Remove category icon from ``Dataset`` list items.
+- Tidy up ``Dataset`` list and change the order in which properties are displayed.
+
 
 v 1.29.0 (2026-11-30)
 ==================
@@ -210,6 +215,7 @@ https://github.com/atviriduomenys/katalogas/issues/2867
 
 - Add ``VIISP_LOGIN_URL`` to .env.
 - Update ``setings.py`` ``CONTENT_SECURITY_POLICY`` to allow form submissions to VIISP.
+
 
 v 1.27.0 (2026-10-23)
 ==================

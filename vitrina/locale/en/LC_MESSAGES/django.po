@@ -7875,3 +7875,15 @@ msgstr "Remove schemas"
 #: vitrina/datasets/forms.py
 msgid "Rodyti pasirinktus poreikius"
 msgstr "Show selected requests"
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Didelės vertės"
+msgstr "High value"
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Daugiau"
+msgstr "More"
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Mažiau"
+msgstr "Less"

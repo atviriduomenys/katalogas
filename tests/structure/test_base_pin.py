@@ -70,13 +70,14 @@ def test_drafts_are_not_a_default_base():
 
 
 @pytest.mark.django_db
-def test_information_system_without_release_gives_no_default_base():
+def test_information_system_without_release_defaults_to_its_open_draft():
     information_system = _information_system()
     dataset = _child(information_system)
+    information_draft = Version.objects.get(dataset=information_system, draft=True)
 
     draft = create_draft(dataset)
 
-    assert draft.base is None
+    assert draft.base == information_draft
 
 
 @pytest.mark.django_db

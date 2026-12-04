@@ -47,14 +47,28 @@ def test_new_dependency_is_pinned_to_latest_released_target(dependency):
 
 
 @pytest.mark.django_db
-def test_dependency_on_target_without_release_stays_unresolved(dependency):
+def test_dependency_on_target_without_release_pins_its_open_draft(dependency):
     holder = DatasetFactory()
     target = DatasetFactory()
+    target_draft = create_draft(target)
     draft = create_draft(holder)
 
     row = add_relation(draft, dependency, target)
 
-    assert row.target_version is None
+    assert row.target_version == target_draft
+
+
+@pytest.mark.django_db
+def test_latest_release_is_preferred_to_the_open_draft_of_the_target(dependency):
+    holder = DatasetFactory()
+    target = DatasetFactory()
+    release = _released(target, 1, 0, 0)
+    create_draft(target, parent=release)
+    draft = create_draft(holder)
+
+    row = add_relation(draft, dependency, target)
+
+    assert row.target_version == release
 
 
 @pytest.mark.django_db

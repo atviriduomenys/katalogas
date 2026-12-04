@@ -90,11 +90,11 @@ def test_reference_with_no_pin_resolves_in_the_latest_released_version(provider_
 
 
 @pytest.mark.django_db
-def test_reference_with_no_pin_and_no_released_target_gives_no_child():
-    _import(_dataset(f"{GROUP}a"), A_CSV)  # a draft only: no released version
-    consumer = _import(_dataset(f"{GROUP}consumer"), CONSUMER_CSV)  # the reference does not resolve
+def test_reference_with_no_pin_resolves_to_the_open_draft_when_nothing_is_released():
+    _import(_dataset(f"{GROUP}a"), A_CSV)  # a draft only: no released version, so the default is the draft
+    consumer = _import(_dataset(f"{GROUP}consumer"), CONSUMER_CSV)  # the legacy import writes no pin
 
-    assert _consumer_rows(consumer) == []
+    assert _consumer_rows(consumer) != []
 
 
 @pytest.mark.django_db

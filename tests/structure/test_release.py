@@ -301,6 +301,16 @@ def test_publish_released_date_earlier_than_last_version(app: DjangoTestApp):
 
 
 @pytest.mark.django_db
+def test_publish_form_opens_for_a_draft(app: DjangoTestApp):
+    app.set_user(UserFactory(is_staff=True))
+    version = _version(*BASIC)
+
+    resp = app.get(reverse("version-create", args=[version.dataset.pk, version.pk]))
+
+    assert "version-form" in resp.forms
+
+
+@pytest.mark.django_db
 def test_released_version_publish_form_redirects(app: DjangoTestApp):
     app.set_user(UserFactory(is_staff=True))
     version = VersionFactory(status=VersionStatus.PRE_RELEASE)

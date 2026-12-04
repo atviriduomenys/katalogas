@@ -40,6 +40,7 @@ from vitrina.structure.models import (
     VersionElement,
 )
 from vitrina.structure.services import (
+    repin_default_base,
     _ensure_draft,
     _get_status,
     _remove_base_rows,
@@ -110,6 +111,7 @@ def import_structure_file(version: Version, content: bytes, language: str, forma
         lock_manifest(version)
         writer = _Writer(version, language)
         writer.write(elements)
+        repin_default_base(version)
         kept = [message.text for message in messages if not writer.pins(message.ref)]
         store_import_errors(version, kept + writer.messages)
 
@@ -580,7 +582,7 @@ class _Writer:
 
     def _owners_of(self, name: str) -> list[Dataset]:
         if name not in self._owners:
-            self._owners[name] = _owning_datasets(name)
+            self._owners[name] = owning_datasets(name)
         return self._owners[name]
 
     def pins(self, name: str) -> bool:
@@ -642,7 +644,7 @@ def _element_of(row: VersionElement) -> Any:
     return row.current if row.current_id is not None else row.previous
 
 
-def _owning_datasets(full_name: str) -> list[Dataset]:
+def owning_datasets(full_name: str) -> list[Dataset]:
     """The dataset of a model name (D-108): the dataset whose name is the longest prefix of `full_name`, else the
     information system that holds the model, found by the `is` row of its first segment."""
     parts = full_name.split("/")

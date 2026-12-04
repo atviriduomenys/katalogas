@@ -24,17 +24,21 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import get_language
 
-from vitrina.datasets.models import Dataset, DatasetRelation
+from django.contrib.contenttypes.models import ContentType
+
+from vitrina.datasets.models import Dataset, DatasetRelation, Relation
 from vitrina.structure import VersionStatus
 from vitrina.structure import spinta as spinta_adapter
-from vitrina.structure.file_import import allowed_is_names
+from vitrina.structure.file_import import allowed_is_names, owning_datasets
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.models import (
     MANIFEST_ACTIVE_STATES,
+    BaseElement,
     Manifest,
     ManifestState,
     ServiceMember,
     Version,
+    VersionElement,
 )
 from vitrina.structure.services import PINNED_RELATIONS, record_implied, write_structure_errors
 from vitrina.structure.spinta import ManifestError
@@ -318,11 +322,41 @@ def _keep_base_error(copied: list[ManifestError], error: ManifestError, _raised:
         copied.append(error)
 
 
+def base_targets(version: Version) -> list[Version]:
+    """The versions that the base rows of `version` name, one for each other dataset (spec 6.4, 6.9). A base row names a
+    model of another dataset (`/locn/AdminUnit`), and the dependency pin of the import gives that dataset's version.
+    """
+    base_rows = VersionElement.objects.filter(
+        version=version,
+        element_type=ContentType.objects.get_for_model(BaseElement),
+        current_id__isnull=False,
+    )
+    names = BaseElement.objects.filter(pk__in=base_rows.values("current_id")).values_list("name", flat=True)
+    owners = {owner.pk for name in names for owner in owning_datasets(name) if owner.pk != version.dataset_id}
+    if not owners:
+        return []
+    rows = (
+        DatasetRelation.objects.filter(
+            version=version,
+            relation__name=Relation.DEPENDENCY,
+            part_of_id__in=owners,
+            target_version__isnull=False,
+        )
+        .select_related("target_version")
+        .order_by("pk")
+    )
+    return [row.target_version for row in rows]
+
+
 def base_arguments(version: Version) -> dict[str, Any]:
-    """The information system version pinned as the base (spec 5.8), as `copy` arguments. Empty when there is none."""
-    if version.base_id is None:
+    """The bases of `version` as `copy` arguments (spec 5.8, 6.9): its own base, the information system version pinned
+    as the default base, and the versions its base rows name. Empty when there are none.
+    """
+    documents = [version.base] if version.base_id is not None else []
+    documents += [target for target in base_targets(version) if target not in documents]
+    if not documents:
         return {}
-    return {"base": [render_manifest(version.base)], "base_visibility": list(BASE_VISIBILITY)}
+    return {"base": [render_manifest(document) for document in documents], "base_visibility": list(BASE_VISIBILITY)}
 
 
 def dependency_documents(version: Version) -> list[dict[str, Any]]:

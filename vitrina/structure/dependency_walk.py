@@ -6,7 +6,7 @@ It replaces the SQL view `dsa_model_dependencies`. It reads the element rows (`V
 A reference resolves in the version that holds the referencing element (D-063):
 - a model of that version first;
 - else in the version the pin names for the target dataset (`DatasetRelation.target_version`; a NULL target does not resolve);
-- else, with no pin row, in the latest released version of the target dataset (the default pin, spec 6.4).
+- else, with no pin row, in the default version of the target dataset: its latest release, else its open draft (spec 6.4).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from vitrina.datasets.models import Dataset, DatasetRelation, Relation
 from vitrina.structure.models import BaseElement, ModelElement, PropertyElement, Version, VersionElement
-from vitrina.structure.services import latest_released_version
+from vitrina.structure.services import default_target
 
 MAX_DEPTH = 20
 REF_TYPES = ("ref", "backref", "generic")
@@ -39,7 +39,7 @@ class _Walk:
     def __init__(self) -> None:
         self._indexes: dict[int, _Index] = {}
         self._pins: dict[int, dict[int, Version | None]] = {}
-        self._released: dict[int, Version | None] = {}
+        self._defaults: dict[int, Version | None] = {}
         self._resolved: dict[tuple[int, str], tuple[Version, str] | None] = {}
 
     def index(self, version: Version) -> _Index:
@@ -85,12 +85,12 @@ class _Walk:
             self._pins[version.pk] = pins
         return self._pins[version.pk]
 
-    def released(self, dataset_id: int) -> Version | None:
-        """The latest released version of a dataset, as `latest_released_version` (spec 5.2)."""
-        if dataset_id not in self._released:
+    def default(self, dataset_id: int) -> Version | None:
+        """The default version of a dataset, as `default_target`: its latest release, else its open draft (spec 6.4)."""
+        if dataset_id not in self._defaults:
             dataset = Dataset.objects.select_related("subclass").get(pk=dataset_id)
-            self._released[dataset_id] = latest_released_version(dataset)
-        return self._released[dataset_id]
+            self._defaults[dataset_id] = default_target(dataset)
+        return self._defaults[dataset_id]
 
     def resolve(self, name: str, version: Version) -> tuple[Version, str] | None:
         """The model `name` as seen from `version`: its version and element uuid. None when it does not resolve."""
@@ -113,7 +113,7 @@ class _Walk:
             by_dataset.setdefault(dataset_id, {}).setdefault(version_id, uuid)
         pins = self.pins(version)
         for dataset_id in sorted(by_dataset):
-            target = pins[dataset_id] if dataset_id in pins else self.released(dataset_id)
+            target = pins[dataset_id] if dataset_id in pins else self.default(dataset_id)
             if target is not None and target.pk in by_dataset[dataset_id]:
                 return target, by_dataset[dataset_id][target.pk]
         return None

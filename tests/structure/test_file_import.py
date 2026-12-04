@@ -28,8 +28,9 @@ from vitrina.datasets.models import DatasetRelation, DCATResourceSubclass, Relat
 from vitrina.structure import ChangeKind, VersionStatus
 from vitrina.structure import spinta as spinta_adapter
 from vitrina.structure.manifest import render_manifest
-from vitrina.structure.manifest_build import build_manifest, export_csv, structure_csv
+from vitrina.structure.manifest_build import base_targets, build_manifest, export_csv, structure_csv
 from vitrina.structure.factories import VersionFactory, get_or_create_root_draft
+from tests.structure.test_base_pin import _child, _information_system
 from vitrina.structure.helpers import translation_map
 from vitrina.structure.file_import import FileImportError, dataset_names, import_structure_file
 from vitrina.structure.imports import run_structure_import, upload_structure_import
@@ -1287,8 +1288,8 @@ def test_job__a_base_pinned_to_a_released_vocab_is_not_reported():
 
 
 @pytest.mark.django_db
-def test_job__a_base_pinned_to_an_unreleased_vocab_is_still_reported():
-    """(b) The pin has no target yet, so the job still reports `locn/AdminUnit` as not found."""
+def test_job__a_base_pinned_to_an_unreleased_vocab_is_not_reported():
+    """(b) The pin is to the vocab's open draft (both unreleased), which the job copies: no "not found" for it."""
     organization = _chain_organization()
     RelationFactory(name=Relation.DEPENDENCY)
     vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
@@ -1299,7 +1300,7 @@ def test_job__a_base_pinned_to_an_unreleased_vocab_is_still_reported():
     build_manifest(information_system)
 
     assert _pins(information_system) == {"locn"}
-    assert len(_job_messages_naming(information_system, "locn/AdminUnit")) == 1
+    assert _job_messages_naming(information_system, "locn/AdminUnit") == []
 
 
 @pytest.mark.django_db
@@ -1394,15 +1395,15 @@ def test_job__a_reference_to_a_numbered_release_of_a_dataset_is_not_reported():
 
 
 @pytest.mark.django_db
-def test_import__a_pin_with_no_target_is_repinned_by_the_next_import_once_the_target_is_released():
-    """(h) D-110: the pin made while the vocab had no release gets the release when the kdsa is imported again."""
+def test_import__a_pin_to_a_draft_is_kept_when_the_draft_is_released():
+    """(h) The pin is to the vocab's draft. Its release is in place, so the same row now holds the release."""
     organization = _chain_organization()
     RelationFactory(name=Relation.DEPENDENCY)
     vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
     _chain_import(vocab, GOLDEN / "vocab_locn.csv")
     information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
     _chain_import(information_system, BUG12 / "kdsa_base.csv")
-    assert DatasetRelation.objects.get(version=information_system).target_version is None
+    assert DatasetRelation.objects.get(version=information_system).target_version == vocab
     _released_without_number(vocab)
 
     _chain_import(information_system, BUG12 / "kdsa_base.csv")
@@ -1410,6 +1411,33 @@ def test_import__a_pin_with_no_target_is_repinned_by_the_next_import_once_the_ta
     assert DatasetRelation.objects.get(version=information_system).target_version == vocab
     build_manifest(information_system)
     assert _job_messages_naming(information_system, "locn/AdminUnit") == []
+
+
+@pytest.mark.django_db
+def test_base_targets_are_the_pinned_versions_of_the_datasets_the_base_rows_name():
+    """R3: the base rows of kdsa name `locn`, so its copy takes the pinned `locn` draft as a base (spec 6.9)."""
+    organization = _chain_organization()
+    RelationFactory(name=Relation.DEPENDENCY)
+    vocab = _chain_draft("locn", DCATResourceSubclass.APROF, organization)
+    _chain_import(vocab, GOLDEN / "vocab_locn.csv")
+    information_system = _chain_draft(CHAIN_IS, DCATResourceSubclass.INFORMATION_SYSTEM, organization)
+    _chain_import(information_system, BUG12 / "kdsa_base.csv")
+
+    assert base_targets(information_system) == [vocab]
+
+
+@pytest.mark.django_db
+def test_import__a_draft_with_no_base_takes_its_information_system_on_import():
+    """R6: a draft made before its information system had a version has no base. Its next import pins the open draft."""
+    information_system = _information_system()
+    dataset = _child(information_system)
+    draft = create_draft(dataset)
+    Version.objects.filter(pk=draft.pk).update(base=None)
+    draft.refresh_from_db()
+
+    _import(draft, [{"dataset": dataset.name, "title": "Addr", "description": "Addr description"}])
+
+    assert Version.objects.get(pk=draft.pk).base == Version.objects.get(dataset=information_system, draft=True)
 
 
 @pytest.mark.django_db

@@ -194,6 +194,17 @@ def test_relation_pinned_to_a_draft_blocks_the_release(dependency):
 
 
 @pytest.mark.django_db
+def test_relation_pinned_to_a_draft_passes_once_the_draft_is_released(dependency):
+    dataset, part_of = DatasetFactory(), DatasetFactory()
+    draft = _draft_with_rows(dataset, _released(dataset, 1))
+    target_draft = create_draft(part_of)
+    add_relation(draft, dependency, part_of, target_version=target_draft)
+    Version.objects.filter(pk=target_draft.pk).update(draft=False, major=1, minor=0, patch=0)
+
+    assert _messages(release_problems(draft, VersionNumber(2, 0, 0))) == []
+
+
+@pytest.mark.django_db
 def test_unresolved_relation_blocks_the_release(dependency):
     dataset, part_of = DatasetFactory(), DatasetFactory()
     draft = _draft_with_rows(dataset, _released(dataset, 1))

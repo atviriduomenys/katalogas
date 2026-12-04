@@ -187,6 +187,19 @@ def latest_released_version(dataset: Dataset) -> Version | None:
     return dataset.dataset_version.filter(draft=False).order_by(*newest_first_order(dataset)).first()
 
 
+def open_draft(dataset: Dataset) -> Version | None:
+    """The newest open draft of `dataset`, on any parent (spec 6.2). Discontinued drafts are not open."""
+    return Version.objects.filter(dataset=dataset, draft=True, discontinued__isnull=True).order_by("-pk").first()
+
+
+def default_target(dataset: Dataset) -> Version | None:
+    """The version a pin to `dataset` takes by default: its latest release, else its open draft (spec 6.4).
+
+    Both sides unreleased: a draft pins a draft. A release is then made in place, so the pin is valid after it.
+    """
+    return latest_released_version(dataset) or open_draft(dataset)
+
+
 # Only datasets and series take an information system as base (spec 5.8). A UAPI service takes none.
 BASED_SUBCLASSES = (DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES)
 
@@ -205,12 +218,19 @@ def information_system_above(resource: Dataset) -> Dataset | None:
 
 
 def default_base(resource: Dataset) -> Version | None:
-    """The latest released version of the information system above `resource` (spec 5.8, 6.9).
-
-    None when there is no such system, or it has no released version: the pin then waits for a draft to be chosen.
+    """The default base of `resource`: the latest released version of the information system above it, else that
+    system's open draft (spec 5.8, 6.9). None when there is no such system, or it has no version at all.
     """
     information_system = information_system_above(resource)
-    return latest_released_version(information_system) if information_system else None
+    return default_target(information_system) if information_system else None
+
+
+def repin_default_base(version: Version) -> None:
+    """Pins the default base to a draft that has none, as an import does for its pins. A cleared base is
+    pinned again by the next import, as a relation with no target is (D-110).
+    """
+    if version.base_id is None and (base := default_base(version.dataset)) is not None:
+        pin_base(version, base)
 
 
 def pin_base(version: Version, base: Version | None) -> Version:
@@ -1160,9 +1180,9 @@ def add_relation(
 ) -> DatasetRelation:
     """The relation from `version.dataset` to `part_of`, held by `version` (spec 6.4).
 
-    A new row is pinned to `target_version`, or to the latest released version of `part_of` when that is None. With no
-    released version the reference stays unresolved. An existing row of the same version is reused, and only an
-    explicit `target_version` repins it, or a row with no target, which takes the latest release (D-110).
+    A new row is pinned to `target_version`, or to the default of `part_of`: its latest release, else its open draft
+    (`default_target`). An existing row of the same version is reused, and only an explicit `target_version`
+    repins it, or a row with no target, which takes the default again (D-110).
     """
     if relation.name not in PINNED_RELATIONS:
         raise ValueError(f"Relation {relation.name} has no version pin.")
@@ -1175,9 +1195,9 @@ def add_relation(
             row = DatasetRelation.objects.create(
                 version=version, relation=relation, dataset=version.dataset, part_of=part_of
             )
-            target_version = target_version or latest_released_version(part_of)
+            target_version = target_version or default_target(part_of)
         elif row.target_version_id is None:
-            target_version = target_version or latest_released_version(part_of)
+            target_version = target_version or default_target(part_of)
         if target_version is not None:
             pin_relation(row, target_version)
     return row

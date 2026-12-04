@@ -154,7 +154,6 @@ INSTALLED_APPS = [
     "crispy_bulma",
     "django_select2",
     "django_recaptcha",
-    "flags",
     "django_celery_beat",
     "vitrina",
     "vitrina.cms",
@@ -781,11 +780,6 @@ USE_OTP_VALIDATION = env.bool("USE_OTP_VALIDATION", default=True)
 #   "vitrina.users.models.*"          → excludes all models in that module
 #   "vitrina.comments.models.Comment" → excludes a specific model
 NOT_VERSIONED_MODELS = {}
-FLAGS = {
-    "publish_button": [
-        {"condition": "boolean", "value": False},
-    ],
-}
 
 # Force Tagulous to use same version of select2 as django admin.
 # Also, do not load jQuery, since it's loaded with bulma

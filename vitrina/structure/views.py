@@ -8,8 +8,6 @@ from types import SimpleNamespace
 from typing import Any, List
 from urllib import parse
 from urllib.parse import unquote, urlparse
-from flags.decorators import flag_required
-from django.utils.decorators import method_decorator
 
 from django.contrib import messages
 from django.conf import settings
@@ -35,7 +33,6 @@ from pygments.styles import get_style_by_name
 from reversion import set_comment, set_user, create_revision
 from reversion.models import Version
 from shapely.wkt import loads
-from flags.state import flag_enabled
 
 from vitrina.classifiers.models import Status
 from vitrina.datasets.models import Dataset
@@ -337,7 +334,6 @@ class DatasetStructureView(
         context = super().get_context_data(**kwargs)
         dataset = get_object_or_404(Dataset, pk=kwargs.get("pk"))
         structure = dataset.current_structure
-        context["publish_button"] = flag_enabled("publish_button", request=self.request)
         context["selected_version"] = self.metadata_version
         context["is_disabled"] = not self.metadata_version.is_draft() if self.metadata_version else True
         context["versions"] = _Version.objects.filter(dataset=dataset).order_by(*list_order(dataset))
@@ -3376,7 +3372,6 @@ async def get_updated_summary(request, *args, **kwargs):
     return JsonResponse({"data": transformed_data})
 
 
-@method_decorator(flag_required("publish_button"), name="dispatch")
 class PublishVersionView(PermissionRequiredMixin, CreateView):
     model = _Version
     form_class = PublishForm
@@ -3632,7 +3627,6 @@ class DatasetStructureUMLView(
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         context = super().get_context_data(**kwargs)
         context["current_title"] = _("'{0}' struktūros UML diagrama").format(self.dataset)
-        context["publish_button"] = flag_enabled("publish_button", request=self.request)
         context["selected_version"] = self.metadata_version
         context["is_disabled"] = not self.metadata_version.is_draft() if self.metadata_version else True
         context["versions"] = _Version.objects.filter(dataset=self.dataset).order_by(*list_order(self.dataset))

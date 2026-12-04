@@ -270,10 +270,15 @@ def props_excluding_base(version: Version, model_uuid: str) -> models.QuerySet:
 
 
 def model_access(version: Version, model_uuid: str) -> int | None:
-    """The highest access of the properties of `model_uuid`, on the integer scale; None without an access value."""
+    """The highest access of the properties of `model_uuid`, on the integer scale. A model with none takes its own given
+    access, as its model row has it (spec 6.9). None without an access value.
+    """
     levels = [access_level(p.access) for p in property_elements(version, model_uuid)]
     levels = [level for level in levels if level is not None]
-    return max(levels) if levels else None
+    if levels:
+        return max(levels)
+    model = element_child(version, ModelElement, model_uuid)
+    return access_level(model.access) if model is not None else None
 
 
 def model_levels(version: Version, model_uuid: str) -> list[int]:

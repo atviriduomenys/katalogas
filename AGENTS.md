@@ -141,7 +141,6 @@ poetry run ruff format .
 - Run `rebuild_search` after a schema or data change that bypasses `save()`
 - Celery: `vitrina.celery` app, Redis broker (db 3), `DatabaseScheduler`, auto-discover tasks
 - django-reversion on all models (except those in `NOT_VERSIONED_MODELS`)
-- django-flags feature flags (e.g. `publish_button` enabled in tests)
 - Django CSP enforced with report-only strict policy; `CSPScopeMiddleware` relaxes it on admin/CMS
 - File upload: whitelist-based in `FILER_MIME_TYPE_WHITELIST`, denial-of-known-dangerous via `FILER_ADD_FILE_VALIDATORS`
 - Translations: `poetry run python manage.py makemessages -av1` / `compilemessages`; VU translation API

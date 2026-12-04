@@ -26,7 +26,7 @@ from vitrina.structure import spinta as adapter
 from vitrina.structure.manifest import render_manifest
 from vitrina.structure.manifest_build import base_arguments, build_manifest, dependency_documents, pinned_versions
 from vitrina.structure.models import Manifest, Version
-from vitrina.structure.services import add_relation, create_structure_objects, pin_base
+from vitrina.structure.services import add_relation, create_structure_objects, pin_base, pin_relation
 
 HEADER = "id,dataset,resource,base,model,property,type,ref,source,prepare,count,level,status,visibility,access,uri,eli,title,description\n"
 PREFIXES = ",,,,,,prefix,dct,,,,,,,,http://purl.org/dc/terms/,,,\n"
@@ -218,7 +218,8 @@ def test_pinned_versions_skip_a_row_that_is_not_held_by_a_version(cycle):
 @pytest.mark.django_db
 def test_pinned_versions_skip_a_pin_with_no_target(cycle):
     a, b, _ = cycle
-    add_relation(b, _dependency(), a.dataset)  # no released version: unresolved
+    row = add_relation(b, _dependency(), a.dataset)
+    pin_relation(row, None)  # a cleared pin: no target
 
     assert all(pin.pk != a.pk for pin in pinned_versions(b))
 

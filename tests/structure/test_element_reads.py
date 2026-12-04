@@ -382,6 +382,13 @@ def test_model_access_is_the_highest_access_of_its_properties(version):
 
 
 @pytest.mark.django_db
+def test_model_access_without_properties_is_the_models_own_access(version):
+    element = ModelElement.objects.create(uuid=MODEL_UUID, name="ds/Concept", access="open")
+    _add(version, element, MODEL_UUID)
+    assert model_access(version, MODEL_UUID) == access_level("open")
+
+
+@pytest.mark.django_db
 def test_model_access_is_none_without_properties(version):
     _model(version, MODEL_UUID, "ds/Child")
     assert model_access(version, MODEL_UUID) is None

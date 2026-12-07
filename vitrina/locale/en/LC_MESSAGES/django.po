@@ -7887,3 +7887,8 @@ msgstr "More"
 #: vitrina/datasets/templates/vitrina/datasets/list.html
 msgid "Mažiau"
 msgstr "Less"
+
+msgid ""
+"Nepavyko atnaujinti kliento leidimų autorizacijos serveryje, pakeitimas "
+"neišsaugotas."
+msgstr "Updating the client's permissions on the auth server failed, so the change was not saved."

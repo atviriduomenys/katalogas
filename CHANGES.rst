@@ -30,8 +30,10 @@ https://github.com/atviriduomenys/katalogas/issues/2877
   agreement.
 - The actions offered for a dataset and for a scope are ``getall``, ``getone`` and ``search``, instead
   of ``getall``, ``search`` and ``select``.
-- A scope cannot have the name of a property of its model, because ``Model/@{name}`` already names
-  that property's permission: the scope form refuses it, and a DSA import skips it with an error note.
+- A scope and a property of the same model cannot share a name, as Spinta does not load such a manifest:
+  the scope and property forms refuse it within the edited version, and a DSA import skips such a scope
+  with an error note. A scope name cannot start with ``_`` either.
+- Re-importing into the same version removes the scopes the file no longer has.
 
 https://github.com/atviriduomenys/katalogas/issues/2878
 

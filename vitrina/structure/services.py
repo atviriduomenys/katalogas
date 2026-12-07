@@ -675,15 +675,8 @@ def _load_models(
                 metadata_cache=local_cache,
             )
             _load_params(dataset, meta.params, model, metadata_version, metadata_cache=local_cache)
-            scopes = _scopes_not_named_like_properties(meta)
             _load_scopes(
-                dataset,
-                scopes,
-                model,
-                metadata_version,
-                metadata_cache=local_cache,
-                # Rejected scopes still remove their stored copies, even when no scope is left.
-                reconcile=len(scopes) < len(meta.scopes),
+                dataset, _scopes_not_named_like_properties(meta), model, metadata_version, metadata_cache=local_cache
             )
             _load_properties(dataset, meta, model, metadata_version, metadata_cache=local_cache)
             loaded_models.append(model)
@@ -696,16 +689,17 @@ def _load_models(
 
 
 def _scopes_not_named_like_properties(meta: struct.Model) -> List[struct.Scope]:
-    """`Model/@{name}` already names a property's scope, so a scope with a property's name is not loaded."""
+    """Scopes Spinta accepts: not named like a property of the model, and not starting with `_`."""
     scopes = []
     for scope in meta.scopes:
         if scope.ref in meta.properties:
             meta.errors.append(
-                _(
-                    "Leidimas „%(ref)s“ neįkeltas: jo kodinis pavadinimas sutampa su modelio savybės pavadinimu, "
-                    "o „%(model)s/@%(ref)s“ jau reiškia tos savybės leidimą."
-                )
-                % {"ref": scope.ref, "model": meta.name}
+                _("Leidimas „%(ref)s“ neįkeltas: jo kodinis pavadinimas sutampa su modelio savybės pavadinimu.")
+                % {"ref": scope.ref}
+            )
+        elif scope.ref and scope.ref.startswith("_"):
+            meta.errors.append(
+                _("Leidimas „%(ref)s“ neįkeltas: kodinis pavadinimas negali prasidėti _ simboliu.") % {"ref": scope.ref}
             )
         else:
             scopes.append(scope)
@@ -718,11 +712,8 @@ def _load_scopes(
     model: Model,
     metadata_version: Version,
     metadata_cache: MetadataCache = None,
-    reconcile: bool = False,
 ) -> None:
-    if not scopes and not reconcile:
-        return
-
+    # Without early return: scopes the file no longer has, or that were rejected, are removed from the version.
     scope_ct = ContentType.objects.get_for_model(ModelScope)
     existing_scopes = list(
         ModelScope.objects.filter(model=model, metadata_version=metadata_version).prefetch_related("metadata")
@@ -1660,7 +1651,7 @@ RQL_SAFE_CHARS = "()[]<>=!*,:@'\"/.-_~"
 
 # The data preview's parameter naming the model's scope (`Model/@scope`) to read through; it is not an RQL query part.
 SCOPE_PARAM = "_scope"
-SCOPE_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
+SCOPE_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 def scoped_model_path(model: Union[Model, str], scope: str | None = None) -> str:

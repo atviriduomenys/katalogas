@@ -873,9 +873,25 @@ def _scope_columns(model: Model, version: _Version, scope: str) -> list[str] | N
         .values_list("prepare", flat=True)
         .first()
     )
-    if prepare and (match := re.search(r"select\(([^)]*)\)", prepare)):
-        return [name.strip() for name in match.group(1).split(",") if name.strip()]
-    return None
+    return _select_args(prepare) if prepare else None
+
+
+def _select_args(prepare: str) -> list[str] | None:
+    """The arguments of `select(...)` in a formula as written, or None without one; nested calls stay whole."""
+    if (match := re.search(r"\bselect\(", prepare)) is None:
+        return None
+    args, depth, current = [], 0, ""
+    for char in prepare[match.end() :]:
+        if char == ")" and depth == 0:
+            break
+        if char == "," and depth == 0:
+            args.append(current.strip())
+            current = ""
+            continue
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        current += char
+    args.append(current.strip())
+    return [arg for arg in args if arg]
 
 
 def _invalid_scope(request: HttpRequest) -> JsonResponse | None:
@@ -2788,6 +2804,7 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["metadata_version"] = self.metadata_version
         return kwargs
 
 
@@ -2961,6 +2978,7 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["metadata_version"] = self.metadata_version
         return kwargs
 
     @staticmethod
@@ -4644,6 +4662,7 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["metadata_version"] = self.metadata_version
         return kwargs
 
 
@@ -4681,6 +4700,7 @@ class ModelScopeUpdateView(PermissionRequiredMixin, UpdateView):
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["metadata_version"] = self.metadata_version
         return kwargs
 
     def form_valid(self, form) -> HttpResponse:

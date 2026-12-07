@@ -27,6 +27,7 @@ from vitrina.structure.models import (
     Metadata,
     Property,
     Model,
+    ModelScope,
     Prefix,
     Version,
     VersionStatus,
@@ -1111,8 +1112,10 @@ class PropertyForm(forms.ModelForm):
         help_text=_("Savybės iš susieto modelio, kurios naudojamos kaip ryšio raktas."),
     )
 
-    def __init__(self, user: User | AnonymousUser, model: Model, *args, **kwargs):
+    def __init__(self, user: User | AnonymousUser, model: Model, *args, metadata_version=None, **kwargs):
         super().__init__(*args, **kwargs)
+        # The version being edited: names are compared only within it.
+        self.metadata_version = metadata_version or model.metadata_version
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
         self.model = model
@@ -1196,6 +1199,18 @@ class PropertyForm(forms.ModelForm):
                 )
             elif not name.isascii():
                 raise ValidationError(_("Kodiniame pavadinime gali būti naudojamos tik lotyniškos raidės."))
+            elif Metadata.objects.filter(
+                content_type=ContentType.objects.get_for_model(ModelScope),
+                object_id__in=ModelScope.objects.filter(
+                    model=self.model, metadata_version=self.metadata_version
+                ).values("pk"),
+                metadata_version=self.metadata_version,
+                ref=name,
+            ).exists():
+                # Spinta rejects a manifest where a scope and a property of a model share a name.
+                raise ValidationError(
+                    _("Savybės kodinis pavadinimas negali sutapti su modelio leidimo kodiniu pavadinimu.")
+                )
         return name
 
     def clean_level(self):
@@ -1485,8 +1500,10 @@ class ModelScopeForm(forms.ModelForm):
             "description",
         )
 
-    def __init__(self, user: User | AnonymousUser, model: Model, *args, **kwargs):
+    def __init__(self, user: User | AnonymousUser, model: Model, *args, metadata_version=None, **kwargs):
         super().__init__(*args, **kwargs)
+        # The version being edited: names are compared only within it.
+        self.metadata_version = metadata_version or model.metadata_version
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
         self.model = model
@@ -1531,13 +1548,8 @@ class ModelScopeForm(forms.ModelForm):
             elif Metadata.objects.filter(
                 content_type=ContentType.objects.get_for_model(Property),
                 object_id__in=self.model.model_properties.values("pk"),
+                metadata_version=self.metadata_version,
                 name=ref,
             ).exists():
-                raise ValidationError(
-                    _(
-                        "Leidimo kodinis pavadinimas negali sutapti su modelio savybės pavadinimu, "
-                        "nes „Modelis/@%(ref)s“ jau reiškia tos savybės leidimą."
-                    )
-                    % {"ref": ref}
-                )
+                raise ValidationError(_("Leidimo kodinis pavadinimas negali sutapti su modelio savybės pavadinimu."))
         return ref

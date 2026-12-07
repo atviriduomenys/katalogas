@@ -24,7 +24,13 @@ from vitrina.smart_contracts import AgreementStatuses
 from vitrina.smart_contracts.factories import AgreementFactory
 from vitrina.smart_contracts.forms import SmartContractForm
 from vitrina.smart_contracts.models import AgreementScope
-from vitrina.structure.factories import MetadataFactory, ModelFactory, ModelScopeFactory, PropertyFactory
+from vitrina.structure.factories import (
+    MetadataFactory,
+    ModelFactory,
+    ModelScopeFactory,
+    PropertyFactory,
+    VersionFactory,
+)
 from vitrina.structure.models import Model, ModelScope, Property
 from vitrina.structure.services import create_structure_objects
 from vitrina.users.factories import UserFactory
@@ -193,6 +199,110 @@ def test_import_into_the_same_version_removes_a_scope_now_named_like_a_property(
         ",,,scope,code,code='lt'\n"
         ",,name,string,,\n"
         ",,code,string,,\n",
+        metadata_version=version,
+    )
+
+    assert not ModelScope.objects.filter(model__dataset=dataset, metadata_version=version).exists()
+
+
+def test_agreement_odrl_lists_the_model_scope(app: DjangoTestApp, organization: Organization, dataset: Dataset):
+    # The agreement PDF is generated from this ODRL JSON, so the scope reaches the PDF as well.
+    _scope(_model(dataset, "City"), "ltu")
+    representative = ViispRepresentativeFactory(content_object=organization, can_make_agreements=True)
+    project = ProjectFactory(datasets=[dataset], organization=organization)
+    app.set_user(representative.user)
+    form = app.get(reverse("project-agreement-create", args=[project.pk])).forms["project-agreement-create"]
+    form["form-0-scopes"] = ["uapi:/test/dataset/City/@ltu/:getall"]
+    form.submit()
+
+    agreement = AgreementScope.objects.get(agreement__project=project).agreement
+
+    assert agreement.generate_odrl_jsonld()["permission"][0]["target"]["ex:scopes"] == [
+        "uapi:/test/dataset/City/@ltu/:getall"
+    ]
+
+
+def test_property_cannot_have_a_scope_name(app: DjangoTestApp):
+    dataset = DatasetFactory(metadata="test/dataset")
+    model = _model(dataset, "City")
+    _scope(model, "ltu")
+    app.set_user(UserFactory(is_staff=True))
+    form = app.get(reverse("property-create", args=[dataset.pk, model.metadata_version.pk, "City"])).forms[
+        "property-form"
+    ]
+    form["name"] = "ltu"
+    form["type"] = "string"
+
+    resp = form.submit()
+
+    assert resp.status_code == 200
+    assert "name" in resp.context["form"].errors
+    assert not Property.objects.filter(model=model).exists()
+
+
+def test_scope_name_clashes_only_with_properties_of_its_version(app: DjangoTestApp):
+    dataset = DatasetFactory(metadata="test/dataset")
+    model = _model(dataset, "City")
+    # `code` is a property only in another version of the model.
+    other_version = VersionFactory(dataset=dataset)
+    prop = PropertyFactory(model=model, metadata_version=other_version)
+    MetadataFactory(
+        content_type=ContentType.objects.get_for_model(Property),
+        object_id=prop.pk,
+        dataset=dataset,
+        name="code",
+        type="string",
+        metadata_version=other_version,
+    )
+    app.set_user(UserFactory(is_staff=True))
+    form = app.get(reverse("model-scope-create", args=[dataset.pk, model.metadata_version.pk, "City"])).forms[
+        "property-form"
+    ]
+    form["ref"] = "code"
+    form["prepare"] = "name='x'"
+
+    resp = form.submit()
+
+    assert resp.status_code == 302, resp.context["form"].errors
+    assert model.model_scopes.filter(metadata_version=model.metadata_version).count() == 1
+
+
+def test_import_skips_a_scope_starting_with_an_underscore():
+    dataset = DatasetFactory(metadata="test/dataset")
+
+    _import(
+        dataset,
+        "dataset,model,property,type,ref,prepare\n"
+        "test/dataset,,,,,\n"
+        ",City,,,,\n"
+        ",,,scope,_ltu,code='lt'\n"
+        ",,,scope,ltu,code='lt'\n"
+        ",,code,string,,\n",
+    )
+
+    model = Model.objects.get(dataset=dataset)
+    assert [scope.metadata.first().ref for scope in model.model_scopes.all()] == ["ltu"]
+    errors = Comment.objects.filter(
+        content_type=ContentType.objects.get_for_model(Model), object_id=model.pk, type=Comment.STRUCTURE_ERROR
+    )
+    assert any("_ltu" in error.body for error in errors)
+
+
+def test_import_into_the_same_version_without_scopes_removes_them():
+    dataset = DatasetFactory(metadata="test/dataset")
+    _import(
+        dataset,
+        "dataset,model,property,type,ref,prepare\n"
+        "test/dataset,,,,,\n"
+        ",City,,,,\n"
+        ",,,scope,ltu,code='lt'\n"
+        ",,code,string,,\n",
+    )
+    version = Model.objects.get(dataset=dataset).metadata_version
+
+    _import(
+        dataset,
+        "dataset,model,property,type,ref,prepare\ntest/dataset,,,,,\n,City,,,,\n,,code,string,,\n",
         metadata_version=version,
     )
 

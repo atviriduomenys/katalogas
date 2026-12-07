@@ -60,7 +60,7 @@ def test_count_reads_through_the_selected_scope(client):
     assert spinta.last_request.url == f"{SPINTA}/test/dataset/TestModel/@ltu/?count()"
 
 
-@pytest.mark.parametrize("scope", ["../admin", "ltu/:changes", "a b"])
+@pytest.mark.parametrize("scope", ["../admin", "ltu/:changes", "a b", "_ltu"])
 def test_invalid_scope_name_is_refused_without_calling_spinta(client, scope: str):
     _, dataset, _ = _model_with_scope()
     url = reverse("model-data-table-data", args=[dataset.pk, "test-dataset-TestModel"])
@@ -133,9 +133,12 @@ def test_download_with_an_unknown_scope_is_refused(app: DjangoTestApp, scope: st
 
 
 @patch("vitrina.structure.services.SPINTA_SERVER_URL", SPINTA)
-def test_empty_scoped_table_takes_its_headers_from_the_scope(app: DjangoTestApp):
+@pytest.mark.parametrize(
+    "prepare, headers", [("select(prop)", ["_id", "prop"]), ("select(prop, count())", ["_id", "prop", "count()"])]
+)
+def test_empty_scoped_table_takes_its_headers_from_the_scope(app: DjangoTestApp, prepare: str, headers: list[str]):
     version, dataset, model = _model_with_scope()
-    _scope(model, version, "names", prepare="select(prop)")
+    _scope(model, version, "names", prepare=prepare)
     other = PropertyFactory(model=model, metadata_version=version)
     MetadataFactory(
         content_type=ContentType.objects.get_for_model(Property),
@@ -154,4 +157,4 @@ def test_empty_scoped_table_takes_its_headers_from_the_scope(app: DjangoTestApp)
         )
 
     assert "/@names/" in spinta.last_request.url
-    assert resp.context["headers"] == ["_id", "prop"]
+    assert resp.context["headers"] == headers

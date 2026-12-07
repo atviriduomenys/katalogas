@@ -27,7 +27,7 @@ https://github.com/atviriduomenys/katalogas/issues/2889
 - Switching a use case client's permission on or off now sends the auth server the client's
   permissions after the change. Before, the list from before the change was sent, so a permission
   switched on did not reach the client's tokens, and one switched off stayed in them. If the auth
-  server update fails, the change is not saved.
+  server update fails, the change is not saved, and an error message is shown instead of a server error.
 
 
 v 1.29.0 (2026-11-30)

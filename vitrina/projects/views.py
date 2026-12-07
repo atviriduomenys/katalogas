@@ -929,13 +929,19 @@ class ClientScopeToggleView(PermissionRequiredMixin, View):
     def has_permission(self) -> bool:
         return can_manage_clients(self.request.user, self.project)
 
-    @transaction.atomic
     def post(self, request, **kwargs) -> HttpResponse:
-        self.scope.is_active = not self.scope.is_active  # Toggle to the opposite status
-        # Saved first, so the scopes sent include this change; a failed update rolls the save back.
-        self.scope.save(update_fields=["is_active", "updated_at"])
-        OAuthClientManagement.update_oauth_client(
-            client_id=self.client.client_id,
-            new_scopes=list(self.client.scopes.filter(is_active=True).values_list("scope", flat=True)),
-        )
+        try:
+            with transaction.atomic():
+                self.scope.is_active = not self.scope.is_active  # Toggle to the opposite status
+                # Saved first, so the scopes sent include this change; a failed update rolls the save back.
+                self.scope.save(update_fields=["is_active", "updated_at"])
+                OAuthClientManagement.update_oauth_client(
+                    client_id=self.client.client_id,
+                    new_scopes=list(self.client.scopes.filter(is_active=True).values_list("scope", flat=True)),
+                )
+        except requests.RequestException:
+            logger.exception("Updating the scopes of client %s on the auth server failed", self.client.client_id)
+            messages.error(
+                request, _("Nepavyko atnaujinti kliento leidimų autorizacijos serveryje, pakeitimas neišsaugotas.")
+            )
         return redirect(reverse("project-clients-detail", args=[self.project.pk, self.client.uuid]))

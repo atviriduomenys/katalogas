@@ -3,10 +3,10 @@ import uuid
 from urllib.parse import parse_qs
 
 import pytest
-import requests
 import requests_mock
 import reversion
 from PIL import Image
+from django.contrib.messages import constants as message_constants
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 from reversion.models import Version
@@ -674,6 +674,8 @@ def test_client_scope_toggle_sends_the_scopes_after_the_toggle(app: DjangoTestAp
 
 
 def test_client_scope_toggle_is_undone_when_the_oauth_server_fails(app: DjangoTestApp, oauth_settings):
+    # Messages travel in a cookie that is Secure like the session cookie, and the test client uses plain HTTP.
+    oauth_settings.SESSION_COOKIE_SECURE = False
     with requests_mock.Mocker() as m:
         mock_oauth_endpoints(m, oauth_settings)
         m.patch(requests_mock.ANY, status_code=500)
@@ -683,9 +685,12 @@ def test_client_scope_toggle_is_undone_when_the_oauth_server_fails(app: DjangoTe
         client: UseCaseClient = UseCaseClientFactory(use_case=project)
         scope = client.scopes.create(scope="toggled", action="getall", resource="dataset", is_active=False)
 
-        with pytest.raises(requests.HTTPError):
-            app.post(reverse("project-clients-scopes-detail-toggle", args=[project.pk, client.pk, scope.pk]))
+        resp = app.post(reverse("project-clients-scopes-detail-toggle", args=[project.pk, client.pk, scope.pk]))
 
+    # The user is sent back to the client with an error, not shown a server error.
+    assert resp.status_code == 302
+    assert resp.location == reverse("project-clients-detail", args=[project.pk, client.uuid])
+    assert [m.level for m in resp.follow().context["messages"]] == [message_constants.ERROR]
     scope.refresh_from_db()
     assert scope.is_active is False
 

@@ -2,6 +2,7 @@ import csv
 import datetime
 import uuid
 import json
+import re
 from io import StringIO
 from typing import Any, List, Union
 from urllib import parse
@@ -88,6 +89,9 @@ from vitrina.structure.services import (
     get_data_from_spinta_async,
     get_allowed_visibilities,
     build_rql_query,
+    SCOPE_NAME,
+    SCOPE_PARAM,
+    scoped_model_path,
 )
 from vitrina.datasets.structure import read as read_structure
 from vitrina.structure.utils import TYPE_CHECKER_MAP
@@ -858,11 +862,53 @@ class PropertyStructureView(
         return None
 
 
+def _scope_columns(model: Model, version: _Version, scope: str) -> list[str] | None:
+    """The property names the scope's `select(...)` gives, or None when it gives all of them."""
+    prepare = (
+        Metadata.objects.filter(
+            content_type=ContentType.objects.get_for_model(ModelScope),
+            object_id__in=ModelScope.objects.filter(model=model, metadata_version=version).values("pk"),
+            ref=scope,
+        )
+        .values_list("prepare", flat=True)
+        .first()
+    )
+    return _select_args(prepare) if prepare else None
+
+
+def _select_args(prepare: str) -> list[str] | None:
+    """The arguments of `select(...)` in a formula as written, or None without one; nested calls stay whole."""
+    if (match := re.search(r"\bselect\(", prepare)) is None:
+        return None
+    args, depth, current = [], 0, ""
+    for char in prepare[match.end() :]:
+        if char == ")" and depth == 0:
+            break
+        if char == "," and depth == 0:
+            args.append(current.strip())
+            current = ""
+            continue
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        current += char
+    args.append(current.strip())
+    return [arg for arg in args if arg]
+
+
+def _invalid_scope(request: HttpRequest) -> JsonResponse | None:
+    """The selected scope ends up in Spinta's URL path, so only a scope name is accepted."""
+    scope = request.GET.get(SCOPE_PARAM)
+    if scope and not SCOPE_NAME.match(scope):
+        return JsonResponse({"errors": [_("Netinkamas leidimo pavadinimas.")]}, status=400)
+    return None
+
+
 async def get_model_data(request, *args, **kwargs):
+    if response := _invalid_scope(request):
+        return response
     model = kwargs.get("model", "").replace("-", "/")
     query = build_rql_query(request.GET)
     query = f"limit(100)&{query}" if query else "limit(100)"
-    data = await get_data_from_spinta_async(model, query=query)
+    data = await get_data_from_spinta_async(model, query=query, scope=request.GET.get(SCOPE_PARAM))
     return JsonResponse(data)
 
 
@@ -942,6 +988,7 @@ class ModelDataTableView(PermissionRequiredMixin, View):
         tags = []
         select = "select(*)"
         selected_cols = []
+        scope = None
         query = self.request.POST.get("query", "")
         if query:
             query = unquote(query)
@@ -952,6 +999,9 @@ class ModelDataTableView(PermissionRequiredMixin, View):
                 else:
                     key, val = param, ""
 
+                if key == SCOPE_PARAM:
+                    scope = val if SCOPE_NAME.match(val) else None
+                    continue
                 if key.startswith("select("):
                     select = key
                     cols = select.replace("select(", "").replace(")", "")
@@ -981,13 +1031,15 @@ class ModelDataTableView(PermissionRequiredMixin, View):
             elif selected_cols:
                 context["headers"] = selected_cols
             else:
-                _data = get_data_from_spinta(self.model, query="limit(1)")
+                # Read through the same scope, so a scope that limits columns shows only its own.
+                _data = get_data_from_spinta(self.model, query="limit(1)", scope=scope)
                 _data = _data.get("_data")
                 if _data:
                     context["headers"] = [col for col in _data[0].keys() if col not in exclude]
                 else:
+                    columns = _scope_columns(self.model, self.metadata_version, scope) if scope else None
                     headers = ["_id"]
-                    headers.extend(context["properties"].keys())
+                    headers.extend(context["properties"].keys() if columns is None else columns)
                     context["headers"] = headers
             context["excluded_cols"] = exclude
             context["formats"] = FORMATS
@@ -1007,15 +1059,18 @@ class ModelDataTableView(PermissionRequiredMixin, View):
 
 
 async def get_model_data_count(request, *args, **kwargs):
+    if response := _invalid_scope(request):
+        return response
     model = kwargs.get("model", "").replace("-", "/")
+    scope = request.GET.get(SCOPE_PARAM)
     count_query = build_rql_query(request.GET, skip_prefixes=("select(", "sort("))
     count_query = f"count()&{count_query}" if count_query else "count()"
 
     total_count = 0
-    path = f"{model}/?{count_query}"
+    path = f"{scoped_model_path(model, scope)}/?{count_query}"
 
     if not cache.get(path):
-        count_data = await get_data_from_spinta_async(model, query=count_query)
+        count_data = await get_data_from_spinta_async(model, query=count_query, scope=scope)
         count_data = count_data.get("_data")
         if count_data and count_data[0].get("count()"):
             total_count = count_data[0].get("count()")
@@ -1107,7 +1162,10 @@ class ModelDataView(
         return super().dispatch(request, *args, **kwargs)
 
     def _build_spinta_download_url(self, request: HttpRequest, fmt: str) -> str:
-        url = f"{SPINTA_SERVER_URL}/{self.model}/:format/{fmt}"
+        scope = request.GET.get(SCOPE_PARAM)
+        if scope not in self.get_scopes():
+            scope = None
+        url = f"{SPINTA_SERVER_URL}/{scoped_model_path(self.model, scope)}/:format/{fmt}"
         query = build_rql_query(request.GET, exclude=("format",))
         if query:
             url = f"{url}?{query}"
@@ -1117,6 +1175,12 @@ class ModelDataView(
         fmt = request.GET.get("format")
         if fmt not in FORMATS:
             return super().get(request, *args, **kwargs)
+
+        scope = request.GET.get(SCOPE_PARAM)
+        if scope and scope not in self.get_scopes():
+            # Without its scope, the download would give the whole model.
+            messages.error(request, _("Pasirinkto leidimo nėra, todėl duomenys neatsisiųsti."))
+            return redirect(request.path)
 
         url = self._build_spinta_download_url(request, fmt)
         allowed_hosts = {urlparse(SPINTA_SERVER_URL).hostname}
@@ -1155,6 +1219,10 @@ class ModelDataView(
         context["model"] = self.model
         context["models"] = self.models
         context["version_id"] = self.metadata_version.pk
+        context["scopes"] = self.get_scopes()
+        context["selected_scope"] = (
+            self.request.GET.get(SCOPE_PARAM) if self.request.GET.get(SCOPE_PARAM) in context["scopes"] else None
+        )
         context["can_view_members"] = has_perm(
             self.request.user,
             Action.VIEW,
@@ -1162,6 +1230,20 @@ class ModelDataView(
             self.object,
         )
         return context
+
+    def get_scopes(self) -> list[str]:
+        """Names of the model's scopes in this version, for reading its data through one of them."""
+        return sorted(
+            Metadata.objects.filter(
+                content_type=ContentType.objects.get_for_model(ModelScope),
+                object_id__in=ModelScope.objects.filter(
+                    model=self.model, metadata_version=self.metadata_version
+                ).values("pk"),
+            )
+            .exclude(ref__isnull=True)
+            .exclude(ref="")
+            .values_list("ref", flat=True)
+        )
 
     def get_structure_url(self):
         if self.model.name:
@@ -2722,6 +2804,7 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["metadata_version"] = self.metadata_version
         return kwargs
 
 
@@ -2895,6 +2978,7 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["metadata_version"] = self.metadata_version
         return kwargs
 
     @staticmethod
@@ -4578,6 +4662,7 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["metadata_version"] = self.metadata_version
         return kwargs
 
 
@@ -4615,6 +4700,7 @@ class ModelScopeUpdateView(PermissionRequiredMixin, UpdateView):
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["metadata_version"] = self.metadata_version
         return kwargs
 
     def form_valid(self, form) -> HttpResponse:

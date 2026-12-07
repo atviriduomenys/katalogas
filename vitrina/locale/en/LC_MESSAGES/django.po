@@ -4232,6 +4232,35 @@ msgstr "Client name"
 msgid "Leidimas"
 msgstr "Permission"
 
+msgid "Visi duomenys"
+msgstr "All data"
+
+msgid "Leidimo kodinis pavadinimas negali sutapti su modelio savybės pavadinimu."
+msgstr "A permission's code name cannot be the name of a property of the model."
+
+msgid ""
+"Savybės kodinis pavadinimas negali sutapti su modelio leidimo kodiniu "
+"pavadinimu."
+msgstr "A property's code name cannot be the code name of a permission of the model."
+
+#, python-format
+msgid ""
+"Leidimas „%(ref)s“ neįkeltas: jo kodinis pavadinimas sutampa su modelio "
+"savybės pavadinimu."
+msgstr ""
+"The permission \"%(ref)s\" was not imported: its code name is the name of a "
+"property of the model."
+
+#, python-format
+msgid "Leidimas „%(ref)s“ neįkeltas: kodinis pavadinimas negali prasidėti _ simboliu."
+msgstr "The permission \"%(ref)s\" was not imported: a code name cannot start with _."
+
+msgid "Netinkamas leidimo pavadinimas."
+msgstr "Invalid permission name."
+
+msgid "Pasirinkto leidimo nėra, todėl duomenys neatsisiųsti."
+msgstr "The selected permission does not exist, so the data was not downloaded."
+
 msgid "Pasirinkite leidimą"
 msgstr "Select a scope"
 

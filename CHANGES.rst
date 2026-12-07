@@ -22,6 +22,26 @@ https://github.com/atviriduomenys/katalogas/issues/2876
 - Remove category icon from ``Dataset`` list items.
 - Tidy up ``Dataset`` list and change the order in which properties are displayed.
 
+https://github.com/atviriduomenys/katalogas/issues/2877
+
+- When generating agreements, the data recipient can also choose a model's scopes
+  (``uapi:/{dataset}/{Model}/@{scope}/:{action}``), so that the agreement gives access only to the rows
+  and columns the scope allows. A use case's client can then get such a permission from an active
+  agreement.
+- The actions offered for a dataset and for a scope are ``getall``, ``getone`` and ``search``, instead
+  of ``getall``, ``search`` and ``select``.
+- A scope and a property of the same model cannot share a name, as Spinta does not load such a manifest:
+  the scope and property forms refuse it within the edited version, and a DSA import skips such a scope
+  with an error note. A scope name cannot start with ``_`` either.
+- Re-importing into the same version removes the scopes the file no longer has.
+
+https://github.com/atviriduomenys/katalogas/issues/2878
+
+- On a model's data tab, choose one of the model's scopes (``Model/@scope``) to see only the rows and
+  columns it allows. The table, the count and the download read through it, and the scope stays when
+  filters are added. Only a scope name is accepted, and a download with a scope the model does not have
+  is refused instead of giving the whole model.
+
 
 v 1.29.0 (2026-11-30)
 ==================

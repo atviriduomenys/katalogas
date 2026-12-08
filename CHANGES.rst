@@ -22,6 +22,11 @@ https://github.com/atviriduomenys/katalogas/issues/2876
 - Remove category icon from ``Dataset`` list items.
 - Tidy up ``Dataset`` list and change the order in which properties are displayed.
 
+https://github.com/atviriduomenys/katalogas/issues/2868
+
+- Change update button text.
+- Add cancel button in forms.
+
 
 v 1.29.0 (2026-11-30)
 ==================

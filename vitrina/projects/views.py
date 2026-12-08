@@ -147,6 +147,10 @@ class ProjectCreateView(LoginRequiredMixin, PermissionRequiredMixin, CreateView)
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["user"] = self.request.user
+        if org_id := self.request.GET.get("organization_id"):
+            kwargs["back_url"] = reverse("organization-projects", args=[org_id])
+        else:
+            kwargs["back_url"] = reverse("project-list")
         return kwargs
 
     def has_permission(self):
@@ -192,6 +196,7 @@ class ProjectUpdateView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView)
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = self.object.get_absolute_url()
         return kwargs
 
     def dispatch(self, request, *args, **kwargs):
@@ -660,6 +665,7 @@ class ProjectApiKeysRegenerateView(PermissionRequiredMixin, UpdateView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["project"] = self.project
+        kwargs["back_url"] = reverse("project-permissions", kwargs={"pk": self.project.pk})
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -755,6 +761,11 @@ class ClientCreateView(LoginRequiredMixin, ProjectViewBaseMixin, PermissionRequi
     def has_permission(self) -> bool:
         return can_manage_clients(self.request.user, self.project)
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = reverse("project-clients", args=[self.project.pk])
+        return kwargs
+
     @transaction.atomic
     def form_valid(self, form) -> HttpResponse:
         self.object: UseCaseClient = form.save(commit=False)
@@ -794,6 +805,11 @@ class ClientUpdateView(LoginRequiredMixin, ProjectViewBaseMixin, PermissionRequi
 
     def has_permission(self) -> bool:
         return can_manage_clients(self.request.user, self.project)
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = reverse("project-clients", args=[self.project.pk])
+        return kwargs
 
     def get_context_data(self, **kwargs) -> dict:
         context_data = super().get_context_data(**kwargs)
@@ -876,6 +892,7 @@ class ClientScopeCreateView(LoginRequiredMixin, ProjectViewBaseMixin, Permission
     def get_form_kwargs(self) -> dict:
         kwargs = super().get_form_kwargs()
         kwargs["available_scopes"] = self.available_scopes
+        kwargs["back_url"] = reverse("project-clients-detail", args=[self.project.pk, self.client.uuid])
         return kwargs
 
     def form_valid(self, form) -> HttpResponse:

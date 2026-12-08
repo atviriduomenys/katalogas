@@ -155,6 +155,7 @@ class ResourceCreateView(
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["dataset"] = self.dataset
+        kwargs["back_url"] = self.dataset.get_absolute_url()
         return kwargs
 
 
@@ -224,6 +225,7 @@ class ResourceUpdateView(LoginRequiredMixin, PermissionRequiredMixin, Translatab
         kwargs = super().get_form_kwargs()
         resource = get_object_or_404(DatasetDistribution, id=self.kwargs["pk"])
         kwargs["dataset"] = resource.dataset
+        kwargs["back_url"] = resource.get_absolute_url()
         return kwargs
 
 

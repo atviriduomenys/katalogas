@@ -137,6 +137,7 @@ class AgentCreateView(LoginRequiredMixin, PermissionRequiredMixin, OrganizationB
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["organization"] = self.organization
+        kwargs["back_url"] = reverse("agent-list", args=[self.organization.pk])
         return kwargs
 
     def form_valid(self, form: ModelForm) -> HttpResponse:
@@ -190,6 +191,11 @@ class AgentUpdateView(LoginRequiredMixin, PermissionRequiredMixin, BaseAgentMixi
 
     def get_success_url(self):
         return reverse("agent-list", args=[self.organization.pk])
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = reverse("agent-list", args=[self.organization.pk])
+        return kwargs
 
 
 class AgentDeleteView(LoginRequiredMixin, PermissionRequiredMixin, BaseAgentMixin, PlanMixin, DeleteView):
@@ -308,6 +314,10 @@ class AgentEnvCreateView(LoginRequiredMixin, PermissionRequiredMixin, BaseAgentM
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["agent"] = self.agent
+        kwargs["back_url"] = reverse(
+            "agent-detail",
+            kwargs={"organization_id": self.organization.pk, "pk": self.agent.pk},
+        )
         return kwargs
 
     def has_permission(self) -> bool:
@@ -379,6 +389,10 @@ class AgentEnvUpdateView(LoginRequiredMixin, PermissionRequiredMixin, BaseAgentE
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["agent"] = self.agent
+        kwargs["back_url"] = reverse(
+            "agent-detail",
+            kwargs={"organization_id": self.organization.pk, "pk": self.agent.pk},
+        )
         return kwargs
 
     def get_context_data(self, **kwargs: Any) -> dict:

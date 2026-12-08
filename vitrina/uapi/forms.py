@@ -1,5 +1,5 @@
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Field, Submit
+from crispy_forms.layout import Layout, Field, Submit, HTML, Div
 from django.forms import ModelForm
 from django.utils.translation import gettext_lazy as _
 
@@ -16,6 +16,7 @@ class AgentForm(ModelForm):
         ]
 
     def __init__(self, *args, **kwargs) -> None:
+        back_url = kwargs.pop("back_url", "")
         self.organization = kwargs.pop("organization", None)
         super().__init__(*args, **kwargs)
 
@@ -24,10 +25,14 @@ class AgentForm(ModelForm):
         self.helper.layout = Layout(
             Field("title"),
             Field("object_type"),
-            Submit(
-                "submit",
-                _("Sukurti") if self.instance._state.adding else _("Redaguoti"),
-                css_class="button is-primary",
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit(
+                    "submit",
+                    _("Sukurti") if self.instance._state.adding else _("Išsaugoti"),
+                    css_class="button is-primary",
+                ),
+                css_class="buttons is-right",
             ),
         )
 
@@ -67,6 +72,7 @@ class AgentEnvironmentForm(ModelForm):
         ]
 
     def __init__(self, agent: Agent, *args, **kwargs) -> None:
+        back_url = kwargs.pop("back_url", "")
         self.organization = kwargs.pop("organization", None)
         super().__init__(*args, **kwargs)
 
@@ -85,10 +91,14 @@ class AgentEnvironmentForm(ModelForm):
             Field("is_open_data_published"),
             Field("open_data_publish_url"),
             Field("is_enabled"),
-            Submit(
-                "submit",
-                _("Sukurti") if self.instance._state.adding else _("Redaguoti"),
-                css_class="button is-primary",
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit(
+                    "submit",
+                    _("Sukurti") if self.instance._state.adding else _("Išsaugoti"),
+                    css_class="button is-primary",
+                ),
+                css_class="buttons is-right",
             ),
         )
 

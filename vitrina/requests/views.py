@@ -638,6 +638,11 @@ class RequestCreateView(LoginRequiredMixin, PermissionRequiredMixin, CreateView)
     def has_permission(self):
         return has_perm(self.request.user, Action.CREATE, Request)
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = reverse("request-list")
+        return kwargs
+
     def form_valid(self, form):
         orgs = form.cleaned_data.get("organizations")
         self.object = form.save(commit=False)
@@ -817,6 +822,11 @@ class RequestOrgEditView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView
     template_name = "base_form.html"
     context_object_name = "request_object"
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = reverse("request-organizations", kwargs={"pk": self.kwargs.get("pk")})
+        return kwargs
+
     def form_valid(self, form):
         super().form_valid(form)
         orgs = form.cleaned_data.get("organizations")
@@ -972,6 +982,11 @@ class RequestUpdateView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView)
     template_name = "base_form.html"
     context_object_name = "request_object"
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = self.object.get_absolute_url()
+        return kwargs
+
     def form_valid(self, form):
         self.object = form.save()
 
@@ -1111,8 +1126,11 @@ class RequestCreatePlanView(PermissionRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["obj"] = self.request_obj
-        context["create_form"] = RequestPlanForm(self.request_obj, self.organizations, self.request.user)
-        context["include_form"] = RequestIncludePlanForm(self.request_obj)
+        back_url = reverse("request-plans", args=[self.request_obj.pk])
+        context["create_form"] = RequestPlanForm(
+            self.request_obj, self.organizations, self.request.user, back_url=back_url
+        )
+        context["include_form"] = RequestIncludePlanForm(self.request_obj, back_url=back_url)
         context["current_title"] = _("Įtraukti į planą")
         context["parent_links"] = {
             reverse("home"): _("Pradžia"),
@@ -1123,11 +1141,12 @@ class RequestCreatePlanView(PermissionRequiredMixin, TemplateView):
         return context
 
     def post(self, request, *args, **kwargs):
+        back_url = reverse("request-plans", args=[self.request_obj.pk])
         form_type = request.POST.get("form_type")
         if form_type == "create_form":
-            form = RequestPlanForm(self.request_obj, self.organizations, request.user, request.POST)
+            form = RequestPlanForm(self.request_obj, self.organizations, request.user, request.POST, back_url=back_url)
         else:
-            form = RequestIncludePlanForm(self.request_obj, request.POST)
+            form = RequestIncludePlanForm(self.request_obj, request.POST, back_url=back_url)
 
         if form.is_valid():
             if form_type == "create_form":
@@ -1350,6 +1369,7 @@ class RequestDatasetsEditView(LoginRequiredMixin, PermissionRequiredMixin, Updat
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = reverse("request-datasets", kwargs={"pk": self.object.id})
         return kwargs
 
     def form_valid(self, form):

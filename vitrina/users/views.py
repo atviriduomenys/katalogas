@@ -305,6 +305,11 @@ class ProfileEditView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
     def get(self, request, *args, **kwargs):
         return super(ProfileEditView, self).get(request, *args, **kwargs)
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = reverse("user-profile", args=[self.object.pk])
+        return kwargs
+
     def form_valid(self, form):
         obj = form.save()
         if "email" in form.changed_data:
@@ -359,6 +364,7 @@ class CustomPasswordChangeView(LoginRequiredMixin, PermissionRequiredMixin, Pass
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["user"] = self.user
+        kwargs["back_url"] = reverse("user-profile", args=[self.user.pk])
         return kwargs
 
     def get_context_data(self, **kwargs):

@@ -4,7 +4,7 @@ from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Field, Submit, Layout
+from crispy_forms.layout import Field, Submit, Layout, HTML, Div
 from parler.forms import TranslatedField, TranslatableModelForm
 
 from vitrina.classifiers.models import Licence, Concept
@@ -172,11 +172,12 @@ class DatasetResourceForm(TranslatableModelForm):
         )
 
     def __init__(self, dataset, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.dataset = dataset
         super().__init__(*args, **kwargs)
         self.resource = self.instance if self.instance and self.instance.pk else None
         add_schema_file_fields(self, self.resource)
-        button = _("Redaguoti") if self.resource else _("Sukurti")
+        button = _("Išsaugoti") if self.resource else _("Sukurti")
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "resource-form"
@@ -227,7 +228,11 @@ class DatasetResourceForm(TranslatableModelForm):
             Field("conditions"),
             Field("rights_relation"),
             Field("is_hvd"),
-            Submit("submit", button, css_class="button is-primary"),
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", button, css_class="button is-primary"),
+                css_class="buttons is-right",
+            ),
         )
 
         if not self.resource:

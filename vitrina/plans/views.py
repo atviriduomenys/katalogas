@@ -71,6 +71,7 @@ class PlanUpdateView(PermissionRequiredMixin, UpdateView):
         kwargs = super().get_form_kwargs()
         kwargs["organizations"] = [self.organization]
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = self.object.get_absolute_url()
         return kwargs
 
     def get_context_data(self, **kwargs):

@@ -140,6 +140,7 @@ class SubscribeFormView(LoginRequiredMixin, PermissionRequiredMixin, CreateView)
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["ct"] = self.ct
+        kwargs["back_url"] = self.obj.get_absolute_url()
         return kwargs
 
     def form_valid(self, form):

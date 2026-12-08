@@ -3,7 +3,7 @@ import datetime
 import markdown
 from django import forms
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Field, Submit, HTML
+from crispy_forms.layout import Layout, Field, Submit, HTML, Div
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -167,6 +167,7 @@ class EnumForm(forms.ModelForm):
         )
 
     def __init__(self, user: User | AnonymousUser, prop: Property, enum: Enum, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
@@ -184,10 +185,10 @@ class EnumForm(forms.ModelForm):
             Field("eli"),
             Field("title"),
             Field("description"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
+                css_class="buttons is-right",
             ),
         )
 
@@ -632,6 +633,7 @@ class ModelCreateForm(forms.ModelForm):
         )
 
     def __init__(self, user: User | AnonymousUser, dataset: Dataset, metadata_version: Version, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.user = user
         self.dataset = dataset
@@ -658,7 +660,11 @@ class ModelCreateForm(forms.ModelForm):
             Field("base_level"),
             HTML(f'<hr><h4 class="custom-title mt-5">{_("Istorija")}</h4>'),
             Field("comment"),
-            Submit("submit", _("Sukurti"), css_class="button is-primary"),
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", _("Sukurti"), css_class="button is-primary"),
+                css_class="buttons is-right",
+            ),
         )
         self.fields["distribution"].queryset = (
             DatasetDistribution.objects.exclude(format__extension="UAPI")
@@ -815,6 +821,7 @@ class ModelUpdateForm(ModelCreateForm):
         )
 
     def __init__(self, user: User | AnonymousUser, dataset: Dataset, metadata_version: Version, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(user, dataset, metadata_version, *args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
@@ -839,7 +846,11 @@ class ModelUpdateForm(ModelCreateForm):
             Field("base_level"),
             HTML(f'<hr><h4 class="custom-title mt-5">{_("Istorija")}</h4>'),
             Field("comment"),
-            Submit("submit", _("Redaguoti"), css_class="button is-primary"),
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", _("Išsaugoti"), css_class="button is-primary"),
+                css_class="buttons is-right",
+            ),
         )
 
         if instance:
@@ -1112,6 +1123,7 @@ class PropertyForm(forms.ModelForm):
     )
 
     def __init__(self, user: User | AnonymousUser, model: Model, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
@@ -1137,10 +1149,10 @@ class PropertyForm(forms.ModelForm):
             Field("eli"),
             Field("title"),
             Field("description"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
+                css_class="buttons is-right",
             ),
         )
 
@@ -1297,6 +1309,7 @@ class ParamForm(forms.ModelForm):
         fields = ("name", "source", "prepare", "title", "description")
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.helper = FormHelper()
@@ -1308,10 +1321,10 @@ class ParamForm(forms.ModelForm):
             Field("prepare"),
             Field("title"),
             Field("description", rows="2"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
+                css_class="buttons is-right",
             ),
         )
 
@@ -1378,6 +1391,7 @@ class PublishForm(forms.ModelForm):
         )
 
     def __init__(self, dataset, metadata_version, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.dataset = dataset
         self.metadata_version = metadata_version
         super().__init__(*args, **kwargs)
@@ -1410,7 +1424,11 @@ class PublishForm(forms.ModelForm):
             Field("version_type"),
             Field("related_version"),
             Field("metadata"),
-            Submit("submit", _("Publikuoti"), css_class="button is-primary"),
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", _("Publikuoti"), css_class="button is-primary"),
+                css_class="buttons is-right",
+            ),
         )
         self.fields["metadata"].choices = self.dataset.get_metadata_objects_for_version(self.metadata_version)
 
@@ -1486,6 +1504,7 @@ class ModelScopeForm(forms.ModelForm):
         )
 
     def __init__(self, user: User | AnonymousUser, model: Model, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
@@ -1501,10 +1520,10 @@ class ModelScopeForm(forms.ModelForm):
             Field("eli"),
             Field("title"),
             Field("description"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
+                css_class="buttons is-right",
             ),
         )
 

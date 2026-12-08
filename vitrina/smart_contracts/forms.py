@@ -1,7 +1,7 @@
 from typing import Any
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Submit
+from crispy_forms.layout import Submit, Div, HTML, Layout
 from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -70,11 +70,19 @@ class BaseAgreementForm(forms.ModelForm):
     label = _("Pateikti")
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.agreement = kwargs.pop("agreement")
         super().__init__(*args, **kwargs)
 
         self.helper = FormHelper()
-        self.helper.add_input(Submit("submit", self.label, css_class="button is-primary"))
+        self.helper.layout = Layout(
+            *self.fields.keys(),
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", self.label, css_class="button is-primary"),
+                css_class="buttons is-right",
+            ),
+        )
 
     @cached_property
     def content_type_user(self) -> ContentType:

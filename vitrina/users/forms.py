@@ -3,7 +3,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 from allauth.account.models import EmailAddress
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Div, Field, Layout, Submit
+from crispy_forms.layout import Div, Field, Layout, Submit, HTML
 from django.contrib.auth import authenticate, password_validation
 from django.contrib.auth.forms import (
     PasswordResetForm as BasePasswordResetForm,
@@ -611,6 +611,7 @@ class CustomPasswordChangeForm(PasswordChangeForm):
         fields = ("old_password", "new_password1", "new_password2")
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
@@ -619,7 +620,11 @@ class CustomPasswordChangeForm(PasswordChangeForm):
             Field("old_password", placeholder=_("Senas slaptažodis")),
             Field("new_password1", placeholder=_("Naujas slaptažodis")),
             Field("new_password2", placeholder=_("Pakartokite naują slaptažodį")),
-            Submit("submit", _("Patvirtinti keitimą"), css_class="button is-primary"),
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", _("Patvirtinti keitimą"), css_class="button is-primary"),
+                css_class="buttons is-right",
+            ),
         )
 
 
@@ -641,6 +646,7 @@ class UserProfileEditForm(ModelForm):
         ]
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
@@ -675,7 +681,11 @@ class UserProfileEditForm(ModelForm):
                 css_class="field",
             ),
             Field("organization"),
-            Submit("submit", _("Patvirtinti"), css_class="button is-primary"),
+            Div(
+                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+                Submit("submit", _("Patvirtinti"), css_class="button is-primary"),
+                css_class="buttons is-right",
+            ),
         )
 
         user = self.instance if self.instance and self.instance.pk else None

@@ -1194,12 +1194,6 @@ class Dataset(Resource):
     def published_created_sort(self):
         return self.published or self.created
 
-    def get_icon(self, root_icons: list[tuple[str, str]] | None = None):
-        if root_icons is None:
-            root_icons = Category.root_icons()
-        paths = {category.root_path() for category in self.category.all()}
-        return next((icon for path, icon in root_icons if path in paths), None)
-
     def _get_first_metadata(self) -> Metadata | None:
         prefetched = getattr(self, "_prefetched_objects_cache", {})
         if "metadata" in prefetched:

@@ -132,7 +132,9 @@ class VIISPCompleteLoginView(View):
             except (InvalidToken, ValueError):
                 return _viisp_api_error(request)
             if email.lower() != (user_data.get("email") or "").lower():
-                return _redirect_to_change_email("mismatch", user_data, portal_email=email)
+                return _redirect_to_change_email(
+                    "mismatch" if user_data.get("email") else "missing", user_data, portal_email=email
+                )
             else:
                 user_data["email"] = email
 

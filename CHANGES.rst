@@ -4,6 +4,11 @@ Changes
 v 1.30.0 (current)
 ==================
 
+- Update ``spinta`` to 2.3.0. Spinta now escapes Mermaid class ids
+  (https://github.com/atviriduomenys/spinta/issues/2101), so the structure's class diagram also
+  renders for models whose names contain ``/``. The diagram's click links use the same ids, so they
+  still open the model's page.
+
 
 v 1.29.0 (2026-11-30)
 ==================

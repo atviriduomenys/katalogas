@@ -6399,14 +6399,14 @@ files = [
 
 [[package]]
 name = "spinta"
-version = "1.3.1"
+version = "2.3.0"
 description = "A platform for describing, extracting, transforming, loading and serving open data."
 optional = false
 python-versions = "<4.0,>=3.10"
 groups = ["main"]
 files = [
-    {file = "spinta-1.3.1-py3-none-any.whl", hash = "sha256:bc6a9fd5cbd16c67365e7f609d476cb6752be52c067cbd27ccfd4a212f574def"},
-    {file = "spinta-1.3.1.tar.gz", hash = "sha256:c0c953025d6fe20ab61fcff4c37f6eb4d1e10ee653f202dd312fb983c3dc7dde"},
+    {file = "spinta-2.3.0-py3-none-any.whl", hash = "sha256:6a2f11e905da756e6c624d876bba7ca06efa655745c6a719ebb502953cd8a4cb"},
+    {file = "spinta-2.3.0.tar.gz", hash = "sha256:80b10b93fd84aec9feed77ed5611a81ba4deb089e0c4af058906e09143da331e"},
 ]
 
 [package.dependencies]
@@ -7565,4 +7565,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11.5"
-content-hash = "3bb8c253c6eb7f056f40042aed0bc71ffd162e14c8e71fc1539b7443d1391de0"
+content-hash = "a8ee4fab43c5d5ac473049d24afd7d3efc4b6f133d44fce26d5cbac49d47ca24"

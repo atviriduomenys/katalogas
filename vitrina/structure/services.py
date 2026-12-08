@@ -56,7 +56,7 @@ from vitrina.structure.models import (
 from vitrina.tasks.models import Task
 from vitrina.users.models import User
 from spinta.core.context import create_context
-from spinta.manifests.mermaid.helpers import write_mermaid_manifest
+from spinta.manifests.mermaid.helpers import _mermaid_id, write_mermaid_manifest
 from spinta.manifests.components import ManifestPath
 from spinta.cli.manifest import _read_and_return_manifest
 
@@ -2607,29 +2607,6 @@ def get_allowed_visibilities(
     return allowed_visibilities
 
 
-# _MMD_ENCODE and _mermaid_safe are duplicates from Spinta
-# If a problem is found with this escaping, it has to be fixed in both places.
-_MMD_ENCODE = str.maketrans(
-    {
-        "#": "#35;",
-        "`": "#96;",
-        '"': "#34;",
-        "{": "#123;",
-        "}": "#125;",
-        "<": "#60;",
-        ">": "#62;",
-        "\n": " ",
-        "\r": " ",
-    }
-)
-
-
-def _mermaid_safe(value: str | None) -> str | None:
-    if not value:
-        return value
-    return value.translate(_MMD_ENCODE)
-
-
 def generate_mermaid_diagram(dataset: Dataset, version: Version) -> str:
     context = create_context("cli")
 
@@ -2682,6 +2659,7 @@ def _generate_mermaid_model_click_links(dataset: Dataset, version: Version) -> s
                 "model": basename,
             },
         )
-        click_lines.append(f'click `{_mermaid_safe(full_name)}` href "{base_url}{path}"')
+        # Same class id as Spinta gives the model in the diagram, so the link attaches to it.
+        click_lines.append(f'click `{_mermaid_id(full_name)}` href "{base_url}{path}"')
 
     return "\n".join(click_lines)

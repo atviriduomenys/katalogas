@@ -36,7 +36,6 @@ from vitrina.structure.services import (
     create_structure_objects,
     generate_mermaid_diagram,
     _generate_mermaid_model_click_links,
-    _mermaid_safe,
 )
 from vitrina.users.factories import UserFactory
 from django.http import QueryDict
@@ -3457,16 +3456,16 @@ def test_generate_mermaid(app: DjangoTestApp):
     assert (
         """
 classDiagram
-class `datasets/gov/ivpk/adp/Licence`["Licence"]:::Entity {
+class `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence`["Licence"]:::Entity {
 «optional»
 id : integer [0..1]
 }
-class `datasets/gov/ivpk/adp/Catalog`["Catalog"]:::Entity {
+class `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog`["Catalog"]:::Entity {
 «optional»
 id : integer [0..1]
 }
 
-`datasets/gov/ivpk/adp/Licence` --> "[0..1]" `datasets/gov/ivpk/adp/Catalog` : catalog<br/>«optional»
+`datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence` --> "[0..1]" `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog` : catalog<br/>«optional»
 """
         in mermaid
     )
@@ -3475,11 +3474,11 @@ id : integer [0..1]
     dataset_pk = structure.dataset.pk
     version_pk = version.pk
     assert (
-        f"click `datasets/gov/ivpk/adp/Licence` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Licence/"'
     ) in mermaid
     assert (
-        f"click `datasets/gov/ivpk/adp/Catalog` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Catalog/"'
     ) in mermaid
 
@@ -3509,11 +3508,11 @@ def test_generate_mermaid_model_click_links(app: DjangoTestApp):
     dataset_pk = structure.dataset.pk
     version_pk = version.pk
     assert (
-        f"click `datasets/gov/ivpk/adp/Licence` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Licence` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Licence/"'
     ) in result
     assert (
-        f"click `datasets/gov/ivpk/adp/Catalog` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_adp_x2f_Catalog` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Catalog/"'
     ) in result
 
@@ -3587,24 +3586,24 @@ def test_generate_mermaid_with_base_chain_across_datasets(app: DjangoTestApp):
         """
 classDiagram
 namespace `datasets/gov/grand/dataset` {
-class `datasets/gov/grand/dataset/GrandparentModel`["GrandparentModel"]:::Entity {
+class `datasets_x2f_gov_x2f_grand_x2f_dataset_x2f_GrandparentModel`["GrandparentModel"]:::Entity {
 «optional»
 id : integer [0..1]
 }
 }
 namespace `datasets/gov/parent/dataset` {
-class `datasets/gov/parent/dataset/ParentModel`["ParentModel"]:::Entity {
+class `datasets_x2f_gov_x2f_parent_x2f_dataset_x2f_ParentModel`["ParentModel"]:::Entity {
 «optional»
 id : integer [0..1]
 }
 }
-class `datasets/gov/main/dataset/ChildModel`["ChildModel"]:::Entity {
+class `datasets_x2f_gov_x2f_main_x2f_dataset_x2f_ChildModel`["ChildModel"]:::Entity {
 «optional»
 id : integer [0..1]
 }
 
-`datasets/gov/main/dataset/ChildModel` --|> `datasets/gov/parent/dataset/ParentModel`
-`datasets/gov/parent/dataset/ParentModel` --|> `datasets/gov/grand/dataset/GrandparentModel`
+`datasets_x2f_gov_x2f_main_x2f_dataset_x2f_ChildModel` --|> `datasets_x2f_gov_x2f_parent_x2f_dataset_x2f_ParentModel`
+`datasets_x2f_gov_x2f_parent_x2f_dataset_x2f_ParentModel` --|> `datasets_x2f_gov_x2f_grand_x2f_dataset_x2f_GrandparentModel`
 """
         in mermaid
     )
@@ -3626,9 +3625,12 @@ id : integer [0..1]
             "model": "GrandparentModel",
         },
     )
-    assert f'click `datasets/gov/main/dataset/ChildModel` href "{base_url}{child_url}"' in mermaid
-    assert f'click `datasets/gov/parent/dataset/ParentModel` href "{base_url}{parent_url}"' in mermaid
-    assert f'click `datasets/gov/grand/dataset/GrandparentModel` href "{base_url}{grandparent_url}"' in mermaid
+    assert f'click `datasets_x2f_gov_x2f_main_x2f_dataset_x2f_ChildModel` href "{base_url}{child_url}"' in mermaid
+    assert f'click `datasets_x2f_gov_x2f_parent_x2f_dataset_x2f_ParentModel` href "{base_url}{parent_url}"' in mermaid
+    assert (
+        f'click `datasets_x2f_gov_x2f_grand_x2f_dataset_x2f_GrandparentModel` href "{base_url}{grandparent_url}"'
+        in mermaid
+    )
 
 
 @pytest.mark.django_db
@@ -3670,14 +3672,6 @@ def test_structure_export__scopes(app: DjangoTestApp, use_version):
     assert resp.text == expected_output
 
 
-def test_mermaid_safe():
-    assert _mermaid_safe('a#}b`"<img>c') == "a#35;#125;b#96;#34;#60;img#62;c"
-    assert _mermaid_safe("line1\r\nline2") == "line1  line2"
-    assert _mermaid_safe("datasets/gov/ivpk/adp/Clean") == "datasets/gov/ivpk/adp/Clean"
-    assert _mermaid_safe("") == ""
-    assert _mermaid_safe(None) is None
-
-
 @pytest.mark.django_db
 def test_generate_mermaid_click_link_escapes_malicious_name(app: DjangoTestApp):
     manifest = (
@@ -3701,7 +3695,7 @@ def test_generate_mermaid_click_link_escapes_malicious_name(app: DjangoTestApp):
     version_pk = version.pk
 
     assert (
-        f"click `datasets/gov/ivpk/ev#125;il/Bad` href "
+        f"click `datasets_x2f_gov_x2f_ivpk_x2f_ev_x7d_il_x2f_Bad` href "
         f'"{base_url}/datasets/{dataset_pk}/versions/{version_pk}/models/Bad/"'
     ) in result
     assert "ev}il" not in result

@@ -68,7 +68,7 @@ celery = "^5.5.3"
 workalendar = "^17.0.0"
 django-flags = "^5.1.0"
 
-spinta = "^1.0.0"
+spinta = "^2.3.0"
 djangocms-versioning = "^2.5.1"
 djangocms-alias = "^3.0.0"
 djangocms-stories = "^0.9.3"

@@ -7704,6 +7704,18 @@ msgstr "Login failed"
 msgid "Jūsų paskyra yra neaktyvi."
 msgstr "Your account is inactive."
 
+msgid "Viisp autentifikacija pavyko, tačiau viisp platforma neperdavė el. pašto adreso."
+msgstr "Viisp authentication was a success, but viisp did not send an e-mail address."
+
+msgid "Įrašykite el. paštą savo viisp profilyje. Jei jungiatės kaip juridinio asmens atstovas, el. paštą įrašykite to juridinio asmens profilyje."
+msgstr "Add an e-mail address to your viisp profile. If you log in as a representative of a legal entity, add the e-mail address to the profile of that legal entity."
+
+msgid "Patvirtinimo nuoroda neteisinga arba nebegalioja."
+msgstr "The confirmation link is not valid or it expired."
+
+msgid "Prisijunkite per viisp dar kartą. Gausite naują patvirtinimo laišką."
+msgstr "Log in with viisp again. You will get a new confirmation e-mail."
+
 msgid ""
 "Viisp autentifikacija pavyko, tačiau nesutampa el.paštas iš viisp platformos."
 msgstr ""

@@ -7067,6 +7067,18 @@ msgstr ""
 msgid "Jūsų paskyra yra neaktyvi."
 msgstr ""
 
+msgid "Viisp autentifikacija pavyko, tačiau viisp platforma neperdavė el. pašto adreso."
+msgstr ""
+
+msgid "Įrašykite el. paštą savo viisp profilyje. Jei jungiatės kaip juridinio asmens atstovas, el. paštą įrašykite to juridinio asmens profilyje."
+msgstr ""
+
+msgid "Patvirtinimo nuoroda neteisinga arba nebegalioja."
+msgstr ""
+
+msgid "Prisijunkite per viisp dar kartą. Gausite naują patvirtinimo laišką."
+msgstr ""
+
 msgid ""
 "Viisp autentifikacija pavyko, tačiau nesutampa el.paštas iš viisp platformos."
 msgstr ""

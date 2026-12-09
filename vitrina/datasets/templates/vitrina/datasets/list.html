@@ -217,14 +217,6 @@
                 {% if row.dataset %}
                     <article class="media adp-media is-block">
                         <div class="columns">
-                            {% define row.icon as icon %}
-                            {% if icon %}
-                                <div class="column is-2 is-align-self-center">
-                                    <div class="category-icon has-text-centered">
-                                        <i class="fa-solid fa-{{ icon }} fa-2x"></i>
-                                    </div>
-                                </div>
-                            {% endif %}
                             <div class="column {% if icon %}is-8{% else %}is-10{% endif %}">
                                 <div class="media-content divider-right pr-1">
                                     <div class="content">
@@ -238,70 +230,76 @@
                                         </strong>
                                     </div>
                                     <div class="tags mt-2 mb-1">
-                                        <span class="tag is-white has-text-dark">
-                                            {% if row.dataset.published %}
-                                                {% translate "Publikuota" %}:
-                                                {{ row.dataset.published|date:"SHORT_DATE_FORMAT" }}
-                                            {% else %}
-                                                {% translate "Sukurta" %}:
-                                                {{ row.dataset.created|date:"SHORT_DATE_FORMAT" }}
-                                            {% endif %}
-                                        </span>
-                                        {% if row.dataset.modified and row.dataset.modified > row.dataset.published %}
-                                            <span class="tag is-white has-text-dark">
-                                                {% translate "Atnaujinta" %}:
-                                                {{ row.dataset.modified|date:"SHORT_DATE_FORMAT" }}
-                                            </span>
-                                        {% endif %}
                                         {% if row.dataset.organization.title %}
                                             <a href="{{ row.dataset.organization.get_absolute_url }}"
-                                               class="tag is-white has-text-dark dataset-list-organization">
+                                               class="tag is-white has-text-dark dataset-list-organization pl-0">
                                                 {{ row.dataset.organization.title }}
                                             </a>
                                         {% endif %}
+                                        {% if row.dataset.subclass %}
+                                            <span class="tag is-white has-text-dark pl-0">
+                                                {{ row.dataset.subclass.title }}
+                                            </span>
+                                        {% endif %}
+                                        {% if row.has_hvd_group %}
+                                            <span class="tag is-success is-light">{% translate "Didelės vertės" %}</span>
+                                        {% endif %}
                                     </div>
-                                    <div class="is-flex is-justify-content-space-between is-align-items-center mb-2">
-                                        <span class="tag is-white has-text-dark">
-                                            {% translate "Duomenų išteklius viešinamas" %}:
-                                            {% if row.dataset.is_public %}
-                                                {% translate "Taip" %}
-                                            {% else %}
-                                                {% translate "Ne" %}
-                                            {% endif %}
-                                        </span>
-                                        <span class="tag is-white has-text-dark">
-                                            {% translate "Brandos lygis" %}:
-                                            {% with level=row.dataset.get_level|add:"0" %}
-                                                <span class="u-ml-half{% if level and level > 0 %} has-text-warning{% endif %}">
-                                                    {% for star in "12345" %}
-                                                        {% if level > 0 and forloop.counter <= level %}
-                                                            <i class="fas fa-star"></i>
-                                                        {% else %}
-                                                            <i class="far fa-star has-text-grey-light"></i>
-                                                        {% endif %}
-                                                    {% endfor %}
-                                                </span>
-                                            {% endwith %}
-                                        </span>
-                                    </div>
-                                    <div class="dataset-list-description my-1">
-                                        {% if row.dataset %}
-                                            {% objectlanguage row.dataset LANGUAGE_CODE %}
-                                            {{ row.dataset.description|markdown|safe }}
+                                    <div class="list-description mt-1 mb-4">
+                                    {% if row.dataset %}
+                                        {% objectlanguage row.dataset LANGUAGE_CODE %}
+                                            <div class="description-text">
+                                                {{ row.dataset.description|markdown|striptags }}
+                                            </div>
                                         {% endobjectlanguage %}
+                                        <a href="#" class="description-toggle" data-more="{% translate 'Daugiau' %}"  data-less="{% translate 'Mažiau' %}">{% translate "Daugiau" %}</a>
                                     {% else %}
                                         {# TODO: https://github.com/atviriduomenys/katalogas/issues/240 #}
                                         -
                                     {% endif %}
                                 </div>
                                 <div class="tags mt-3 mb-1">
-                                    {% for group in row.groups %}
-                                        <p class="tag is-info is-light dataset-list-group-tag">{{ group }}</p>
-                                    {% endfor %}
                                     {% for t in row.formats %}
                                         <a href="?selected_facets=formats_exact:{{ t.pk }}"
                                            class="tag is-info is-light">{{ t }}</a>
                                     {% endfor %}
+                                    <span class="tag is-white has-text-dark pl-0">
+                                        {% translate "Brandos lygis" %}:
+                                        {% with level=row.dataset.get_level|add:"0" %}
+                                            <span class="u-ml-half{% if level and level > 0 %} has-text-warning{% endif %}">
+                                                {% for star in "12345" %}
+                                                    {% if level > 0 and forloop.counter <= level %}
+                                                        <i class="fas fa-star"></i>
+                                                    {% else %}
+                                                        <i class="far fa-star has-text-grey-light"></i>
+                                                    {% endif %}
+                                                {% endfor %}
+                                            </span>
+                                        {% endwith %}
+                                    </span>
+                                    <span class="tag is-white has-text-dark pl-0">
+                                        {% if row.dataset.published %}
+                                            {% translate "Publikuota" %}:
+                                            {{ row.dataset.published|date:"SHORT_DATE_FORMAT" }}
+                                        {% else %}
+                                            {% translate "Sukurta" %}:
+                                            {{ row.dataset.created|date:"SHORT_DATE_FORMAT" }}
+                                        {% endif %}
+                                    </span>
+                                    {% if row.dataset.modified and row.dataset.modified > row.dataset.published %}
+                                        <span class="tag is-white has-text-dark pl-0">
+                                            {% translate "Atnaujinta" %}:
+                                            {{ row.dataset.modified|date:"SHORT_DATE_FORMAT" }}
+                                        </span>
+                                    {% endif %}
+                                    <span class="tag is-white has-text-dark pl-0">
+                                        {% translate "Duomenų išteklius viešinamas" %}:
+                                        {% if row.dataset.is_public %}
+                                            {% translate "Taip" %}
+                                        {% else %}
+                                            {% translate "Ne" %}
+                                        {% endif %}
+                                    </span>
                                 </div>
                             </div>
                         </div>
@@ -498,6 +496,22 @@
             }
 
             autocomplete(document.getElementById("search-input"), datasetTitles)
+
+            $('.list-description').each(function () {
+                const container = $(this);
+                const description = container.find('.description-text');
+                const toggle = container.find('.description-toggle');
+
+                if (description[0].scrollHeight <= description[0].clientHeight) {
+                    toggle.hide();
+                }
+
+                toggle.on('click', function (e) {
+                    e.preventDefault();
+                    description.toggleClass('expanded');
+                    toggle.text(description.hasClass('expanded') ? toggle.data('less') : toggle.data('more') );
+                });
+            });
         });
     </script>
 {% endblock %}

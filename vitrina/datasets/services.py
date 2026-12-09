@@ -22,7 +22,6 @@ from itsdangerous import URLSafeSerializer
 from vitrina.datasets.models import Dataset, DatasetGroup, DCATResourceSubclass
 from vitrina.helpers import get_filter_url, get_current_domain
 from vitrina.api.models import ApiKey
-from vitrina.classifiers.models import Category
 from vitrina.helpers import email
 from vitrina.messages.models import Subscription, SentMail
 from vitrina.orgs.models import Organization, Representative
@@ -784,10 +783,9 @@ class DatasetRepresentativeService:
 @dataclass
 class DatasetListRow:
     dataset: Dataset
-    icon: str | None
     hits: int
-    groups: list
     formats: list
+    has_hvd_group: bool
 
 
 def build_dataset_rows(datasets: Iterable[Dataset]) -> list[DatasetListRow]:
@@ -800,16 +798,8 @@ def build_dataset_rows(datasets: Iterable[Dataset]) -> list[DatasetListRow]:
     hits = dict(HitCount.objects.filter(content_type=content_type, object_pk__in=pks).values_list("object_pk", "hits"))
 
     group_pks_by_dataset = {dataset.pk: set(dataset.get_group_list()) for dataset in datasets}
-    groups = {
-        group.pk: group
-        for group in DatasetGroup.objects.filter(pk__in=set().union(*group_pks_by_dataset.values()))
-        .prefetch_related("translations")
-        .order_by("created")
-    }
-
-    root_icons = []
-    if any(dataset.category.all() for dataset in datasets):
-        root_icons = Category.root_icons()
+    groups = DatasetGroup.objects.filter(pk__in=set().union(*group_pks_by_dataset.values())).only("pk", "name")
+    hvd_group_pk = next((g.pk for g in groups if g.name == DatasetGroup.HVD), None)
 
     dataservice_formats = None
     if any(dataset.serves_dataservice_formats() for dataset in datasets):
@@ -818,10 +808,9 @@ def build_dataset_rows(datasets: Iterable[Dataset]) -> list[DatasetListRow]:
     return [
         DatasetListRow(
             dataset=dataset,
-            icon=dataset.get_icon(root_icons),
             hits=hits.get(dataset.pk, 0),
-            groups=[group for pk, group in groups.items() if pk in group_pks_by_dataset[dataset.pk]],
             formats=dataset.get_available_formats(dataservice_formats),
+            has_hvd_group=hvd_group_pk in group_pks_by_dataset[dataset.pk] if hvd_group_pk else False,
         )
         for dataset in datasets
     ]

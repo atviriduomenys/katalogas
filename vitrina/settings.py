@@ -180,6 +180,7 @@ INSTALLED_APPS = [
     "vitrina.smart_contracts",
     "vitrina.identifiers",
     "vitrina.dcat",
+    "vitrina.sparql",
     "vitrina.search",
 ]
 
@@ -418,6 +419,7 @@ FILER_MIME_TYPE_WHITELIST = [
     "application/json",
     "application/ld+json",
     "application/geo+json",
+    "application/yaml",  # .yaml/.yml, registered in vitrina.helpers.validate_file
     "application/xml",
     "text/xml",
     "application/rdf+xml",
@@ -755,6 +757,8 @@ CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 
+FUSEKI_URL = env("FUSEKI_URL", default="")
+
 SELECT2_CACHE_BACKEND = "select2"
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = None
@@ -783,6 +787,10 @@ USE_OTP_VALIDATION = env.bool("USE_OTP_VALIDATION", default=True)
 NOT_VERSIONED_MODELS = {}
 FLAGS = {
     "publish_button": [
+        {"condition": "boolean", "value": False},
+    ],
+    # DSA import into a DataService through the UAPI; on the website it is open to staff users only.
+    "dataservice_import_api": [
         {"condition": "boolean", "value": False},
     ],
 }

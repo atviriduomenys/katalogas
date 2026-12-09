@@ -6,6 +6,8 @@ import pytest
 from django.test import TestCase
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.sites.models import Site
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django_webtest import DjangoTestApp
@@ -19,6 +21,8 @@ from vitrina.api.models import ApiKey
 from vitrina.catalogs.factories import CatalogFactory
 from vitrina.classifiers.factories import CategoryFactory
 from vitrina.datasets.factories import (
+    AttributionFactory,
+    DatasetAttributionFactory,
     DatasetFactory,
     DatasetRelationFactory,
     DatasetServiceFactory,
@@ -28,7 +32,7 @@ from vitrina.datasets.factories import (
     DatasetGroupCategoryUriFactory,
     RelationFactory,
 )
-from vitrina.datasets.models import Dataset, Relation
+from vitrina.datasets.models import Attribution, Dataset, Relation
 from vitrina.orgs.factories import RepresentativeFactory, OrganizationFactory
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.statistics.models import ModelDownloadStats
@@ -38,7 +42,7 @@ from vitrina.classifiers.factories import FrequencyFactory
 from vitrina.resources.factories import FileFormat
 from vitrina.utils import RevisionComment, RevisionSource
 
-from vitrina.api.helpers import _encode_xml_control_chars, cached_edp_feed, get_datasets_for_rdf
+from vitrina.api.helpers import _encode_xml_control_chars, cached_edp_feed, get_datasets_for_rdf, render_rdf
 from vitrina.sparql.tasks import build_rdf_feeds
 
 
@@ -3485,3 +3489,28 @@ def test_edp_dcat_ap_rdf_serves_the_cached_feed(app: DjangoTestApp, settings, ur
     assert res.body == cached_edp_feed(feed)
     assert "Built before" in res.text
     assert "Created after" not in res.text
+
+
+@pytest.mark.django_db
+def test_rdf_query_count_does_not_grow_with_datasets():
+    creator = AttributionFactory(name=Attribution.CREATOR)
+    parent_category = CategoryFactory()
+
+    def create_dataset():
+        dataset = DatasetFactory(access_rights=Dataset.PUBLIC, tags="raktas")
+        dataset.category.add(parent_category.add_child(title=f"Vaikinė {dataset.pk}", featured=False, version=1))
+        DatasetDistributionFactory(dataset=dataset, licence=LicenceFactory())
+        DatasetAttributionFactory(dataset=dataset, attribution=creator)
+
+    def count_queries() -> int:
+        with CaptureQueriesContext(connection) as queries:
+            render_rdf(Dataset.edp_public.all(), only_link_rendered_datasets=True)
+        return len(queries)
+
+    create_dataset()
+    count_queries()
+    one_dataset = count_queries()
+    create_dataset()
+    create_dataset()
+
+    assert count_queries() == one_dataset

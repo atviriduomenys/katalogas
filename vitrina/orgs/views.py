@@ -3187,7 +3187,7 @@ class NavOrganizationSearchView(View):
         )
 
         if query:
-            organizations = organizations.filter(title__icontains=query).order_by("-dataset_count")
+            organizations = organizations.filter(title__icontains=query).order_by("-dataset_count")[:10]
         else:
             organizations = organizations.order_by("-dataset_count")[:5]
 

@@ -2529,13 +2529,13 @@ class TestNavOrganizationSearchView:
 
     def test_search_organizations_with_term_more_than_5(self, app: DjangoTestApp):
         excluded_org = OrganizationFactory()
-        for i in range(6):
+        for i in range(11):
             OrganizationFactory(title=f"Test organization{i}")
 
         resp = app.get(reverse("nav-organization-search") + "?q=Test")
 
         organizations = resp.json["organizations"]
-        assert len(organizations) == 6
+        assert len(organizations) == 10
         assert excluded_org.title not in [org["title"] for org in organizations]
 
     def test_search_organizations_dataset_count_order(self, app: DjangoTestApp):

@@ -28,11 +28,12 @@
                 <div class="px-4 py-2 has-text-weight-bold has-text-link">
                     {% translate "Ieškoti organizacijos" %}
                 </div>
-                <form class="organization-search">
+                <form class="organization-search" action="{% url 'organization-list' %}">
                     <input
                         type="search"
                         id="organizationSearch"
                         class="input"
+                        name="q"
                         placeholder="{% translate 'Įveskite pavadinimą, pvz. registrų'%}"
                         aria-label="{% translate 'Ieškoti organizacijos' %}">
                 </form>

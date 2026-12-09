@@ -26,7 +26,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ModelViewSet
 from reversion import set_user
 
-from vitrina.api.helpers import render_rdf_response
+from vitrina.api.helpers import edp_feed_response
 from vitrina.api.mixins import DatasetAccessMixin
 from vitrina.api.models import ApiDescription
 from vitrina.api.permissions import APIKeyPermission, HasStatsPostPermission
@@ -779,8 +779,8 @@ class DatasetModelDownloadViewSet(CreateModelMixin, UpdateModelMixin, GenericVie
 
 
 def edp_dcat_ap_rdf(request: HttpRequest) -> HttpResponse:
-    return render_rdf_response(request, Dataset.edp_public.all(), only_link_rendered_datasets=True)
+    return edp_feed_response(request, "public")
 
 
 def edp_dcat_ap_restricted_rdf(request: HttpRequest) -> HttpResponse:
-    return render_rdf_response(request, Dataset.edp_restricted.all(), only_link_rendered_datasets=True)
+    return edp_feed_response(request, "restricted")

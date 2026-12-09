@@ -22,6 +22,11 @@ https://github.com/atviriduomenys/katalogas/issues/2876
 - Remove category icon from ``Dataset`` list items.
 - Tidy up ``Dataset`` list and change the order in which properties are displayed.
 
+https://github.com/atviriduomenys/katalogas/issues/2904
+
+- Build the EDP RDF feeds in a Celery task every 10 minutes and serve them from the cache.
+  The ``sync_public_graph`` task is renamed to ``build_rdf_feeds``.
+
 
 v 1.29.0 (2026-11-30)
 ==================

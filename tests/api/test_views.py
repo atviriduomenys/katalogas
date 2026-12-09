@@ -38,7 +38,8 @@ from vitrina.classifiers.factories import FrequencyFactory
 from vitrina.resources.factories import FileFormat
 from vitrina.utils import RevisionComment, RevisionSource
 
-from vitrina.api.helpers import _encode_xml_control_chars, get_datasets_for_rdf
+from vitrina.api.helpers import _encode_xml_control_chars, cached_edp_feed, get_datasets_for_rdf
+from vitrina.sparql.tasks import build_rdf_feeds
 
 
 @pytest.mark.django_db
@@ -3461,3 +3462,26 @@ def test_edp_dcat_ap_rdf_serves_dataset_excludes_hidden_datasets(app: DjangoTest
     assert f'<dcat:Dataset rdf:about="http://localhost/datasets/{served.pk}/" />' in res.text
     for dataset in (hidden, planned, deleted, exported_in_other_feed):
         assert f"/datasets/{dataset.pk}/" not in res.text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "url_name, feed",
+    [
+        ("edp-dcat-ap-rdf", "public"),
+        ("edp-dcat-ap-restricted-rdf", "restricted"),
+    ],
+)
+def test_edp_dcat_ap_rdf_serves_the_cached_feed(app: DjangoTestApp, settings, url_name, feed):
+    settings.FUSEKI_URL = ""
+    access_rights = Dataset.PUBLIC if feed == "public" else Dataset.RESTRICTED
+    DatasetFactory(title="Built before", access_rights=access_rights)
+    build_rdf_feeds()
+    DatasetFactory(title="Created after", access_rights=access_rights)
+
+    res = app.get(reverse(url_name))
+
+    assert res.content_type == "application/rdf+xml"
+    assert res.body == cached_edp_feed(feed)
+    assert "Built before" in res.text
+    assert "Created after" not in res.text

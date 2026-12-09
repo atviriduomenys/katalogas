@@ -1,6 +1,8 @@
 import re
 from typing import Optional
 
+from django.contrib.sites.models import Site
+from django.core.cache import cache
 from django.db.models import Prefetch, QuerySet
 from django.http import HttpRequest, HttpResponse
 from django.template.loader import render_to_string
@@ -133,6 +135,33 @@ def render_rdf_response(
     request: HttpRequest, datasets: QuerySet[Dataset], only_link_rendered_datasets: bool = False
 ) -> HttpResponse:
     content = render_rdf(datasets, only_link_rendered_datasets=only_link_rendered_datasets, request=request)
+    return HttpResponse(content, content_type="application/rdf+xml")
+
+
+EDP_FEEDS = {
+    "public": Dataset.edp_public,
+    "restricted": Dataset.edp_restricted,
+}
+
+
+def build_edp_feed(feed: str) -> bytes:
+    content = render_rdf(
+        EDP_FEEDS[feed].all(),
+        only_link_rendered_datasets=True,
+        context={"current_domain_full": f"https://{Site.objects.get_current().domain}"},
+    ).encode()
+    cache.set(f"edp-rdf-feed:{feed}", content, timeout=None)
+    return content
+
+
+def cached_edp_feed(feed: str) -> bytes | None:
+    return cache.get(f"edp-rdf-feed:{feed}")
+
+
+def edp_feed_response(request: HttpRequest, feed: str) -> HttpResponse:
+    content = cached_edp_feed(feed)
+    if content is None:
+        return render_rdf_response(request, EDP_FEEDS[feed].all(), only_link_rendered_datasets=True)
     return HttpResponse(content, content_type="application/rdf+xml")
 
 

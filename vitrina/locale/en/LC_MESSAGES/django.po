@@ -7887,3 +7887,39 @@ msgstr "More"
 #: vitrina/datasets/templates/vitrina/datasets/list.html
 msgid "Mažiau"
 msgstr "Less"
+
+#: vitrina/templates/menu.html
+msgid "Įveskite pavadinimą, pvz. registrų"
+msgstr "Type in the title, e.g. registrų"
+
+#: vitrina/templates/menu.html
+msgid "Daugiausiai duomenų išteklių"
+msgstr "Most resources"
+
+#: vitrina/templates/menu.html
+msgid "išt."
+msgstr "res."
+
+#: vitrina/templates/menu.html
+msgid "Organizacijų nerasta"
+msgstr "No organizations found"
+
+#: vitrina/templates/menu.html
+msgid "Visos organizacijos"
+msgstr "All organizations"
+
+#: vitrina/templates/menu.html
+msgid "Pagalba"
+msgstr "Help"
+
+#: vitrina/templates/component/menu.html
+msgid "Į pagrindinį puslapį"
+msgstr "To home page"
+
+#: vitrina/templates/component/menu.html
+msgid "Naudotojo meniu"
+msgstr "User menu"
+
+#: vitrina/templates/component/menu.html
+msgid "Prisijungta kaip"
+msgstr "Signed in as"

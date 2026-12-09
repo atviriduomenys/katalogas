@@ -7124,3 +7124,19 @@ msgstr ""
 #: vitrina/resources/forms.py
 msgid "Pašalinti schemas"
 msgstr ""
+
+#: vitrina/datasets/forms.py
+msgid "Rodyti pasirinktus poreikius"
+msgstr ""
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Didelės vertės"
+msgstr ""
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Daugiau"
+msgstr ""
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Mažiau"
+msgstr ""

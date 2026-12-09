@@ -5,8 +5,8 @@ from django_webtest import DjangoTestApp
 from hitcount.models import HitCount
 
 from vitrina.classifiers.factories import CategoryFactory
-from vitrina.datasets.factories import DatasetFactory
-from vitrina.datasets.models import Dataset
+from vitrina.datasets.factories import DatasetFactory, DatasetGroupFactory, DatasetGroupCategoryUriFactory
+from vitrina.datasets.models import Dataset, DatasetGroup
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat, UapiFormat
 from vitrina.structure.factories import ModelFactory
 
@@ -42,34 +42,26 @@ def test_dataset_list_shows_the_dataservice_formats(app: DjangoTestApp):
 
 
 @pytest.mark.django_db
-def test_dataset_list_shows_the_root_category_icon(app: DjangoTestApp):
-    root = CategoryFactory(title="Aplinka", icon="cloud-sun")
-    dataset = DatasetFactory(category=[root.add_child(title="Oras", featured=False)])
-
-    response = app.get(reverse("dataset-list"))
-
-    assert response.context["rows"][0].icon == "cloud-sun"
-    assert dataset.get_icon() == "cloud-sun"
-    assert "fa-cloud-sun" in response.text
-
-
-@pytest.mark.django_db
-def test_dataset_list_icon_keeps_the_first_root_by_title(app: DjangoTestApp):
-    first = CategoryFactory(title="Aplinka", icon="")
-    second = CategoryFactory(title="Energetika", icon="bolt")
-    dataset = DatasetFactory(category=[first, second])
-
-    response = app.get(reverse("dataset-list"))
-
-    assert response.context["rows"][0].icon == ""
-    assert dataset.get_icon() == ""
-
-
-@pytest.mark.django_db
-def test_dataset_list_icon_is_none_without_a_category(app: DjangoTestApp):
+def test_dataset_list_hvd_dataset(app: DjangoTestApp):
+    group = DatasetGroupFactory(name=DatasetGroup.HVD)
+    category = CategoryFactory()
+    DatasetGroupCategoryUriFactory(category=category, group=group)
     dataset = DatasetFactory()
+    dataset.category.add(category)
 
     response = app.get(reverse("dataset-list"))
 
-    assert response.context["rows"][0].icon is None
-    assert dataset.get_icon() is None
+    assert response.context["rows"][0].has_hvd_group is True
+
+
+@pytest.mark.django_db
+def test_dataset_list_non_hvd_dataset(app: DjangoTestApp):
+    group = DatasetGroupFactory(name="not_hvd")
+    category = CategoryFactory()
+    DatasetGroupCategoryUriFactory(category=category, group=group)
+    dataset = DatasetFactory()
+    dataset.category.add(category)
+
+    response = app.get(reverse("dataset-list"))
+
+    assert response.context["rows"][0].has_hvd_group is False

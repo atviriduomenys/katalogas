@@ -4,6 +4,30 @@ Changes
 v 1.30.0 (current)
 ==================
 
+https://github.com/atviriduomenys/katalogas/issues/2840
+
+- Metadata catalog can be created only by administrator.
+
+https://github.com/atviriduomenys/katalogas/issues/2859
+
+- Update user name validation to allow spaces and dashes.
+
+https://github.com/atviriduomenys/katalogas/issues/2534
+
+- Add search for requests in ``AddRequestForm``.
+- Order requests by title in ``AddRequestForm``.
+
+https://github.com/atviriduomenys/katalogas/issues/2876
+
+- Remove category icon from ``Dataset`` list items.
+- Tidy up ``Dataset`` list and change the order in which properties are displayed.
+
+https://github.com/atviriduomenys/katalogas/issues/2863
+
+- In ``Dataset`` view use ``issued`` as ``Published`` date in ``DatasetDistribution`` table, falling back to ``created``.
+- Sort ``DatasetDistribution`` table items by ``issued``, then ``created``, then ``id``.
+- Fix ``DatasetDistribution`` API views to set file format.
+
 
 v 1.29.0 (2026-11-30)
 ==================
@@ -185,6 +209,7 @@ https://github.com/atviriduomenys/katalogas/issues/2799
   locked itself.
 
 https://github.com/atviriduomenys/katalogas/issues/2831
+
 - Remove like button and stats related to it.
 
 https://github.com/atviriduomenys/katalogas/issues/2847
@@ -197,11 +222,6 @@ https://github.com/atviriduomenys/katalogas/issues/2867
 - Add ``VIISP_LOGIN_URL`` to .env.
 - Update ``setings.py`` ``CONTENT_SECURITY_POLICY`` to allow form submissions to VIISP.
 
-https://github.com/atviriduomenys/katalogas/issues/2863
-
-- In ``Dataset`` view use ``issued`` as ``Published`` date in ``DatasetDistribution`` table, falling back to ``created``.
-- Sort ``DatasetDistribution`` table items by ``issued``, then ``created``, then ``id``.
-- Fix ``DatasetDistribution`` API views to set file format.
 
 v 1.27.0 (2026-10-23)
 ==================

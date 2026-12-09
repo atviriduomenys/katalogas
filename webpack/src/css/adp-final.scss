@@ -160,3 +160,19 @@ $primary: #007db2;
     color: $navbar-dropdown-item-hover-color;
   }
 }
+
+.description-text {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.description-text.expanded {
+    display: block;
+}
+
+.list-description {
+    word-break: normal;
+    overflow-wrap: anywhere;
+}

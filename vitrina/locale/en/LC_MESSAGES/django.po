@@ -7887,3 +7887,27 @@ msgstr "More"
 #: vitrina/datasets/templates/vitrina/datasets/list.html
 msgid "Mažiau"
 msgstr "Less"
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Didelės vertės rinkiniai"
+msgstr "High value datasets"
+
+#: vitrina/datasets/views.py
+msgid "Duomenų skelbėjas - institucija atsakinga už duomenų publikavimą."
+msgstr "Data publisher - institution responsible for publishing data."
+
+#: vitrina/datasets/views.py
+msgid "Duomenų rengėjas - institucija atsakinga už duomenų sukūrimą."
+msgstr "Data creator - institution responsible for data creation."
+
+#: vitrina/datasets/views.py
+msgid "Rodyti sąrašą"
+msgstr "Show list"
+
+#: vitrina/datasets/views.py
+msgid "Suskleisti sąrašą"
+msgstr "Hide list"
+
+#: vitrina/datasets/views.py
+msgid "Duomenų išteklių rūšys"
+msgstr "Resource subclasses"

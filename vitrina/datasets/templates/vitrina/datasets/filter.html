@@ -57,7 +57,7 @@
       {% endif %}
 
       {% for item in filter.items %}
-          <div class="columns is-gapless m-0 mt-1 {% if forloop.counter > filter.default_item_count and not item.selected %}is-hidden filter-hidden-{{ forloop.parentloop.counter }}{% endif %}">
+          <div class="columns is-gapless m-0 mt-1 {% if forloop.counter > filter.default_item_count and not item.selected %}is-hidden filter-hidden-{{ filter.name }}{% endif %}">
           <div class="column is-10">
                 <a href="{{ item.url }}"
                    class="category-panel-block

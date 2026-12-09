@@ -825,4 +825,4 @@ MIGRATION_LINTER_OPTIONS = {
     ],
 }
 
-GEOPORTAL_ID = env("GEOPORTAL_ID", default=3820)
+GEOPORTAL_ID = env("GEOPORTAL_ID", default=None)

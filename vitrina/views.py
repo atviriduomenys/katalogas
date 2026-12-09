@@ -4,6 +4,7 @@ import json
 import logging
 from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Paginator
 from django.db.models import Model, QuerySet, Prefetch
@@ -27,7 +28,6 @@ from vitrina.datasets.services import build_dataset_rows
 from vitrina.projects.services import get_projects
 from vitrina.requests.models import Request
 from vitrina.orgs.models import Organization, Representative
-from vitrina.settings import GEOPORTAL_ID
 from vitrina.statistics.models import StatRoute
 from vitrina.users.models import User
 from vitrina.orgs.services import has_perm, Action
@@ -64,7 +64,7 @@ def home(request):
         representative__role__in=Representative.COORDINATOR_ROLES + Representative.MANAGER_ROLES
     ).count()
 
-    geoportal_catalog = Dataset.objects.filter(pk=GEOPORTAL_ID).first()
+    geoportal_catalog = Dataset.objects.filter(pk=settings.GEOPORTAL_ID).first()
 
     return render(
         request,

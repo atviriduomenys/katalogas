@@ -317,7 +317,7 @@ urlpatterns = [
         name="confirm-organization-merge",
     ),
     path(
-        "orgs/<int:pk>/members/<int:rep_id>/api/<key>",
+        "orgs/<int:pk>/members/<int:rep_id>/api/",
         RepresentativeApiKeyView.as_view(),
         name="representative-api-key",
     ),

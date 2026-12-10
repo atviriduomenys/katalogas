@@ -19,6 +19,8 @@ from django.forms import BaseForm
 from django.http import HttpResponseRedirect, JsonResponse, HttpResponseBase
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import (
     ListView,
@@ -106,6 +108,8 @@ from vitrina.orgs.services import (
     has_perm,
     Action,
     hash_api_key,
+    issue_api_key,
+    pop_issued_api_key,
     can_edit_organization_details,
     can_manage_is_metadata,
     manage_subscriptions_for_representative,
@@ -1202,16 +1206,8 @@ class RepresentativeCreateView(
         self.object.save()
 
         if self.object.has_api_access:
-            api_key = secrets.token_urlsafe()
-            ApiKey.objects.create(api_key=hash_api_key(api_key), enabled=True, representative=self.object)
-            serializer = URLSafeSerializer(settings.SECRET_KEY)
-            api_key = serializer.dumps({"api_key": api_key})
-            return HttpResponseRedirect(
-                reverse(
-                    "representative-api-key",
-                    args=[self.organization.pk, self.object.pk, api_key],
-                )
-            )
+            issue_api_key(self.request, self.object)
+            return HttpResponseRedirect(reverse("representative-api-key", args=[self.organization.pk, self.object.pk]))
 
         phone = form.cleaned_data.get("phone")
         if phone:
@@ -1266,36 +1262,10 @@ class RepresentativeUpdateView(
         )
         manage_subscriptions_for_representative(subscribe, self.object.user, self.organization, link)
         if self.object.has_api_access:
-            if not self.object.apikey_set.exists():
-                api_key = secrets.token_urlsafe()
-                ApiKey.objects.create(
-                    api_key=hash_api_key(api_key),
-                    enabled=True,
-                    representative=self.object,
-                )
-
-                serializer = URLSafeSerializer(settings.SECRET_KEY)
-                api_key = serializer.dumps({"api_key": api_key})
+            if not self.object.apikey_set.exists() or form.cleaned_data.get("regenerate_api_key"):
+                issue_api_key(self.request, self.object)
                 return HttpResponseRedirect(
-                    reverse(
-                        "representative-api-key",
-                        args=[self.organization.pk, self.object.pk, api_key],
-                    )
-                )
-            elif form.cleaned_data.get("regenerate_api_key"):
-                api_key = secrets.token_urlsafe()
-                api_key_obj = self.object.apikey_set.first()
-                api_key_obj.api_key = hash_api_key(api_key)
-                api_key_obj.enabled = True
-                api_key_obj.save()
-
-                serializer = URLSafeSerializer(settings.SECRET_KEY)
-                api_key = serializer.dumps({"api_key": api_key})
-                return HttpResponseRedirect(
-                    reverse(
-                        "representative-api-key",
-                        args=[self.organization.pk, self.object.pk, api_key],
-                    )
+                    reverse("representative-api-key", args=[self.organization.pk, self.object.pk])
                 )
         else:
             self.object.apikey_set.all().delete()
@@ -3038,6 +3008,7 @@ class ConfirmOrganizationMergeView(PermissionRequiredMixin, TemplateView):
                 request_assignment.save()
 
 
+@method_decorator(never_cache, name="dispatch")
 class RepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
     template_name = "vitrina/orgs/api_key.html"
 
@@ -3057,12 +3028,15 @@ class RepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
             self.organization,
         )
 
+    def get(self, request, *args, **kwargs):
+        self.api_key = pop_issued_api_key(request, self.representative)
+        if self.api_key is None:
+            return redirect("organization-members", pk=self.organization.pk)
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        serializer = URLSafeSerializer(settings.SECRET_KEY)
-        api_key = kwargs.get("key")
-        data = serializer.loads(api_key)
-        context["api_key"] = data.get("api_key")
+        context["api_key"] = self.api_key
         context["url"] = reverse("organization-members", args=[self.organization.pk])
         context["parent_links"] = {
             reverse("home"): _("Pradžia"),

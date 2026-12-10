@@ -1,6 +1,5 @@
 import csv
 import itertools
-import secrets
 import json
 import logging
 import uuid
@@ -13,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
-from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
@@ -39,12 +37,13 @@ from django.template.defaultfilters import date as _date
 from django.urls import reverse, reverse_lazy, resolve
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from django.utils.decorators import method_decorator
 from django.views import View
+from django.views.decorators.cache import never_cache
 from django.views.generic import DetailView, ListView, TemplateView
 from django.views.generic.edit import CreateView, UpdateView, DeleteView
 from vitrina.search.models import DatasetSearchFacet
 from vitrina.search.views import FacetedListView
-from itsdangerous import URLSafeSerializer
 from parler.utils.context import switch_language
 from parler.utils.i18n import get_language
 from parler.views import (
@@ -64,7 +63,6 @@ from vitrina.datasets.view_helpers import (
 from vitrina.datasets.view_helpers import save_dataset_creator
 from vitrina.structure.models import Version as _Version
 from vitrina.api.helpers import render_rdf_response
-from vitrina.api.models import ApiKey
 from vitrina.comments.models import Comment
 from vitrina.datasets.forms import (
     DatasetStructureImportForm,
@@ -151,7 +149,13 @@ from vitrina.helpers import (
 )
 from vitrina.orgs.helpers import is_org_dataset_list
 from vitrina.orgs.models import Organization, Representative
-from vitrina.orgs.services import has_perm, Action, hash_api_key, remove_representative_subscription
+from vitrina.orgs.services import (
+    has_perm,
+    Action,
+    issue_api_key,
+    pop_issued_api_key,
+    remove_representative_subscription,
+)
 from vitrina.plans.models import Plan, PlanDataset
 from vitrina.projects.models import Project
 from vitrina.requests.models import RequestObject, RequestAssignment, Request
@@ -1822,17 +1826,14 @@ class CreateMemberView(
         service = DatasetRepresentativeService(self.dataset, self.request)
 
         try:
-            self.object, api_key_token = service.create_from_form(form)
+            self.object = service.create_from_form(form)
         except RepresentativeCreationError as e:
             form.add_error(e.field, e.message)
             return self.form_invalid(form)
 
-        if api_key_token:
+        if self.object.has_api_access:
             return HttpResponseRedirect(
-                reverse(
-                    "dataset-representative-api-key",
-                    args=[self.dataset.pk, self.object.pk, api_key_token],
-                )
+                reverse("dataset-representative-api-key", args=[self.dataset.pk, self.object.pk])
             )
 
         return HttpResponseRedirect(self.get_success_url())
@@ -1960,35 +1961,10 @@ class UpdateMemberView(
         )
 
         if self.object.has_api_access:
-            if not self.object.apikey_set.exists():
-                api_key = secrets.token_urlsafe()
-                ApiKey.objects.create(
-                    api_key=hash_api_key(api_key),
-                    enabled=True,
-                    representative=self.object,
-                )
-                serializer = URLSafeSerializer(settings.SECRET_KEY)
-                api_key = serializer.dumps({"api_key": api_key})
+            if not self.object.apikey_set.exists() or form.cleaned_data.get("regenerate_api_key"):
+                issue_api_key(self.request, self.object)
                 return HttpResponseRedirect(
-                    reverse(
-                        "dataset-representative-api-key",
-                        args=[self.dataset.pk, self.object.pk, api_key],
-                    )
-                )
-            elif form.cleaned_data.get("regenerate_api_key"):
-                api_key = secrets.token_urlsafe()
-                api_key_obj = self.object.apikey_set.first()
-                api_key_obj.api_key = hash_api_key(api_key)
-                api_key_obj.enabled = True
-                api_key_obj.save()
-
-                serializer = URLSafeSerializer(settings.SECRET_KEY)
-                api_key = serializer.dumps({"api_key": api_key})
-                return HttpResponseRedirect(
-                    reverse(
-                        "dataset-representative-api-key",
-                        args=[self.dataset.pk, self.object.pk, api_key],
-                    )
+                    reverse("dataset-representative-api-key", args=[self.dataset.pk, self.object.pk])
                 )
         else:
             self.object.apikey_set.all().delete()
@@ -3886,10 +3862,11 @@ class UpdateDatasetPublisherFilters(DatasetFilterItemsView):
             return context
 
 
+@method_decorator(never_cache, name="dispatch")
 class DatasetRepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
     template_name = "vitrina/orgs/api_key.html"
 
-    dataset: Organization
+    dataset: Dataset
     representative: Representative
 
     def dispatch(self, request, *args, **kwargs):
@@ -3905,12 +3882,15 @@ class DatasetRepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
             self.dataset,
         )
 
+    def get(self, request, *args, **kwargs):
+        self.api_key = pop_issued_api_key(request, self.representative)
+        if self.api_key is None:
+            return redirect("dataset-members", pk=self.dataset.pk)
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        serializer = URLSafeSerializer(settings.SECRET_KEY)
-        api_key = kwargs.get("key")
-        data = serializer.loads(api_key)
-        context["api_key"] = data.get("api_key")
+        context["api_key"] = self.api_key
         context["url"] = reverse("dataset-members", args=[self.dataset.pk])
         context["parent_links"] = {
             reverse("home"): _("Pradžia"),

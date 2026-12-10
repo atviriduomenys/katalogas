@@ -1,4 +1,3 @@
-import secrets
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import List, Any, Dict, Iterable, Mapping, Type
@@ -21,11 +20,10 @@ from itsdangerous import URLSafeSerializer
 
 from vitrina.datasets.models import Dataset, DatasetGroup, DCATResourceSubclass
 from vitrina.helpers import get_filter_url, get_current_domain
-from vitrina.api.models import ApiKey
 from vitrina.helpers import email
 from vitrina.messages.models import Subscription, SentMail
 from vitrina.orgs.models import Organization, Representative
-from vitrina.orgs.services import has_perm, Action, hash_api_key
+from vitrina.orgs.services import has_perm, Action, issue_api_key
 from vitrina.requests.models import Request, RequestObject
 from vitrina.resources.models import Format
 from vitrina.settings import SPINTA_SERVER_URL
@@ -634,7 +632,7 @@ class DatasetRepresentativeService:
         self.request = request
 
     @transaction.atomic
-    def create_from_form(self, form: Form) -> tuple[Representative, str | None]:
+    def create_from_form(self, form: Form) -> Representative:
         representative = self._prepare_representative(form)
 
         if user := self._find_user(representative.email):
@@ -645,20 +643,6 @@ class DatasetRepresentativeService:
             self._handle_new_representative(form, representative)
 
         return self._finalize_representative(form, representative)
-
-    def update_from_form(self, form: Form, representative: Representative) -> tuple[Representative, str | None]:
-        representative = form.save()
-
-        if representative.user:
-            self._manage_user_subscription(form, representative.user)
-
-        api_key_token = None
-        if representative.has_api_access:
-            api_key_token = self._handle_api_key_update(form, representative)
-        else:
-            representative.apikey_set.all().delete()
-
-        return self._finalize_representative(form, representative, api_key_token)
 
     def _prepare_representative(self, form: Form) -> Representative:
         rep = form.save(commit=False)
@@ -705,42 +689,17 @@ class DatasetRepresentativeService:
             transaction.on_commit(lambda data=email_data: self._send_registration_email_by_pk(data))
             messages.info(self.request, _("Naudotojui išsiųstas laiškas dėl registracijos"))
 
-    def _finalize_representative(
-        self, form: Form, representative: Representative, api_key_token: str | None = None
-    ) -> tuple[Representative, str | None]:
+    def _finalize_representative(self, form: Form, representative: Representative) -> Representative:
         if phone := form.cleaned_data.get("phone"):
             representative.phone = phone
             representative.save()
 
-        if api_key_token is None and representative.has_api_access:
-            api_key_token = self._create_api_key(representative)
+        if representative.has_api_access:
+            issue_api_key(self.request, representative)
 
         self.dataset.save()
 
-        return representative, api_key_token
-
-    def _create_api_key(self, representative: Representative) -> str:
-        raw_api_key = secrets.token_urlsafe()
-        ApiKey.objects.create(api_key=hash_api_key(raw_api_key), enabled=True, representative=representative)
-
-        serializer = URLSafeSerializer(settings.SECRET_KEY)
-        return serializer.dumps({"api_key": raw_api_key})
-
-    def _handle_api_key_update(self, form: Form, representative: Representative) -> str | None:
-        if not representative.apikey_set.exists():
-            return self._create_api_key(representative)
-
-        if form.cleaned_data.get("regenerate_api_key"):
-            raw_api_key = secrets.token_urlsafe()
-            api_key_obj = representative.apikey_set.first()
-            api_key_obj.api_key = hash_api_key(raw_api_key)
-            api_key_obj.enabled = True
-            api_key_obj.save()
-
-            serializer = URLSafeSerializer(settings.SECRET_KEY)
-            return serializer.dumps({"api_key": raw_api_key})
-
-        return None
+        return representative
 
     def _manage_user_subscription(self, form: Form, user: User) -> None:
         link = self._build_dataset_url()

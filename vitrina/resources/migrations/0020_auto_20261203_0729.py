@@ -10,10 +10,11 @@ def set_missing_distribution_formats(apps, schema_editor):
     Format = apps.get_model("vitrina_resources", "Format")
 
     for dist in DatasetDistribution.objects.filter(file_id__isnull=False, format_id__isnull=True):
-        extension = get_file_extension(dist.file.original_filename)
-        if frm := Format.objects.filter(extension__iexact=extension).first():
-            dist.format = frm
-            dist.save()
+        if dist.file.original_filename:
+            extension = get_file_extension(dist.file.original_filename)
+            if frm := Format.objects.filter(extension__iexact=extension).first():
+                dist.format = frm
+                dist.save()
 
 
 class Migration(migrations.Migration):
@@ -23,5 +24,8 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(set_missing_distribution_formats),
+        migrations.RunPython(
+            set_missing_distribution_formats,
+            migrations.RunPython.noop,
+        ),
     ]

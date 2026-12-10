@@ -6,7 +6,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from django import template
 from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
-from django.utils.dateparse import parse_date
+from django.utils.dateparse import parse_date, parse_datetime
 from django.utils.safestring import mark_safe
 from pyproj import Transformer
 from shapely.ops import transform
@@ -126,7 +126,14 @@ def parse_date_value(value):
 
     try:
         parsed_value = parse_date(value)
-    except ValueError:
-        parsed_value = None
+        if parsed_value:
+            return parsed_value
 
-    return parsed_value
+        parsed_value = parse_datetime(value)
+        if parsed_value:
+            return parsed_value.date()
+
+    except (ValueError, TypeError):
+        pass
+
+    return None

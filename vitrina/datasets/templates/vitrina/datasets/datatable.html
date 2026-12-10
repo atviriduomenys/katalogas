@@ -38,8 +38,8 @@
                 </a>
             </td>
             <td>
-                {% if r.file.size %}
-                    {{ r.file.size }}
+                {% if r.size or r.file.size %}
+                     {{ r.size|default:r.file.size }}
                 {% else %}
                     -
                 {% endif %}
@@ -146,8 +146,8 @@
                 </a>
             </td>
             <td>
-                {% if r.file.size %}
-                    {{ r.file.size }}
+                {% if r.size or r.file.size %}
+                     {{ r.size|default:r.file.size }}
                 {% else %}
                     -
                 {% endif %}

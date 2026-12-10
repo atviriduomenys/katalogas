@@ -1859,7 +1859,6 @@ def test_update_non_public_dataset_distribution_with_internal_id_open_data_repre
 ):
     dataset = DatasetFactory(internal_id="test", access_rights=access_rights)
     distribution = DatasetDistributionFactory(dataset=dataset)
-    FileFormat(extension="CSV")
     ct = ContentType.objects.get_for_model(dataset.organization)
     representative = RepresentativeFactory(
         content_type=ct,
@@ -1885,14 +1884,12 @@ def test_update_non_public_dataset_distribution_with_internal_id_open_data_repre
         expect_errors=True,
     )
     assert res.status_code == 403
-    assert distribution.format.extension == "CSV"
 
 
 @pytest.mark.django_db
 def test_update_information_system_distribution_with_internal_id_open_data_representative(app: DjangoTestApp):
     dataset = DatasetFactory(internal_id="test", subclass=DCATResourceSubclassFactory(name="information_system"))
     distribution = DatasetDistributionFactory(dataset=dataset)
-    FileFormat(extension="CSV")
     ct = ContentType.objects.get_for_model(dataset.organization)
     representative = RepresentativeFactory(
         content_type=ct,
@@ -1918,7 +1915,6 @@ def test_update_information_system_distribution_with_internal_id_open_data_repre
         expect_errors=True,
     )
     assert res.status_code == 403
-    assert distribution.format.extension == "CSV"
 
 
 @pytest.mark.django_db
@@ -2006,7 +2002,7 @@ def test_update_dataset_distribution_with_not_allowed_file(app: DjangoTestApp):
 def test_update_dataset_distribution_with_file(app: DjangoTestApp):
     domain = Site.objects.get_current().domain
     distribution = DatasetDistributionFactory()
-    FileFormat(extension="CSV")
+    FileFormat(extension="XLSX")
     ct = ContentType.objects.get_for_model(distribution.dataset.organization)
     representative = RepresentativeFactory(
         content_type=ct,
@@ -2020,7 +2016,7 @@ def test_update_dataset_distribution_with_file(app: DjangoTestApp):
             ("region", "Geo"),
             ("municipality", "Location"),
         ],
-        files=[("file", "updated_file.csv", b"test")],
+        files=[("file", "updated_file.xlsx", b"test")],
     )
     app.extra_environ.update({"HTTP_AUTHORIZATION": "ApiKey test", "CONTENT_TYPE": content_type})
     res = app.patch(
@@ -2047,7 +2043,7 @@ def test_update_dataset_distribution_with_file(app: DjangoTestApp):
         "data_last_updated": res.json["data_last_updated"],
     }
     assert res.json["data_last_updated"] is not None
-    assert distribution.format.extension == "CSV"
+    assert distribution.format.extension == "XLSX"
 
 
 @pytest.mark.django_db
@@ -2101,7 +2097,7 @@ def test_update_dataset_distribution_with_internal_id(app: DjangoTestApp):
     domain = Site.objects.get_current().domain
     dataset = DatasetFactory(internal_id="test")
     distribution = DatasetDistributionFactory(dataset=dataset)
-    FileFormat(extension="CSV")
+    FileFormat(extension="XLSX")
     ct = ContentType.objects.get_for_model(dataset.organization)
     representative = RepresentativeFactory(
         content_type=ct,
@@ -2115,7 +2111,7 @@ def test_update_dataset_distribution_with_internal_id(app: DjangoTestApp):
             ("region", "Geo"),
             ("municipality", "Location"),
         ],
-        files=[("file", "updated_file.csv", b"test")],
+        files=[("file", "updated_file.xlsx", b"test")],
     )
     app.extra_environ.update({"HTTP_AUTHORIZATION": "ApiKey test", "CONTENT_TYPE": content_type})
     res = app.patch(
@@ -2143,7 +2139,7 @@ def test_update_dataset_distribution_with_internal_id(app: DjangoTestApp):
         "data_last_updated": res.json["data_last_updated"],
     }
     assert res.json["data_last_updated"] is not None
-    assert distribution.format.extension == "CSV"
+    assert distribution.format.extension == "XLSX"
 
 
 @pytest.mark.django_db

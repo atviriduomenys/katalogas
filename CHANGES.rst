@@ -1,8 +1,124 @@
 Changes
 #######
 
-v 1.28.0 (current)
+v 1.30.0 (current)
 ==================
+
+https://github.com/atviriduomenys/katalogas/issues/2840
+
+- Metadata catalog can be created only by administrator.
+
+https://github.com/atviriduomenys/katalogas/issues/2859
+
+- Update user name validation to allow spaces and dashes.
+
+https://github.com/atviriduomenys/katalogas/issues/2534
+
+- Add search for requests in ``AddRequestForm``.
+- Order requests by title in ``AddRequestForm``.
+
+https://github.com/atviriduomenys/katalogas/issues/2876
+
+- Remove category icon from ``Dataset`` list items.
+- Tidy up ``Dataset`` list and change the order in which properties are displayed.
+
+https://github.com/atviriduomenys/katalogas/issues/2858
+
+- Remove Dataset and Publisher sections from the landing page.
+- Fix image display issues in the Projects section.
+- Redesign the Requests section on the landing page.
+- Replace images in the Statistics section with real-time graphs.
+
+
+v 1.29.0 (2026-11-30)
+==================
+
+https://github.com/atviriduomenys/katalogas/issues/2846
+
+- Import a DSA file into a DataService: every dataset of the DataService listed in the file is imported
+  into its own draft. Before, only the entry named like the DataService was imported, and a file with
+  only that entry deleted the DataService's models without an error.
+- Skip and list the datasets of other DataServices and the datasets the user may not change. Link
+  references between the datasets of the file in any order.
+- Ask for confirmation before creating new datasets under the DataService or replacing drafts that
+  already have structure. A replaced draft is removed with its content; models keep their UUIDs, and
+  references from other datasets are moved to the new models.
+- Never change the DataService's own models. Models in the DataService's own row get an error note.
+- Import into a DataService through the UAPI (``POST .../Dataset/{id}/dsa/``) the same way. New datasets
+  need ``_create_missing=true`` and drafts with structure need ``_replace_drafts=true``; without them
+  the import is rejected with 400, listing them. A successful import returns 204, or 200 with the
+  skipped datasets when some were skipped. Imports into other datasets still return 204.
+- Open the import into a DataService only to staff users on the website. Through the UAPI it is
+  rejected with 403 unless the ``dataservice_import_api`` feature flag is on (off by default).
+- Fill the required fields of the datasets an import creates: the description falls back to the
+  title, and the access rights come from the most open property access (a property without access
+  inherits it from its model, then its dataset; none at all gives "Konfidencialūs").
+- Allow a version number as a separate part of a DataService code name, e.g. ``.../uapi/1``.
+- Keep the keys of references between datasets, such as ``id`` in ``Location[id]``: look them up in the
+  referenced model's version, and move them to the new properties when a draft is replaced. This also
+  keeps the keys of references to another dataset in a single-dataset import.
+- When a model or property keeps its full name, keep its existing UUID even if the file gives another id.
+- Point the DataService to the uploaded file only after a successful import, also on the website.
+- Reject a file that cannot be parsed (for example a missing column or a level that is not a number)
+  with an error instead of a server error, send new-dataset notifications only after the import is
+  saved, and set the dataset's level after the replaced drafts are removed.
+- Link a ``base`` to a model of another dataset in the same file: the import's drafts are searched
+  before stable versions.
+- Report the parts of the file that were not imported, such as models in the DataService's own row or
+  errors found while loading a dataset, as warnings on the website and in the UAPI response (200 with
+  ``warnings`` next to ``skipped``).
+- Confirm only the latest upload of a DataService that is not imported yet, and only the new datasets
+  and drafts the confirmation page listed. Reopening the page of an imported file no longer reports an
+  import.
+- Skip a dataset that belongs to another DataService with a longer name (``uapi/1/locations`` when
+  importing into ``uapi``), and a dataset whose code name is still used by a deleted dataset.
+
+
+v 1.28.0 (2026-11-30)
+==================
+
+- Update ``authlib`` to 1.9.10, ``oauthlib`` to 4.0.1, ``joserfc`` to 1.8.0, ``soupsieve`` to 4.1.3 and
+  ``certifi`` to 2026.11.20 to fix the open Dependabot alerts. Raise the Python floor to 3.11.5,
+  because ``soupsieve`` 4 does not support older 3.11 releases.
+
+https://github.com/atviriduomenys/katalogas/issues/2883
+
+- Request ``:changes/-1`` from Spinta without a double slash. Spinta now rejects ``//`` with
+  ``InvalidRequestPath``, so the Saugykla data date task and the "Duomenys atnaujinti saugykloje"
+  column in the dataset report admin got no dates. The admin column also strips the slashes from the
+  download URL path.
+
+https://github.com/atviriduomenys/katalogas/issues/1419
+
+- Add a SPARQL search at ``/sparql/``. An Apache Jena Fuseki service keeps the DCAT-AP metadata of
+  public datasets, and a Celery task replaces the whole graph from the ``edp/dcat-ap.rdf`` output
+  every 10 minutes. The page shows the results as a table and has example queries. A SPARQL client
+  that sends a SPARQL ``Accept`` header gets the raw Fuseki response.
+- Fuseki is not open to the public: only Django sends queries to it. A query stops after 10 seconds,
+  a result larger than 5 MB is refused, and ``SERVICE`` calls to other endpoints are disabled.
+- Limit Fuseki to 2 CPU cores, so a burst of heavy queries cannot take all the CPU on the host.
+- Build Fuseki from ``docker/fuseki`` (the image holds its config) in ``docker-compose.yml`` and in
+  both drone compose files.
+- Run Celery beat inside the celery worker (``-B``) in both drone compose files, so the scheduled
+  tasks, the SPARQL sync among them, also run on devel and branch deployments.
+- Set ``FUSEKI_URL`` (for example ``http://fuseki:3030/katalogas``) to turn the search on.
+
+https://github.com/atviriduomenys/katalogas/issues/2870
+
+- Let a user attach one or more schema files (JSON Schema, XSD, WSDL, OpenAPI) to a distribution
+  (DSA resource) in the distribution form and in the DCAT wizard. The structure page shows the
+  attached schemas in a new "Šaltiniai" section, with a download link for each file. The
+  distribution page shows them too, also for a distribution that has no structure version.
+- Remove one schema at a time with the "Pašalinti schemas" checkboxes in the distribution form.
+- Copy the schema files to the new distribution when a structure version is published. Each version
+  gets its own filer ``File`` row for the same stored file, so a clear of the schemas in a draft does
+  not remove them from a published version. A new DSA import into the same version keeps them,
+  because the import reuses the distribution row. If the import changes the ``source`` or the name
+  of a resource, it makes a new distribution, and the schemas stay on the old one. Attach them to
+  the new distribution again.
+- Store the schema files in the ``data/schemas`` folder.
+- Accept ``.xsd``, ``.wsdl``, ``.yaml`` and ``.yml`` uploads. XSD and WSDL are checked as XML, so a
+  file with an ``<?xml-stylesheet?>`` instruction is rejected.
 
 https://github.com/atviriduomenys/dvms/issues/513
 
@@ -94,6 +210,7 @@ https://github.com/atviriduomenys/katalogas/issues/2799
   locked itself.
 
 https://github.com/atviriduomenys/katalogas/issues/2831
+
 - Remove like button and stats related to it.
 
 https://github.com/atviriduomenys/katalogas/issues/2847
@@ -106,12 +223,6 @@ https://github.com/atviriduomenys/katalogas/issues/2867
 - Add ``VIISP_LOGIN_URL`` to .env.
 - Update ``setings.py`` ``CONTENT_SECURITY_POLICY`` to allow form submissions to VIISP.
 
-https://github.com/atviriduomenys/katalogas/issues/2858
-
-- Remove Dataset and Publisher sections from the landing page.
-- Fix image display issues in the Projects section.
-- Redesign the Requests section on the landing page.
-- Replace images in the Statistics section with real-time graphs.
 
 v 1.27.0 (2026-10-23)
 ==================

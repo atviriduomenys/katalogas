@@ -22,8 +22,8 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.core.paginator import Paginator
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
-from django.db.models import QuerySet, Count, Q, Avg, Sum, Func, F, Value, TextField
-from django.db.models.functions import Coalesce
+from django.db.models import QuerySet, Count, Q, Avg, Sum, Func, F, Value, TextField, CharField
+from django.db.models.functions import Coalesce, NullIf, Cast, TruncDate
 from django.forms import BaseForm
 from django.http import (
     JsonResponse,
@@ -654,14 +654,19 @@ class DatasetDetailView(
             "licences": set([dist.licence for dist in dataset.datasetdistribution_set.filter(licence__isnull=False)]),
         }
 
+        order_date = Coalesce(
+            NullIf("issued", Value("")),
+            Cast(TruncDate("created"), CharField()),
+            output_field=CharField(),
+        )
         if metadata_version and metadata_version.status == VersionStatus.DRAFT:
             extra_context_data["resources"] = dataset.datasetdistribution_set.filter(
                 Q(metadata_version=metadata_version) | Q(metadata_version__isnull=True) | Q(format__extension="UAPI")
-            ).order_by("-period_start")
+            ).order_by(order_date.desc(), "-pk")
         else:
             extra_context_data["resources"] = dataset.datasetdistribution_set.filter(
                 Q(metadata_version=metadata_version) | Q(format__extension="UAPI")
-            ).order_by("-period_start")
+            ).order_by(order_date.desc(), "-pk")
 
         part_of = dataset.part_of.order_by("relation")
         part_of = itertools.groupby(part_of, lambda x: x.relation)

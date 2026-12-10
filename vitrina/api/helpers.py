@@ -170,6 +170,7 @@ def _get_distribution(dataset: Dataset, dist: Distribution):
         "modified": dist.modified,
         "data_last_updated": dist.data_last_updated,
         "is_hvd": dist.is_hvd,
+        "issued": dist.issued,
     }
 
 

@@ -22,6 +22,12 @@ https://github.com/atviriduomenys/katalogas/issues/2876
 - Remove category icon from ``Dataset`` list items.
 - Tidy up ``Dataset`` list and change the order in which properties are displayed.
 
+https://github.com/atviriduomenys/katalogas/issues/2863
+
+- In ``Dataset`` view use ``issued`` as ``Published`` date in ``DatasetDistribution`` table, falling back to ``created``.
+- Sort ``DatasetDistribution`` table items by ``issued``, then ``created``, then ``id``.
+- Fix ``DatasetDistribution`` API views to set file format.
+
 
 v 1.29.0 (2026-11-30)
 ==================

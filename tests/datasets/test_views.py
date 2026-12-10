@@ -68,7 +68,7 @@ from vitrina.projects.factories import ProjectFactory
 from vitrina.requests.factories import RequestObjectFactory, RequestFactory, RequestAssignmentFactory
 from vitrina.requests.models import RequestObject
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
-from vitrina.resources.models import Format
+from vitrina.resources.models import Format, DatasetDistribution
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure.factories import ModelFactory, MetadataFactory, VersionFactory
 from vitrina.structure import VersionStatus
@@ -444,6 +444,25 @@ class TestDatasetDetailView:
         assert 'href="http://example.com"' in response.text
         assert data_service.endpoint_type.title in response.text
         assert endpoint_description_format.title not in response.text
+
+    def test_dataset_distribution_order(self, app: DjangoTestApp):
+        dataset = DatasetFactory()
+        distribution_1 = DatasetDistributionFactory(dataset=dataset, issued="2020-10-15")
+        distribution_2 = DatasetDistributionFactory(dataset=dataset, issued="2020-10-10")
+        distribution_3 = DatasetDistributionFactory(dataset=dataset)
+        distribution_4 = DatasetDistributionFactory(dataset=dataset, issued="2020-10-10")
+        distribution_5 = DatasetDistributionFactory(dataset=dataset)
+        DatasetDistribution.objects.filter(pk=distribution_5.pk).update(created=datetime(2020, 10, 12))
+
+        response = app.get(reverse("dataset-detail", kwargs={"pk": dataset.pk})).follow()
+
+        assert list(response.context["resources"]) == [
+            distribution_3,
+            distribution_1,
+            distribution_5,
+            distribution_4,
+            distribution_2,
+        ]
 
 
 class TestDatasetListView:
@@ -4183,7 +4202,7 @@ def test_dataset_dynamic_resources(app: DjangoTestApp):
         [
             "",
             resource.title,
-            "-",
+            str(resource.file.size),
             "Saugykla API",
             resource.created.strftime("%Y-%m-%d"),
             resource.modified.strftime("%Y-%m-%d"),
@@ -4277,7 +4296,7 @@ def test_dataset_dynamic_resources_multiple_models(app: DjangoTestApp):
         [
             "",
             resource.title,
-            "-",
+            str(resource.file.size),
             "Saugykla API",
             resource.created.strftime("%Y-%m-%d"),
             resource.modified.strftime("%Y-%m-%d"),

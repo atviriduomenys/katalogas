@@ -522,6 +522,7 @@ class DynamicResourceService:
                 "modified": self.uapi_distribution.modified,
                 "data_last_updated": self.uapi_distribution.data_last_updated,
                 "is_hvd": self.uapi_distribution.is_hvd,
+                "issued": self.uapi_distribution.issued,
             }
         return {
             "title": distribution_name,
@@ -546,6 +547,7 @@ class DynamicResourceService:
                     distribution_format.lower(),
                 ],
             ),
+            "issued": self.uapi_distribution.issued,
         }
 
     def _create_csv_distributions(self, models, is_for_rdf_export, no_models=False):

@@ -6,6 +6,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from django import template
 from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
+from django.utils.dateparse import parse_date, parse_datetime
 from django.utils.safestring import mark_safe
 from pyproj import Transformer
 from shapely.ops import transform
@@ -115,4 +116,24 @@ def get_deploy_banner():
 
     if deploy and deploy.start_date <= now <= deploy.end_date:
         return deploy
+    return None
+
+
+@register.filter
+def parse_date_value(value):
+    if not value:
+        return None
+
+    try:
+        parsed_value = parse_date(value)
+        if parsed_value:
+            return parsed_value
+
+        parsed_value = parse_datetime(value)
+        if parsed_value:
+            return parsed_value.date()
+
+    except (ValueError, TypeError):
+        pass
+
     return None

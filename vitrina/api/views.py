@@ -802,7 +802,7 @@ def stats(request: HttpRequest) -> JsonResponse:
     ``scope=public`` counts what an anonymous visitor can reach in this instance.
     ``scope=all`` counts everything registered in it, regardless of access rights;
     an instance holding restricted data would otherwise report zero. It reveals how
-    many non-public datasets exist, so it is available to logged-in users only.
+    many non-public datasets exist, so it is available to staff users only.
 
     The counts never depend on who is asking.
     """
@@ -815,8 +815,8 @@ def stats(request: HttpRequest) -> JsonResponse:
         response["Access-Control-Allow-Origin"] = "*"
         return response
 
-    if scope == "all" and not request.user.is_authenticated:
-        response = JsonResponse({"error": "scope=all requires a logged-in user."}, status=403)
+    if scope == "all" and not request.user.is_staff:
+        response = JsonResponse({"error": "scope=all is available to staff users only."}, status=403)
         response["Access-Control-Allow-Origin"] = "*"
         return response
 
@@ -846,7 +846,7 @@ def stats(request: HttpRequest) -> JsonResponse:
     # The landing page is served from another host, and the payload is aggregate
     # counts only, so it is exposed to any origin.
     response["Access-Control-Allow-Origin"] = "*"
-    # scope=all is for logged-in users only, and NoCacheMiddleware marks their responses no-store.
+    # scope=all is for staff only, and NoCacheMiddleware marks logged-in responses no-store.
     if scope == "public":
         response["Cache-Control"] = "public, max-age=300"
     return response

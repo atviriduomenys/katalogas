@@ -58,14 +58,17 @@ def test_stats_public_scope(app: DjangoTestApp):
 
 @pytest.mark.django_db
 def test_stats_all_scope(app: DjangoTestApp):
-    app.set_user(UserFactory())
+    app.set_user(UserFactory(is_staff=True))
     before = _counts(app, "all")
     _create_stats_data()
     assert _added(before, _counts(app, "all")) == {"organizations": 2, "datasets": 4, "projects": 2}
 
 
 @pytest.mark.django_db
-def test_stats_all_scope_requires_login(app: DjangoTestApp):
+@pytest.mark.parametrize("is_logged_in", [False, True])
+def test_stats_all_scope_requires_staff(app: DjangoTestApp, is_logged_in: bool):
+    if is_logged_in:
+        app.set_user(UserFactory())
     res = app.get(reverse("api-stats"), {"scope": "all"}, expect_errors=True)
     assert res.status_code == 403
     assert res.headers["Access-Control-Allow-Origin"] == "*"
@@ -82,10 +85,10 @@ def test_stats_public_ignores_requesting_user(app: DjangoTestApp):
 @pytest.mark.django_db
 def test_stats_all_ignores_requesting_user(app: DjangoTestApp):
     _create_stats_data()
-    app.set_user(UserFactory())
-    regular = _counts(app, "all")
+    app.set_user(UserFactory(is_staff=True))
+    staff = _counts(app, "all")
     app.set_user(UserFactory(is_staff=True, is_superuser=True))
-    assert _counts(app, "all") == regular
+    assert _counts(app, "all") == staff
 
 
 @pytest.mark.django_db
@@ -99,7 +102,7 @@ def test_stats_public_scope_is_publicly_cached(app: DjangoTestApp, settings):
 
 @pytest.mark.django_db
 def test_stats_all_scope_is_not_cached(app: DjangoTestApp):
-    app.set_user(UserFactory())
+    app.set_user(UserFactory(is_staff=True))
     res = app.get(reverse("api-stats"), {"scope": "all"})
     assert "no-store" in res.headers["Cache-Control"]
     assert "public" not in res.headers["Cache-Control"]

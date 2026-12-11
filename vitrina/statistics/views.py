@@ -1,6 +1,7 @@
 from datetime import datetime
 
 import pandas as pd
+from django.conf import settings
 from django.core.cache import cache
 from django.http import JsonResponse
 from django.views.generic import ListView
@@ -16,7 +17,6 @@ from vitrina.datasets.services import (
 )
 from vitrina.helpers import get_stats_filter_options_based_on_model
 from vitrina.search.queries import apply_selected_facets
-from vitrina.settings import STATS_CACHE_TIME
 from vitrina.statistics.helpers import get_start_date_based_on_frequency
 from vitrina.statistics.models import StatRoute
 
@@ -54,7 +54,10 @@ class StatsMixin:
         params = self.request.GET.copy()
         params.pop("format", None)
 
-        key = f"stats_chart_data:{self.request.path}"
+        user_id = self.request.user.pk if self.request.user.is_authenticated else "anonymous"
+
+        key = f"stats_chart_data:{user_id}:{self.request.path}"
+
         if params:
             key += f"?{params.urlencode()}"
 
@@ -75,7 +78,7 @@ class StatsMixin:
         context["parent_links"] = self.get_parent_links()
 
         if is_json:
-            cache.set(cache_key, context["time_chart_data"], timeout=STATS_CACHE_TIME)
+            cache.set(cache_key, context["time_chart_data"], timeout=settings.STATS_CACHE_TIME)
 
         return context
 

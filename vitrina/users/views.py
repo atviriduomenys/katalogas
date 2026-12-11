@@ -2,6 +2,7 @@ import secrets
 from datetime import datetime
 
 from allauth.account.views import ConfirmEmailView as BaseConfirmEmailView
+from django.conf import settings
 from django.contrib.sites.models import Site
 from django.core.cache import cache
 from django.http import JsonResponse
@@ -28,12 +29,10 @@ from allauth.account.models import (
     EmailConfirmationHMAC,
 )
 
-from vitrina import settings
 from vitrina.helpers import email
 from vitrina.messages.models import Subscription, NewsletterSubscriber
 from vitrina.orgs.models import Representative
 from vitrina.orgs.services import has_perm, Action
-from vitrina.settings import STATS_CACHE_TIME
 from vitrina.tasks.services import get_active_tasks
 from vitrina.users.forms import (
     LoginForm,
@@ -476,7 +475,7 @@ class UserStatsView(TemplateView):
 
             if data is None:
                 data = self.get_data()
-                cache.set(cache_key, data, timeout=STATS_CACHE_TIME)
+                cache.set(cache_key, data, timeout=settings.STATS_CACHE_TIME)
 
             context["data"] = data
         else:

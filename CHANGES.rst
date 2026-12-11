@@ -24,10 +24,10 @@ https://github.com/atviriduomenys/katalogas/issues/2876
 
 https://github.com/atviriduomenys/katalogas/issues/2858
 
-- Remove Dataset and Publisher sections from the landing page.
-- Fix image display issues in the Projects section.
-- Redesign the Requests section on the landing page.
-- Replace images in the Statistics section with real-time graphs.
+- Remove ``Dataset`` and ``Publisher`` sections from the landing page.
+- Fix image display issues in the ``Projects`` section.
+- Redesign the ``Requests`` section on the landing page.
+- Replace images in the ``Statistics`` section with real-time graphs.
 
 
 v 1.29.0 (2026-11-30)

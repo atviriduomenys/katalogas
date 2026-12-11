@@ -23,9 +23,9 @@ from reversion.models import Version, Revision
 from vitrina.classifiers.models import Category
 from vitrina.datasets.models import Dataset
 from vitrina.projects.services import get_projects
-from vitrina.requests.models import Request
 from vitrina.orgs.models import Organization, Representative
 from vitrina.statistics.models import StatRoute
+from vitrina.statistics.services import get_chart_data_for_route
 from vitrina.users.models import User
 from vitrina.orgs.services import has_perm, Action
 from vitrina.utils import RevisionComment
@@ -50,10 +50,19 @@ def home(request):
         representative__role__in=Representative.COORDINATOR_ROLES + Representative.MANAGER_ROLES
     ).count()
 
+    stat_chart_data = []
     stat_routes = StatRoute.objects.filter(featured=True).order_by("order")
     for stat_route in stat_routes:
         parsed_url = urlparse(stat_route.url)
         stat_route.url = urlunparse(("", "", parsed_url.path, parsed_url.params, parsed_url.query, ""))
+        chart_data = get_chart_data_for_route(request, stat_route.url)
+
+        stat_chart_data.append(
+            {
+                "canvas_id": f"chart-{stat_route.pk}",
+                "data": chart_data,
+            }
+        )
 
     return render(
         request,
@@ -69,9 +78,9 @@ def home(request):
             },
             "categories": (Category.objects.filter(featured=True).order_by("title")),
             "thematic_categories": (Category.objects.filter(thematic=True).order_by("title")),
-            "requests": Request.public.prefetch_related("organizations").order_by("-created")[:cards_limit],
             "projects": get_projects(request.user, limit=cards_limit, require_images=True),
             "stat_routes": stat_routes,
+            "stat_chart_data": stat_chart_data,
         },
     )
 

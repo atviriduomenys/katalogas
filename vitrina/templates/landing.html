@@ -75,13 +75,12 @@
     {% include "component/hero.html" %}
     {% include "component/categories.html" %}
     {% include "component/thematic_categories.html" %}
-    {% include "landing/datasets.html" %}
-    {% include "landing/requests.html" %}
     {% include "landing/projects.html" %}
-    {% include "landing/orgs.html" %}
+    {% include "landing/requests.html" %}
     {% include "landing/stats.html" %}
 {% endblock %}
 {% block scripts %}
+    {{ stat_chart_data|json_script:"stat-chart-data" }}
     <script type="text/javascript" nonce="{{ request.csp_nonce }}">
         document.addEventListener("DOMContentLoaded", function (event) {
             var suggestions = {};
@@ -165,6 +164,28 @@
             }
 
             autocomplete(document.getElementById("search-input"), suggestions)
+
+            var chartData = JSON.parse(document.getElementById("stat-chart-data").textContent);
+
+            chartData.forEach(function (chart) {
+                var canvas = document.getElementById(chart.canvas_id);
+                if (!canvas) return;
+
+                new Chart(canvas.getContext("2d"), {
+                    type: "line",
+                    data: chart.data,
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: true,
+                        scales: {
+                            y: {
+                                stacked: true
+                            }
+                        }
+                    }
+                });
+            });
         })
     </script>
 {% endblock %}
+

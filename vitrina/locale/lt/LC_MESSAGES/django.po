@@ -7140,3 +7140,20 @@ msgstr ""
 #: vitrina/datasets/templates/vitrina/datasets/list.html
 msgid "Mažiau"
 msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Neradote reikiamų duomenų?"
+msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Pateikite prašymą atverti duomenis - institucija gaus pranešimą ir turės atsakyti."
+msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Peržiūrėti prašymus"
+msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Pateikti prašymą"
+msgstr ""
+

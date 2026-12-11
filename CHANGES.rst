@@ -22,6 +22,13 @@ https://github.com/atviriduomenys/katalogas/issues/2876
 - Remove category icon from ``Dataset`` list items.
 - Tidy up ``Dataset`` list and change the order in which properties are displayed.
 
+https://github.com/atviriduomenys/katalogas/issues/2858
+
+- Remove ``Dataset`` and ``Publisher`` sections from the landing page.
+- Fix image display issues in the ``Projects`` section.
+- Redesign the ``Requests`` section on the landing page.
+- Replace images in the ``Statistics`` section with real-time graphs.
+
 
 v 1.29.0 (2026-11-30)
 ==================

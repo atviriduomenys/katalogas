@@ -37,9 +37,7 @@ from django.template.defaultfilters import date as _date
 from django.urls import reverse, reverse_lazy, resolve
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from django.utils.decorators import method_decorator
 from django.views import View
-from django.views.decorators.cache import never_cache
 from django.views.generic import DetailView, ListView, TemplateView
 from django.views.generic.edit import CreateView, UpdateView, DeleteView
 from vitrina.search.models import DatasetSearchFacet
@@ -3862,7 +3860,6 @@ class UpdateDatasetPublisherFilters(DatasetFilterItemsView):
             return context
 
 
-@method_decorator(never_cache, name="dispatch")
 class DatasetRepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
     template_name = "vitrina/orgs/api_key.html"
 

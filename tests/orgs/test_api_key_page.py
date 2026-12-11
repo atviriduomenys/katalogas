@@ -13,6 +13,11 @@ from vitrina.orgs.services import hash_api_key
 from vitrina.users.factories import UserFactory
 
 
+@pytest.fixture(autouse=True)
+def https(app: DjangoTestApp) -> None:
+    app.extra_environ["wsgi.url_scheme"] = "https"
+
+
 def assert_key_shown_once(app: DjangoTestApp, response, key_url: str, members_url: str) -> None:
     assert response.status_code == 302
     assert response.location.endswith(key_url)

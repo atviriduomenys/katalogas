@@ -19,8 +19,6 @@ from django.forms import BaseForm
 from django.http import HttpResponseRedirect, JsonResponse, HttpResponseBase
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils.decorators import method_decorator
-from django.views.decorators.cache import never_cache
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import (
     ListView,
@@ -3008,7 +3006,6 @@ class ConfirmOrganizationMergeView(PermissionRequiredMixin, TemplateView):
                 request_assignment.save()
 
 
-@method_decorator(never_cache, name="dispatch")
 class RepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
     template_name = "vitrina/orgs/api_key.html"
 

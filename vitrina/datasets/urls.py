@@ -361,7 +361,7 @@ urlpatterns = [
         name="dataset-plans-history",
     ),
     path(
-        "datasets/<int:pk>/members/<int:rep_id>/api/<key>",
+        "datasets/<int:pk>/members/<int:rep_id>/api/",
         DatasetRepresentativeApiKeyView.as_view(),
         name="dataset-representative-api-key",
     ),

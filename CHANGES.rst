@@ -4,6 +4,9 @@ Changes
 v 1.30.0 (current)
 ==================
 
+- Remove the API key from the representative API key page URL. The key now passes through the session
+  and shows only one time.
+
 https://github.com/atviriduomenys/katalogas/issues/2840
 
 - Metadata catalog can be created only by administrator.

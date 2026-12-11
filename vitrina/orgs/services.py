@@ -1,4 +1,5 @@
 import functools
+import secrets
 import inspect
 import operator
 from enum import Enum
@@ -8,6 +9,7 @@ from django.contrib.admin.options import get_content_type_for_model
 from django.contrib.auth.hashers import PBKDF2PasswordHasher
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
+from django.http import HttpRequest
 
 from vitrina import settings
 from vitrina.api_example.models import ApiExample
@@ -735,6 +737,22 @@ def hash_api_key(api_key: str) -> str:
     salt = settings.HASHER_SALT
     # Keys are looked up by exact hash; Django's default iterations change between releases.
     return hasher.encode(api_key, salt, iterations=600_000)
+
+
+def issue_api_key(request: HttpRequest, representative: Representative) -> None:
+    raw_api_key = secrets.token_urlsafe()
+    api_key = representative.apikey_set.first()
+    if api_key is None:
+        representative.apikey_set.create(api_key=hash_api_key(raw_api_key), enabled=True)
+    else:
+        api_key.api_key = hash_api_key(raw_api_key)
+        api_key.enabled = True
+        api_key.save()
+    request.session[f"api-key-{representative.pk}"] = raw_api_key
+
+
+def pop_issued_api_key(request: HttpRequest, representative: Representative) -> str | None:
+    return request.session.pop(f"api-key-{representative.pk}", None)
 
 
 def create_subscription(user, organization):

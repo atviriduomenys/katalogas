@@ -22,6 +22,12 @@ https://github.com/atviriduomenys/katalogas/issues/2876
 - Remove category icon from ``Dataset`` list items.
 - Tidy up ``Dataset`` list and change the order in which properties are displayed.
 
+https://github.com/atviriduomenys/katalogas/pull/2798
+
+- Add ``/public/api/1/stats`` endpoint with organization, dataset and use case counts for the
+  landing page. ``scope=public`` (default) counts what an anonymous visitor can see,
+  ``scope=all`` counts everything and is available to staff users only.
+
 
 v 1.29.0 (2026-11-30)
 ==================

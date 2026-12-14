@@ -1733,10 +1733,15 @@ class Dataset(Resource):
         }
         return json.dumps(json_ld, ensure_ascii=False).translate(_JSON_SCRIPT_ESCAPES)
 
+    def get_uapi_distribution(self):
+        if "datasetdistribution_set" in getattr(self, "_prefetched_objects_cache", {}):
+            return next(
+                (d for d in self.datasetdistribution_set.all() if d.format and d.format.extension == "UAPI"), None
+            )
+        return self.datasetdistribution_set.filter(format__extension="UAPI").first()
+
     def is_part_of_dataservice(self):
-        if self.datasetdistribution_set.filter(format__extension="UAPI").exists():
-            return True
-        return False
+        return self.get_uapi_distribution() is not None
 
     def update_applicable_legislation(self, urls: list[str]) -> None:
         legislations: list[ApplicableLegislation] = []

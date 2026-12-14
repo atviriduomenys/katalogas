@@ -1,3 +1,5 @@
+import logging
+
 from django.conf import settings
 from django.core.handlers.wsgi import WSGIRequest
 from django.http import HttpResponse, HttpResponseBase, Http404
@@ -34,9 +36,34 @@ import bcrypt
 
 ACCEPTED_PROXY_TYPES = ["generic", "legal"]
 
+logger = logging.getLogger(__name__)
+
 
 def _viisp_api_error(request, error_data=None):
     return render(request, "allauth/socialaccount/api_error.html", error_data or {})
+
+
+def _email_domain(address: str | None) -> str:
+    return (address or "").rpartition("@")[2]
+
+
+def _redirect_to_change_email(
+    reason: str,
+    user_data: dict[str, str] | None = None,
+    portal_email: str | None = None,
+) -> HttpResponse:
+    user_data = user_data or {}
+    logger.warning(
+        "VIISP login redirected to change-email: reason=%s proxy_type=%r has_company_code=%s "
+        "viisp_fields=%s viisp_email_domain=%r portal_email_domain=%r",
+        reason,
+        user_data.get("proxy_type"),
+        bool(user_data.get("lt_company_code")),
+        sorted(user_data),
+        _email_domain(user_data.get("email")),
+        _email_domain(portal_email),
+    )
+    return redirect(f"{reverse('change-email')}?reason={reason}")
 
 
 def _set_company_code(target_user, user_data):
@@ -105,12 +132,12 @@ class VIISPCompleteLoginView(View):
             except (InvalidToken, ValueError):
                 return _viisp_api_error(request)
             if email.lower() != (user_data.get("email") or "").lower():
-                return redirect("change-email")
+                return _redirect_to_change_email("mismatch", user_data, portal_email=email)
             else:
                 user_data["email"] = email
 
         if not user_data.get("email"):
-            return redirect("change-email")
+            return _redirect_to_change_email("missing", user_data)
 
         if not user_data.get("personal_code"):
             return _viisp_api_error(request)
@@ -237,6 +264,11 @@ def _confirm_viisp_email(
 class ChangeEmailView(TemplateView):
     template_name = "vitrina/viisp/change_email.html"
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["reason"] = self.request.GET.get("reason", "mismatch")
+        return context
+
 
 class LoginFirstView(TemplateView):
     template_name = "vitrina/viisp/login_first.html"
@@ -263,9 +295,9 @@ class VIISPAccountMergeView(View):
             try:
                 merge_data_dict = s.loads(token)
             except BadData:
-                return redirect("change-email")
+                return _redirect_to_change_email("invalid-link")
             if not isinstance(merge_data_dict, dict):
-                return redirect("change-email")
+                return _redirect_to_change_email("invalid-link")
             provider = VIISPProvider(request)
             login = provider.sociallogin_from_response(request, merge_data_dict)
             user = User.objects.filter(email=merge_data_dict.get("email")).first()

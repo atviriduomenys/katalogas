@@ -45,14 +45,16 @@
             </a>
         {% endif %}
         {% if selected_version %}
-            <a class="button mb-5 ml-2 is-primary {% if is_disabled %}is-disabled{% endif %}"
-                {% if is_disabled %}
-                    aria-disabled="true"
-                {% else %}
-                    href="{% url 'dataset-structure-import' view.kwargs.pk selected_version.pk %}"
-                {% endif %}>
-                {% translate "Importuoti" %}
-            </a>
+            {% if dataset.subclass.name != "service" or request.user.is_staff %}
+                <a class="button mb-5 ml-2 is-primary {% if is_disabled %}is-disabled{% endif %}"
+                    {% if is_disabled %}
+                        aria-disabled="true"
+                    {% else %}
+                        href="{% url 'dataset-structure-import' view.kwargs.pk selected_version.pk %}"
+                    {% endif %}>
+                    {% translate "Importuoti" %}
+                </a>
+            {% endif %}
             <a class="button mb-5 ml-2 is-primary {% if is_disabled %}is-disabled{% endif %}"
                 {% if is_disabled %}
                     aria-disabled="true"
@@ -72,9 +74,11 @@
                 </a>
             {% endif %}
         {% else %}
-            <a class="button is-primary mb-5 ml-2" href="{% url 'dataset-structure-import-no-version' view.kwargs.pk %}">
-                {% translate "Importuoti" %}
-            </a>
+            {% if dataset.subclass.name != "service" or request.user.is_staff %}
+                <a class="button is-primary mb-5 ml-2" href="{% url 'dataset-structure-import-no-version' view.kwargs.pk %}">
+                    {% translate "Importuoti" %}
+                </a>
+            {% endif %}
             <a class="button is-primary mb-5 ml-2" href="{% url 'model-create-no-version' dataset.pk %}">
                 {% translate "Naujas modelis" %}
             </a>
@@ -89,6 +93,18 @@
         <a href="{% url 'dataset-structure-uml-view' dataset.pk selected_version.pk %}" class="button is-primary mb-5 ml-2">
             {% translate "UML Diagrama" %}
         </a>
+    {% endif %}
+
+    {% if schema_distributions %}
+    <div class="mb-5" id="distribution-schemas">
+        <h4 class="custom-title is-size-4-mobile">{% translate "Šaltiniai" %}</h4>
+        {% for distribution in schema_distributions %}
+            <div class="mb-3">
+                <a href="{{ distribution.get_absolute_url }}">{{ distribution.display_title }}</a>
+                {% include "vitrina/resources/_schema_files.html" with distribution=distribution %}
+            </div>
+        {% endfor %}
+    </div>
     {% endif %}
 
     {% if models %}

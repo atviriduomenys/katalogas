@@ -542,17 +542,10 @@ msgstr ""
 msgid "SPARQL paieška"
 msgstr ""
 
-msgid "SPARQL Punktas"
-msgstr ""
-
 msgid ""
 "SPARQL (SPARQL protokolo ir RDF užklausos kalbos santrumpa) tai duomenų "
 "bazių semantinė užklausų kalba, galinti nuskaityti ir valdyti duomenis, "
 "saugomus „Resource Description Framework“ (RDF) formatu."
-msgstr ""
-
-msgid ""
-"Naudodamiesi šia forma, galite sukonfigūruoti savo užklausas SPARQL kalba."
 msgstr ""
 
 msgid "SPARQL paieškos laukas"
@@ -7074,6 +7067,18 @@ msgstr ""
 msgid "Jūsų paskyra yra neaktyvi."
 msgstr ""
 
+msgid "Viisp autentifikacija pavyko, tačiau viisp platforma neperdavė el. pašto adreso."
+msgstr ""
+
+msgid "Įrašykite el. paštą savo viisp profilyje. Jei jungiatės kaip juridinio asmens atstovas, el. paštą įrašykite to juridinio asmens profilyje."
+msgstr ""
+
+msgid "Patvirtinimo nuoroda neteisinga arba nebegalioja."
+msgstr ""
+
+msgid "Prisijunkite per viisp dar kartą. Gausite naują patvirtinimo laišką."
+msgstr ""
+
 msgid ""
 "Viisp autentifikacija pavyko, tačiau nesutampa el.paštas iš viisp platformos."
 msgstr ""
@@ -7112,3 +7117,38 @@ msgstr[2] ""
 "Šis slaptažodis yra per trumpas. Jį turi sudaryti bent %d simbolių."
 msgstr[3] ""
 "Šis slaptažodis yra per trumpas. Jį turi sudaryti bent %d simbolių."
+
+#: vitrina/dcat/forms/distribution_forms.py
+#: vitrina/resources/forms.py
+#: vitrina/resources/models.py
+msgid "Schemos failas"
+msgstr ""
+
+#: vitrina/dcat/forms/distribution_forms.py
+#: vitrina/resources/forms.py
+msgid "Formato, kuriuo teikiami duomenys, schema (JSON Schema, XSD, WSDL, OpenAPI), jei duomenys teikiami ne pagal UDTS specifikaciją."
+msgstr ""
+
+#: vitrina/structure/templates/vitrina/structure/dataset_structure.html
+msgid "Šaltiniai"
+msgstr ""
+
+#: vitrina/resources/forms.py
+msgid "Pašalinti schemas"
+msgstr ""
+
+#: vitrina/datasets/forms.py
+msgid "Rodyti pasirinktus poreikius"
+msgstr ""
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Didelės vertės"
+msgstr ""
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Daugiau"
+msgstr ""
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Mažiau"
+msgstr ""

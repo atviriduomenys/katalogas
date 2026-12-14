@@ -1,6 +1,5 @@
 import csv
 import itertools
-import secrets
 import json
 import logging
 import uuid
@@ -13,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
-from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
@@ -44,7 +42,6 @@ from django.views.generic import DetailView, ListView, TemplateView
 from django.views.generic.edit import CreateView, UpdateView, DeleteView
 from vitrina.search.models import DatasetSearchFacet
 from vitrina.search.views import FacetedListView
-from itsdangerous import URLSafeSerializer
 from parler.utils.context import switch_language
 from parler.utils.i18n import get_language
 from parler.views import (
@@ -64,7 +61,6 @@ from vitrina.datasets.view_helpers import (
 from vitrina.datasets.view_helpers import save_dataset_creator
 from vitrina.structure.models import Version as _Version
 from vitrina.api.helpers import render_rdf_response
-from vitrina.api.models import ApiKey
 from vitrina.comments.models import Comment
 from vitrina.datasets.forms import (
     DatasetStructureImportForm,
@@ -151,7 +147,13 @@ from vitrina.helpers import (
 )
 from vitrina.orgs.helpers import is_org_dataset_list
 from vitrina.orgs.models import Organization, Representative
-from vitrina.orgs.services import has_perm, Action, hash_api_key, remove_representative_subscription
+from vitrina.orgs.services import (
+    has_perm,
+    Action,
+    issue_api_key,
+    pop_issued_api_key,
+    remove_representative_subscription,
+)
 from vitrina.plans.models import Plan, PlanDataset
 from vitrina.projects.models import Project
 from vitrina.requests.models import RequestObject, RequestAssignment, Request
@@ -161,6 +163,7 @@ from vitrina.statistics.helpers import get_start_date_based_on_frequency
 from vitrina.statistics.models import DatasetStats, ModelDownloadStats
 from vitrina.statistics.views import StatsMixin
 from vitrina.structure.models import Metadata, Property, Model
+from vitrina.structure.dataservice_import import DataServiceImport, import_dataservice_structure
 from vitrina.structure.services import (
     create_structure_objects,
     get_model_name,
@@ -205,6 +208,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
         "metadata",
         "model_set",
         "datasetdistribution_set__format",
+        "subclass__translations",
     )
     paginate_by = 20
 
@@ -899,6 +903,12 @@ class DatasetCreateView(
         return self.kwargs.get("parent_id")
 
     def has_permission(self):
+        subclass = get_object_or_404(DCATResourceSubclass, pk=self.kwargs.get("subclass_uuid"))
+        if subclass.name == DCATResourceSubclass.CATALOG and not (
+            self.request.user.is_superuser or self.request.user.is_staff
+        ):
+            return False
+
         next_url = self.request.GET.get("next")
         if next_url:
             match = resolve(next_url)
@@ -1519,6 +1529,9 @@ class DatasetStructureImportView(
 
     def has_permission(self):
         subclass = self.dataset.subclass
+        # Imports into a DataService are open only to staff users for now.
+        if subclass.name == DCATResourceSubclass.SERVICE and not self.request.user.is_staff:
+            return False
         return has_perm(
             self.request.user,
             Action.INFORMATION_SYSTEM_UPDATE if subclass.is_information_system else Action.CREATE,
@@ -1550,6 +1563,8 @@ class DatasetStructureImportView(
         self.object = form.save(commit=False)
         self.object.dataset = self.dataset
         self.object.save()
+        if self.dataset.subclass.name == DCATResourceSubclass.SERVICE:
+            return self.import_into_dataservice()
         self.object.dataset.current_structure = self.object
         self.object.dataset.save()
         if self.metadata_version and not self.metadata_version.is_draft():
@@ -1559,6 +1574,14 @@ class DatasetStructureImportView(
         self.metadata_version = create_structure_objects(self.object, self.metadata_version)
         self.object.dataset.save()
         return HttpResponseRedirect(self.get_success_url())
+
+    def import_into_dataservice(self) -> HttpResponse:
+        # A DataService has no structure of its own: the file is imported into its datasets.
+        result = import_dataservice_structure(self.object, user=self.request.user, request=self.request)
+        if result.confirmable:
+            return redirect("dataservice-structure-import-confirm", pk=self.dataset.pk, structure_id=self.object.pk)
+        show_dataservice_import_result(self.request, result)
+        return redirect("dataset-structure-no-version", pk=self.dataset.pk)
 
     def get_plan_object(self):
         return self.dataset
@@ -1590,6 +1613,94 @@ class DatasetStructureImportView(
                     "pk": self.dataset.pk,
                 },
             )
+
+
+def show_dataservice_import_result(request: HttpRequest, result: DataServiceImport) -> None:
+    for error in result.errors:
+        messages.error(request, error)
+    if not result.errors:
+        messages.success(request, _("Duomenų struktūra importuota."))
+    for skipped in result.skipped:
+        messages.info(
+            request,
+            _("Duomenų rinkinys „%(name)s“ praleistas: %(reason)s") % {"name": skipped.name, "reason": skipped.reason},
+        )
+    for warning in result.warnings:
+        messages.warning(request, warning)
+
+
+class DataServiceStructureImportConfirmView(LoginRequiredMixin, PermissionRequiredMixin, TemplateView):
+    """Lists the new datasets and the drafts a DataService import would replace, and imports on confirmation."""
+
+    template_name = "vitrina/datasets/dataservice_structure_import_confirm.html"
+
+    def dispatch(self, request, *args, **kwargs):
+        self.dataset = get_object_or_404(Dataset, pk=kwargs["pk"], subclass__name=DCATResourceSubclass.SERVICE)
+        self.structure = get_object_or_404(DatasetStructure, pk=kwargs["structure_id"], dataset=self.dataset)
+        return super().dispatch(request, *args, **kwargs)
+
+    def has_permission(self):
+        # Imports into a DataService are open only to staff users for now.
+        return self.request.user.is_staff and has_perm(self.request.user, Action.CREATE, DatasetStructure, self.dataset)
+
+    def get(self, request, *args, **kwargs):
+        if response := self.refuse_outdated_upload():
+            return response
+        self.result = import_dataservice_structure(self.structure, user=request.user, request=request, check_only=True)
+        if not self.result.confirmable:
+            return self.nothing_to_confirm()
+        return super().get(request, *args, **kwargs)
+
+    def post(self, request, *args, **kwargs):
+        if response := self.refuse_outdated_upload():
+            return response
+        check = import_dataservice_structure(self.structure, user=request.user, request=request, check_only=True)
+        if not check.confirmable:
+            return self.nothing_to_confirm(check)
+        # Import only what the page listed: the datasets may have changed since it was shown.
+        if sorted(check.new) != sorted(request.POST.getlist("new")) or sorted(check.drafts) != sorted(
+            request.POST.getlist("drafts")
+        ):
+            messages.warning(
+                request,
+                _("Duomenų rinkiniai pasikeitė nuo patvirtinimo puslapio atidarymo. Patikrinkite juos dar kartą."),
+            )
+            return redirect(request.path)
+        result = import_dataservice_structure(
+            self.structure, user=request.user, request=request, create_missing=True, replace_drafts=True
+        )
+        show_dataservice_import_result(request, result)
+        return redirect("dataset-structure-no-version", pk=self.dataset.pk)
+
+    def refuse_outdated_upload(self) -> HttpResponse | None:
+        """Only the latest upload of the DataService that is not imported yet may be confirmed."""
+        if self.dataset.current_structure_id == self.structure.pk:
+            messages.info(self.request, _("Šis failas jau importuotas."))
+        elif DatasetStructure.objects.filter(dataset=self.dataset).latest("pk") != self.structure:
+            messages.warning(
+                self.request, _("Po šio failo buvo įkeltas naujesnis, todėl šio failo importo patvirtinti negalima.")
+            )
+        else:
+            return None
+        return redirect("dataset-structure-no-version", pk=self.dataset.pk)
+
+    def nothing_to_confirm(self, result: DataServiceImport | None = None) -> HttpResponse:
+        result = result or self.result
+        if result.errors:
+            show_dataservice_import_result(self.request, result)
+        else:
+            messages.info(
+                self.request, _("Šiam failui patvirtinimo nebereikia. Įkelkite jį dar kartą, kad jis būtų importuotas.")
+            )
+        return redirect("dataset-structure-no-version", pk=self.dataset.pk)
+
+    def get_context_data(self, **kwargs):
+        return {
+            **super().get_context_data(**kwargs),
+            "current_title": _("Struktūros importo patvirtinimas"),
+            "result": self.result,
+            "cancel_url": reverse("dataset-structure-no-version", kwargs={"pk": self.dataset.pk}),
+        }
 
 
 class DatasetMembersView(
@@ -1713,17 +1824,14 @@ class CreateMemberView(
         service = DatasetRepresentativeService(self.dataset, self.request)
 
         try:
-            self.object, api_key_token = service.create_from_form(form)
+            self.object = service.create_from_form(form)
         except RepresentativeCreationError as e:
             form.add_error(e.field, e.message)
             return self.form_invalid(form)
 
-        if api_key_token:
+        if self.object.has_api_access:
             return HttpResponseRedirect(
-                reverse(
-                    "dataset-representative-api-key",
-                    args=[self.dataset.pk, self.object.pk, api_key_token],
-                )
+                reverse("dataset-representative-api-key", args=[self.dataset.pk, self.object.pk])
             )
 
         return HttpResponseRedirect(self.get_success_url())
@@ -1851,35 +1959,10 @@ class UpdateMemberView(
         )
 
         if self.object.has_api_access:
-            if not self.object.apikey_set.exists():
-                api_key = secrets.token_urlsafe()
-                ApiKey.objects.create(
-                    api_key=hash_api_key(api_key),
-                    enabled=True,
-                    representative=self.object,
-                )
-                serializer = URLSafeSerializer(settings.SECRET_KEY)
-                api_key = serializer.dumps({"api_key": api_key})
+            if not self.object.apikey_set.exists() or form.cleaned_data.get("regenerate_api_key"):
+                issue_api_key(self.request, self.object)
                 return HttpResponseRedirect(
-                    reverse(
-                        "dataset-representative-api-key",
-                        args=[self.dataset.pk, self.object.pk, api_key],
-                    )
-                )
-            elif form.cleaned_data.get("regenerate_api_key"):
-                api_key = secrets.token_urlsafe()
-                api_key_obj = self.object.apikey_set.first()
-                api_key_obj.api_key = hash_api_key(api_key)
-                api_key_obj.enabled = True
-                api_key_obj.save()
-
-                serializer = URLSafeSerializer(settings.SECRET_KEY)
-                api_key = serializer.dumps({"api_key": api_key})
-                return HttpResponseRedirect(
-                    reverse(
-                        "dataset-representative-api-key",
-                        args=[self.dataset.pk, self.object.pk, api_key],
-                    )
+                    reverse("dataset-representative-api-key", args=[self.dataset.pk, self.object.pk])
                 )
         else:
             self.object.apikey_set.all().delete()
@@ -2048,7 +2131,7 @@ class AddRequestView(
 ):
     model = Dataset
     form_class = AddRequestForm
-    template_name = "base_form.html"
+    template_name = "vitrina/datasets/request_add.html"
 
     def dispatch(self, request, *args, **kwargs):
         self.dataset = get_object_or_404(Dataset, pk=self.kwargs.get("pk"))
@@ -3780,7 +3863,7 @@ class UpdateDatasetPublisherFilters(DatasetFilterItemsView):
 class DatasetRepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
     template_name = "vitrina/orgs/api_key.html"
 
-    dataset: Organization
+    dataset: Dataset
     representative: Representative
 
     def dispatch(self, request, *args, **kwargs):
@@ -3796,12 +3879,15 @@ class DatasetRepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
             self.dataset,
         )
 
+    def get(self, request, *args, **kwargs):
+        self.api_key = pop_issued_api_key(request, self.representative)
+        if self.api_key is None:
+            return redirect("dataset-members", pk=self.dataset.pk)
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        serializer = URLSafeSerializer(settings.SECRET_KEY)
-        api_key = kwargs.get("key")
-        data = serializer.loads(api_key)
-        context["api_key"] = data.get("api_key")
+        context["api_key"] = self.api_key
         context["url"] = reverse("dataset-members", args=[self.dataset.pk])
         context["parent_links"] = {
             reverse("home"): _("Pradžia"),
@@ -3885,6 +3971,12 @@ class DatasetChildResourceCreateView(DatasetCreateView):
         return self.parent_dataset.organization_id
 
     def has_permission(self):
+        subclass = get_object_or_404(DCATResourceSubclass, pk=self.kwargs.get("subclass_uuid"))
+        if subclass.name == DCATResourceSubclass.CATALOG and not (
+            self.request.user.is_superuser or self.request.user.is_staff
+        ):
+            return False
+
         subclass = self.parent_dataset.subclass
         action = Action.INFORMATION_SYSTEM_UPDATE if subclass.is_information_system else Action.CREATE
         return has_perm(self.request.user, action, Dataset, self.parent_dataset)

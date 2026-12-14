@@ -1194,12 +1194,6 @@ class Dataset(Resource):
     def published_created_sort(self):
         return self.published or self.created
 
-    def get_icon(self, root_icons: list[tuple[str, str]] | None = None):
-        if root_icons is None:
-            root_icons = Category.root_icons()
-        paths = {category.root_path() for category in self.category.all()}
-        return next((icon for path, icon in root_icons if path in paths), None)
-
     def _get_first_metadata(self) -> Metadata | None:
         prefetched = getattr(self, "_prefetched_objects_cache", {})
         if "metadata" in prefetched:
@@ -1739,10 +1733,15 @@ class Dataset(Resource):
         }
         return json.dumps(json_ld, ensure_ascii=False).translate(_JSON_SCRIPT_ESCAPES)
 
+    def get_uapi_distribution(self):
+        if "datasetdistribution_set" in getattr(self, "_prefetched_objects_cache", {}):
+            return next(
+                (d for d in self.datasetdistribution_set.all() if d.format and d.format.extension == "UAPI"), None
+            )
+        return self.datasetdistribution_set.filter(format__extension="UAPI").first()
+
     def is_part_of_dataservice(self):
-        if self.datasetdistribution_set.filter(format__extension="UAPI").exists():
-            return True
-        return False
+        return self.get_uapi_distribution() is not None
 
     def update_applicable_legislation(self, urls: list[str]) -> None:
         legislations: list[ApplicableLegislation] = []

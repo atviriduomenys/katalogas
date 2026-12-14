@@ -29,6 +29,7 @@ from vitrina.datasets.views import (
     DatasetProjectsView,
     DatasetStatsView,
     DatasetStructureImportView,
+    DataServiceStructureImportConfirmView,
     DatasetAttributionCreateView,
     DatasetAttributionDeleteView,
     DatasetUpdateView,
@@ -218,6 +219,11 @@ urlpatterns = [
         name="dataset-structure-import-no-version",
     ),
     path(
+        "datasets/<int:pk>/structure/<int:structure_id>/confirm/",
+        DataServiceStructureImportConfirmView.as_view(),
+        name="dataservice-structure-import-confirm",
+    ),
+    path(
         "datasets/<int:pk>/history/",
         DatasetHistoryView.as_view(),
         name="dataset-history",
@@ -355,7 +361,7 @@ urlpatterns = [
         name="dataset-plans-history",
     ),
     path(
-        "datasets/<int:pk>/members/<int:rep_id>/api/<key>",
+        "datasets/<int:pk>/members/<int:rep_id>/api/",
         DatasetRepresentativeApiKeyView.as_view(),
         name="dataset-representative-api-key",
     ),

@@ -37,6 +37,13 @@ https://github.com/atviriduomenys/katalogas/pull/2798
   landing page. ``scope=public`` (default) counts what an anonymous visitor can see,
   ``scope=all`` counts everything and is available to staff users only.
 
+https://github.com/atviriduomenys/katalogas/issues/2904
+
+- Build the EDP RDF feeds in a Celery task every 10 minutes and serve them from the cache.
+  The ``sync_public_graph`` task is renamed to ``build_rdf_feeds``.
+- Remove N+1 queries from the RDF export (public feed: 69049 -> 932 queries, 40 s -> 7 s).
+- Order RDF datasets by ``published`` and ``pk``, so that the feed is stable between builds.
+
 
 v 1.29.0 (2026-11-30)
 ==================

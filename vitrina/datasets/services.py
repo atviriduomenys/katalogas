@@ -1,3 +1,4 @@
+from functools import cached_property
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import List, Any, Dict, Iterable, Mapping, Type
@@ -461,8 +462,18 @@ class DynamicResourceService:
     def __init__(self, dataset: Dataset, metadata_version: Version | None):
         self.dataset: Dataset = dataset
         self.metadata_version: Version | None = metadata_version
-        self.dataset_service = Dataset.objects.filter(service=True, endpoint_url=SPINTA_SERVER_URL).first()
-        self.uapi_distribution = self.dataset.datasetdistribution_set.filter(format__extension="UAPI").first()
+        self.uapi_distribution = self.dataset.get_uapi_distribution()
+
+    @cached_property
+    def dataset_service(self) -> Dataset | None:
+        return Dataset.objects.filter(service=True, endpoint_url=SPINTA_SERVER_URL).first()
+
+    @cached_property
+    def _format_uris(self) -> dict[str, tuple[str, str]]:
+        formats = Format.objects.filter(
+            title__in=[self.JSON_FORMAT, self.JSONL_FORMAT, self.CSV_FORMAT, self.RDF_FORMAT]
+        )
+        return {f.title: (f.uri, f.media_type_uri) for f in formats.order_by("-pk")}
 
     def generate_resources(self, is_for_rdf_export=False):
         if not self.dataset.is_part_of_dataservice():
@@ -483,10 +494,7 @@ class DynamicResourceService:
     def _create_distribution(self, models, distribution_format, is_for_rdf_export):
         download_url, distribution_name = self._generate_download_url(models, distribution_format)
         if is_for_rdf_export:
-            format_uri = Format.objects.filter(title=distribution_format).values_list("uri", flat=True).first()
-            format_media_type = (
-                Format.objects.filter(title=distribution_format).values_list("media_type_uri", flat=True).first()
-            )
+            format_uri, format_media_type = self._format_uris.get(distribution_format, (None, None))
             return {
                 "uri": reverse(
                     "dynamic-resource-detail-no-version",

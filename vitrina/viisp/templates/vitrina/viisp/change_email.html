@@ -5,6 +5,14 @@
 {% block current_title %}{% translate "Informacija duomenų teikėjo registravimui" %}{% endblock %}
 
 {% block content %}
-  <p>{% translate "Viisp autentifikacija pavyko, tačiau nesutampa el.paštas iš viisp platformos." %}</p>
-  <p>{% translate "Pakeiskite savo el.paštą čia arba viisp sistemoje. Jie turi sutapti. Taip pat patikrinkit ar naudojat organizaciją atstovaujančio juridinio asmens profilį viisp platformoje." %}</p>
+  {% if reason == "missing" %}
+    <p>{% translate "Viisp autentifikacija pavyko, tačiau viisp platforma neperdavė el. pašto adreso." %}</p>
+    <p>{% translate "Įrašykite el. paštą savo viisp profilyje. Jei jungiatės kaip juridinio asmens atstovas, el. paštą įrašykite to juridinio asmens profilyje." %}</p>
+  {% elif reason == "invalid-link" %}
+    <p>{% translate "Patvirtinimo nuoroda neteisinga arba nebegalioja." %}</p>
+    <p>{% translate "Prisijunkite per viisp dar kartą. Gausite naują patvirtinimo laišką." %}</p>
+  {% else %}
+    <p>{% translate "Viisp autentifikacija pavyko, tačiau nesutampa el.paštas iš viisp platformos." %}</p>
+    <p>{% translate "Pakeiskite savo el.paštą čia arba viisp sistemoje. Jie turi sutapti. Taip pat patikrinkit ar naudojat organizaciją atstovaujančio juridinio asmens profilį viisp platformoje." %}</p>
+  {% endif %}
 {% endblock %}

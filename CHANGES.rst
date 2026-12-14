@@ -4,6 +4,12 @@ Changes
 v 1.30.0 (current)
 ==================
 
+- Show the reason on the VIISP change-email page: the emails do not match, VIISP sent no email, or
+  the confirmation link is not valid. Log each redirect to this page with its reason.
+- Remove spaces around the values from the VIISP user data.
+
+https://github.com/atviriduomenys/katalogas/issues/2775
+
 - Remove the API key from the representative API key page URL. The key now passes through the session
   and shows only one time.
 

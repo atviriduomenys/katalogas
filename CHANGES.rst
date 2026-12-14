@@ -28,6 +28,10 @@ https://github.com/atviriduomenys/katalogas/pull/2798
   landing page. ``scope=public`` (default) counts what an anonymous visitor can see,
   ``scope=all`` counts everything and is available to staff users only.
 
+https://github.com/atviriduomenys/katalogas/issues/2902
+
+- Fix ``Dataset`` detail description rendering and styles.
+
 
 v 1.29.0 (2026-11-30)
 ==================

@@ -49,6 +49,10 @@ https://github.com/atviriduomenys/katalogas/issues/2897
 - Fix the login error ``'NoneType' object has no attribute 'path'``. The task list now skips a
   representative of a dataset without an organization, or of a deleted organization or dataset.
 
+https://github.com/atviriduomenys/katalogas/issues/2712
+
+- Add ``MassMail`` feature on admin side, allowing users to select a group of email addresses and send an email to all selected recipients.
+
 
 v 1.29.0 (2026-11-30)
 ==================

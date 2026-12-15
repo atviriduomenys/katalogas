@@ -7152,3 +7152,65 @@ msgstr ""
 #: vitrina/datasets/templates/vitrina/datasets/list.html
 msgid "Mažiau"
 msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visos institucijos"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi koordinatoriai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi prisiregistravę naudotojai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi prenumeratoriai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi atvirų duomenų koordinatoriai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi atvirų duomenų koordinatoriai ir tvarkytojai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi duomenų išteklių koordinatoriai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi duomenų išteklių koordinatoriai ir tvarkytojai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Gavėjų grupė"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Tema"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Siųsti"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Masinis laiško siuntimas"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Masinis laiškų siuntimas"
+msgstr ""
+
+#: vitrina/messages/admin.py
+msgid "Gavėjų sąrašas tuščias. Laiškas nebuvo išsiųstas."
+msgstr ""
+
+#: vitrina/messages/admin.py
+#, python-format
+msgid "Laiškas buvo pridėtas į eilę: %(count)s gavėjai."
+msgstr ""
+

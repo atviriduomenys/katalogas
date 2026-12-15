@@ -7899,3 +7899,64 @@ msgstr "More"
 #: vitrina/datasets/templates/vitrina/datasets/list.html
 msgid "Mažiau"
 msgstr "Less"
+
+#: vitrina/messages/models.py
+msgid "Visos institucijos"
+msgstr "All institutions"
+
+#: vitrina/messages/models.py
+msgid "Visi koordinatoriai"
+msgstr "All coordinators"
+
+#: vitrina/messages/models.py
+msgid "Visi prisiregistravę naudotojai"
+msgstr "All registered users"
+
+#: vitrina/messages/models.py
+msgid "Visi prenumeratoriai"
+msgstr "All subscribers"
+
+#: vitrina/messages/models.py
+msgid "Visi atvirų duomenų koordinatoriai"
+msgstr "All open data coordinators"
+
+#: vitrina/messages/models.py
+msgid "Visi atvirų duomenų koordinatoriai ir tvarkytojai"
+msgstr "All open data coordinators and managers"
+
+#: vitrina/messages/models.py
+msgid "Visi duomenų išteklių koordinatoriai"
+msgstr "All data resource coordinators"
+
+#: vitrina/messages/models.py
+msgid "Visi duomenų išteklių koordinatoriai ir tvarkytojai"
+msgstr "All data resource coordinators and managers"
+
+#: vitrina/messages/models.py
+msgid "Gavėjų grupė"
+msgstr "Recipient group"
+
+#: vitrina/messages/models.py
+msgid "Tema"
+msgstr "Subject"
+
+#: vitrina/messages/models.py
+msgid "Siųsti"
+msgstr "Send"
+
+#: vitrina/messages/models.py
+msgid "Masinis laiško siuntimas"
+msgstr "Mass mail"
+
+#: vitrina/messages/models.py
+msgid "Masinis laiškų siuntimas"
+msgstr "Mass mails"
+
+#: vitrina/messages/admin.py
+msgid "Gavėjų sąrašas tuščias. Laiškas nebuvo išsiųstas."
+msgstr "The recipient list is empty. The email was not sent."
+
+#: vitrina/messages/admin.py
+#, python-format
+msgid "Laiškas buvo pridėtas į eilę: %(count)s gavėjai."
+msgstr "The email was successfully added to the queue: %(count)s recipients."

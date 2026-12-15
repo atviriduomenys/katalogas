@@ -188,17 +188,23 @@
                                     <span>{{ item.filter_title }}:</span>
                                     <span class="has-text-weight-bold">
                                         {% if item.filter_name == 'level' %}
-                                            {% for star in item.value|range %}
-                                                <i class="fas fa-star"></i>
-                                            {% endfor %}
+                                            {% if item.value == 0 %}
+                                                {{ item.title }}
+                                            {% else %}
+                                                <span class="icon-text">
+                                                  {% for star in item.value|range %}
+                                                    <i class="fas fa-star"></i>
+                                                  {% endfor %}
+                                                </span>
+                                            {% endif %}
                                         {% else %}
-                                            {{ item.value }}
+                                            {{ item.title }}
                                         {% endif %}
                                     </span>
                                 </span>
                                 <a href="{{ item.url }}"
                                    class="delete is-small ml-2"
-                                   aria-label="{% blocktranslate with filter_title=item.filter_title value=item.value %}Pašalinti filtrą {{ filter_title }}: {{ value }}{% endblocktranslate %}">
+                                   aria-label="{% blocktranslate with filter_title=item.filter_title value=item.title %}Pašalinti filtrą {{ filter_title }}: {{ value }}{% endblocktranslate %}">
                                 </a>
                             </div>
                         {% endfor %}

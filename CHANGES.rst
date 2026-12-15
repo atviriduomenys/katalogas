@@ -53,6 +53,11 @@ https://github.com/atviriduomenys/katalogas/issues/2712
 
 - Add ``MassMail`` feature on admin side, allowing users to select a group of email addresses and send an email to all selected recipients.
 
+https://github.com/atviriduomenys/katalogas/issues/2908
+
+- Display all maturity levels in order (0–5), including levels with zero datasets.
+- Add ``No maturity level`` filter to find datasets without an assigned maturity level.
+
 
 v 1.29.0 (2026-11-30)
 ==================

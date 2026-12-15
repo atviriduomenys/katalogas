@@ -7214,3 +7214,6 @@ msgstr ""
 msgid "Laiškas buvo pridėtas į eilę: %(count)s gavėjai."
 msgstr ""
 
+#: vitrina/helpers.py
+msgid "Be brandos lygio"
+msgstr ""

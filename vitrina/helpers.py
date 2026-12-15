@@ -186,6 +186,28 @@ class Filter:
         return len(facet)
 
 
+class MaturityLevelFilter(Filter):
+    def items(self):
+        facet = self.fields.get(self.name, [])
+        counts = {int(value): count for value, count in facet}
+        selected = get_selected_value(self.form, self.name, self.multiple, self.is_int)
+
+        if selected is not None:
+            counts = {selected: counts.get(selected, 0)}
+        else:
+            for level in range(6):
+                counts.setdefault(level, 0)
+
+        self.fields[self.name] = sorted(counts.items())
+
+        self.choices = {
+            0: _("Be brandos lygio"),
+            **{level: str(level) for level in range(1, 6)},
+        }
+
+        yield from super().items()
+
+
 DateFacetItem = Tuple[
     datetime.datetime,  # value
     int,  # count

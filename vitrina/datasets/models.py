@@ -1212,8 +1212,8 @@ class Dataset(Resource):
 
     def get_level(self) -> int | None:
         if metadata := self._get_first_metadata():
-            return metadata.average_level
-        return None
+            return metadata.average_level or 0
+        return 0
 
     @property
     def identifier(self) -> str | None:

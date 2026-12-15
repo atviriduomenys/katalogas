@@ -8046,6 +8046,10 @@ msgid "{number} įraše nenurodytas _type."
 msgstr "Record {number} has no _type."
 
 #: vitrina/api_example/services.py
+msgid "{number} įrašas ({model}): _id reikšmė {value} nėra UUID."
+msgstr "Record {number} ({model}): _id value {value} is not a UUID."
+
+#: vitrina/api_example/services.py
 msgid "{number} įrašas: modelis {model} nerastas duomenų rinkinio struktūroje."
 msgstr "Record {number}: model {model} is not in the structure of the dataset."
 

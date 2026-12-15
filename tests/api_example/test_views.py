@@ -327,3 +327,16 @@ def test_getone_keeps_not_found_when_model_has_data(app: DjangoTestApp):
 
     assert resp.context["is_example_data"] is False
     assert "Kaunas" not in resp.context["response"]
+
+
+@pytest.mark.django_db
+def test_getall_with_example_id_not_fit_for_url(app: DjangoTestApp):
+    dataset, version, model = _dataset_with_city_model()
+    _add_examples(dataset, EXAMPLES.replace("_id: 0af24a60-00a2-4eab-aeff-bba86204bc98", "_id: a/b"))
+
+    with _spinta_answer({"_data": []}):
+        resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]))
+
+    assert resp.context["is_example_data"] is True
+    assert "Vilnius" in resp.context["response"]
+    assert resp.context["actions"]["getone"].endswith("/None/")

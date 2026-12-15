@@ -45,6 +45,10 @@ def test_parse_examples_raises_on_invalid_yaml():
         ("vakar", "datetime", False),
         ({"_id": "x"}, "ref", True),
         ("x", "ref", False),
+        ({"a": 1}, "object", True),
+        ([1], "object", False),
+        ([1], "array", True),
+        ({"a": 1}, "array", False),
         (None, "integer", True),
         ("bet kas", "geometry", True),
     ],
@@ -54,7 +58,15 @@ def test_value_matches_type(value, dtype, expected):
 
 
 def test_validate_examples_accepts_valid_documents():
-    documents = [{"_type": CITY, "_id": "1", "name": "Vilnius", "population": 588000, "country": {"_id": "2"}}]
+    documents = [
+        {
+            "_type": CITY,
+            "_id": "0af24a60-00a2-4eab-aeff-bba86204bc98",
+            "name": "Vilnius",
+            "population": 588000,
+            "country": {"_id": "2"},
+        }
+    ]
     assert validate_examples(documents, MODELS) == []
 
 
@@ -189,3 +201,20 @@ def test_to_response_rows_returns_json_values():
     assert to_response_rows(documents, CITY, props) == [
         {"_type": CITY, "_id": "1", "blob": "SGVsbG8=", "names": ["Vilnius"]},
     ]
+
+
+def test_validate_examples_reports_id_that_is_not_uuid():
+    documents = [{"_type": CITY, "_id": "a/b", "name": "Vilnius"}]
+    assert validate_examples(documents, MODELS) == [
+        f"1 įrašas ({CITY}): _id reikšmė 'a/b' nėra UUID.",
+    ]
+
+
+def test_array_items_user_cannot_see_stay_hidden_in_any_value():
+    props = {"tags": "array", "tags[]": "string"}
+    documents = [{"_type": CITY, "_id": "1", "tags": {"value": "slaptas"}}]
+    assert validate_examples(documents, {CITY: props}) == [
+        f"1 įrašas ({CITY}): _id reikšmė '1' nėra UUID.",
+        f"1 įrašas ({CITY}): savybės tags reikšmė {{'value': 'slaptas'}} neatitinka tipo array.",
+    ]
+    assert to_response_rows(documents, CITY, props, {"tags": "array"}) == [{"_type": CITY, "_id": "1", "tags": []}]

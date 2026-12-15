@@ -7301,6 +7301,10 @@ msgid "{number} įraše nenurodytas _type."
 msgstr ""
 
 #: vitrina/api_example/services.py
+msgid "{number} įrašas ({model}): _id reikšmė {value} nėra UUID."
+msgstr ""
+
+#: vitrina/api_example/services.py
 msgid "{number} įrašas: modelis {model} nerastas duomenų rinkinio struktūroje."
 msgstr ""
 

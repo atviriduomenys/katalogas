@@ -38,7 +38,7 @@ from shapely.wkt import loads
 from flags.state import flag_enabled
 from filer.models import File as FilerFile
 
-from vitrina.api_example.services import with_example_data
+from vitrina.api_example.services import is_uuid, with_example_data
 from vitrina.classifiers.models import Status
 from vitrina.datasets.models import Dataset
 from vitrina.datasets.mixins import Crumb, DatasetBreadcrumbsMixin
@@ -1625,6 +1625,9 @@ class GetAllApiView(ApiView):
                 data = get_data_from_spinta(self.model, query="limit(1)")
                 if data.get("_data"):
                     uuid = data.get("_data")[0].get("_id")
+            # An id of an older uploaded example may not fit the getone URL.
+            if uuid is not None and not is_uuid(uuid):
+                uuid = None
 
             context["actions"] = {
                 "getall": "%s%s"

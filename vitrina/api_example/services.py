@@ -1,5 +1,6 @@
 import base64
 import datetime
+import uuid
 from typing import Any
 
 import yaml
@@ -59,6 +60,19 @@ def value_matches_type(value: Any, dtype: str) -> bool:
         )
     if dtype == "ref":
         return isinstance(value, dict) and "_id" in value
+    if dtype == "object":
+        return isinstance(value, dict)
+    if dtype == "array":
+        return isinstance(value, (list, tuple, set))
+    return True
+
+
+def is_uuid(value: Any) -> bool:
+    """Whether the value is a record id that Spinta and the getone page accept."""
+    try:
+        uuid.UUID(str(value))
+    except ValueError:
+        return False
     return True
 
 
@@ -84,6 +98,8 @@ def _check_value(path: str, value: Any, props: dict[str, str]) -> list[tuple[str
         return [problem for key, item in value.items() for problem in _check_value(f"{path}.{key}", item, props)]
     if isinstance(value, list) and has_items:
         return [problem for item in value for problem in _check_value(f"{path}[]", item, props)]
+    if has_items and not isinstance(value, (list, tuple, set)):
+        return [(path, value, "array")]
     if dtype is None:
         # A container the structure declares only through its nested properties.
         return [(path, value, "object" if has_fields else "array")]
@@ -108,6 +124,12 @@ def validate_examples(documents: list, models: dict[str, dict[str, str]]) -> lis
                 )
             )
             continue
+        if "_id" in doc and not is_uuid(doc["_id"]):
+            errors.append(
+                _("{number} įrašas ({model}): _id reikšmė {value} nėra UUID.").format(
+                    number=number, model=model_name, value=repr(doc["_id"])
+                )
+            )
         props = models[model_name]
         for key, value in doc.items():
             if key in META_KEYS:
@@ -137,6 +159,9 @@ def _is_visible(path: str, props: dict[str, str], visible: dict[str, str]) -> bo
 def _response_value(value: Any, path: str, props: dict[str, str], visible: dict[str, str]) -> Any:
     """A YAML value as Spinta would return it in JSON, without nested properties the user may not see."""
     base_type = (props.get(path) or "").split()[0:1]
+    # Checked before the value's own type, so that no value of an array gets past hidden items.
+    if _has_items(props, path) and not _is_visible(f"{path}[]", props, visible):
+        return []
     if isinstance(value, (datetime.date, datetime.datetime)):
         return value.isoformat()
     if isinstance(value, dict):
@@ -149,8 +174,6 @@ def _response_value(value: Any, path: str, props: dict[str, str], visible: dict[
             if not has_fields or _is_visible(f"{path}.{key}", props, visible)
         }
     if isinstance(value, (list, tuple, set)):
-        if _has_items(props, path) and not _is_visible(f"{path}[]", props, visible):
-            return []
         return [_response_value(item, f"{path}[]", props, visible) for item in value]
     if isinstance(value, bytes):
         # Spinta returns binary values base64 encoded.

@@ -158,6 +158,7 @@ from vitrina.plans.models import Plan, PlanDataset
 from vitrina.projects.models import Project
 from vitrina.requests.models import RequestObject, RequestAssignment, Request
 from vitrina.resources.models import DatasetDistribution, Format
+from vitrina.history import version_fields
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.statistics.helpers import get_start_date_based_on_frequency
 from vitrina.statistics.models import DatasetStats, ModelDownloadStats
@@ -1479,6 +1480,10 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
         }
         return context
 
+    def can_view_changes(self) -> bool:
+        action = Action.INFORMATION_SYSTEM_UPDATE if self.object.subclass.is_information_system else Action.UPDATE
+        return has_perm(self.request.user, action, self.object)
+
     def get_history_objects(self):
         allowed_model_visibilities = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
         allowed_prop_visibilities = get_allowed_visibilities(
@@ -1529,9 +1534,27 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
             object_id__in=list(endpoint_description_ids)
         )
 
+        distribution_translation_ids = DatasetDistribution._parler_meta.root_model.objects.filter(
+            master__dataset=self.object
+        ).values_list("pk", flat=True)
+        translation_history_objects = Version.objects.get_for_model(Dataset._parler_meta.root_model).filter(
+            object_id__in=[str(pk) for pk in self.object.translations.values_list("pk", flat=True)]
+        ) | Version.objects.get_for_model(DatasetDistribution._parler_meta.root_model).filter(
+            object_id__in=[str(pk) for pk in distribution_translation_ids]
+        )
+        metadata_ids = Metadata.objects.filter(
+            Q(content_type=ContentType.objects.get_for_model(Model), object_id__in=list(model_ids))
+            | Q(content_type=ContentType.objects.get_for_model(Property), object_id__in=list(property_ids))
+        ).values_list("pk", flat=True)
+        metadata_history_objects = Version.objects.get_for_model(Metadata).filter(
+            object_id__in=[str(pk) for pk in metadata_ids]
+        )
+
         history_objects = (
             property_history_objects
             | model_history_objects
+            | translation_history_objects
+            | metadata_history_objects
             | dataset_history_objects
             | plan_history_objects
             | dataset_distribution_history_objects
@@ -1543,13 +1566,12 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
 
     def _get_history_objects_for_model(self, model: TypingType[models.Model]) -> QuerySet[Version]:
         all_versions = Version.objects.get_for_model(model)
+        link_fields = ["dataset", "part_of"] if model == DatasetRelation else ["dataset"]
         filtered_versions_ids = [
-            version.pk for version in all_versions if version.field_dict.get("dataset_id") == self.object.id
+            version.pk
+            for version in all_versions
+            if any((version_fields(version) or {}).get(name) == self.object.id for name in link_fields)
         ]
-        if model == DatasetRelation:
-            filtered_versions_ids += [
-                version.pk for version in all_versions if version.field_dict.get("part_of_id") == self.object.id
-            ]
 
         return all_versions.filter(pk__in=filtered_versions_ids)
 

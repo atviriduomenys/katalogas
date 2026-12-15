@@ -279,10 +279,10 @@ def test_project_history_view_with_permission(app: DjangoTestApp):
         scope = UseCaseClientScopeFactory(use_case_client__use_case=project)
 
     action_objects = [
-        (str(agreement_file.agreement), None),
-        (str(agreement_file), None),
-        (str(scope.use_case_client), None),
-        (str(scope), None),
+        (str(agreement_file.agreement), None, None),
+        (str(agreement_file), None, None),
+        (str(scope.use_case_client), None, None),
+        (str(scope), None, None),
     ]
 
     resp = resp.click(linkid="history-tab")
@@ -300,7 +300,7 @@ def test_project_history_view_with_permission(app: DjangoTestApp):
     entry2 = resp.context["history"][1]
     assert entry2["action"]["comment"] == f"{revision_comment.action}({revision_comment.kwargs})"
     assert len(entry2["action"]["objects"]) == 1
-    assert entry2["action"]["objects"][0] == (str(project), project.get_absolute_url())
+    assert entry2["action"]["objects"][0] == (str(project), project.get_absolute_url(), None)
     assert entry2["user"] == user
 
 

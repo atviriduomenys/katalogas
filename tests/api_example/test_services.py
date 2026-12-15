@@ -172,3 +172,20 @@ def test_to_response_rows_hides_nested_properties_user_cannot_see():
     assert to_response_rows(documents, CITY, props, visible) == [
         {"_type": CITY, "_id": "2020-01-01", "address": {"city": "Vilnius"}, "details": {"public": "a"}},
     ]
+
+
+def test_to_response_rows_hides_array_items_user_cannot_see():
+    documents = [{"_type": CITY, "_id": "1", "tags": ["sostinė"], "codes": [{"code": "VNO"}]}]
+    props = {"tags": "array", "tags[]": "string", "codes": "array", "codes[].code": "string"}
+    visible = {"tags": "array", "codes": "array"}
+    assert to_response_rows(documents, CITY, props, visible) == [
+        {"_type": CITY, "_id": "1", "tags": [], "codes": []},
+    ]
+
+
+def test_to_response_rows_returns_json_values():
+    documents = parse_examples(f"_type: {CITY}\n_id: '1'\nblob: !!binary SGVsbG8=\nnames: !!set {{Vilnius}}\n")
+    props = {"blob": "binary", "names": "array"}
+    assert to_response_rows(documents, CITY, props) == [
+        {"_type": CITY, "_id": "1", "blob": "SGVsbG8=", "names": ["Vilnius"]},
+    ]

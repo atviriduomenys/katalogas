@@ -1,3 +1,4 @@
+import base64
 import datetime
 from typing import Any
 
@@ -147,11 +148,18 @@ def _response_value(value: Any, path: str, props: dict[str, str], visible: dict[
             for key, item in value.items()
             if not has_fields or _is_visible(f"{path}.{key}", props, visible)
         }
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple, set)):
+        if _has_items(props, path) and not _is_visible(f"{path}[]", props, visible):
+            return []
         return [_response_value(item, f"{path}[]", props, visible) for item in value]
+    if isinstance(value, bytes):
+        # Spinta returns binary values base64 encoded.
+        return base64.b64encode(value).decode("ascii")
     if base_type and base_type[0] in STRING_TYPES and isinstance(value, (int, float)) and not isinstance(value, bool):
         return str(value)
-    return value
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
 
 
 def _response_id(value: Any) -> str | None:

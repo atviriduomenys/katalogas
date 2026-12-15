@@ -10,7 +10,8 @@ from django_webtest import DjangoTestApp
 
 from vitrina.api_example.models import ApiExample
 from vitrina.datasets.factories import DatasetFactory
-from vitrina.structure.factories import MetadataFactory, ModelFactory, PropertyFactory, VersionFactory
+from vitrina.structure.factories import BaseFactory, MetadataFactory, ModelFactory, PropertyFactory, VersionFactory
+from vitrina.structure.models import Metadata
 from vitrina.users.factories import UserFactory
 
 CITY = "datasets/gov/example/City"
@@ -28,28 +29,39 @@ population: 305000
 """
 
 
-def _dataset_with_city_model():
-    dataset = DatasetFactory()
-    # DatasetFactory already adds a version; a newer one becomes the latest structure version.
-    version = VersionFactory(dataset=dataset, version=dataset.latest_version().version + 1)
+def _add_model(dataset, version, name: str):
     model = ModelFactory(dataset=dataset, metadata_version=version)
     MetadataFactory(
         content_type=ContentType.objects.get_for_model(model),
         object_id=model.pk,
         dataset=dataset,
-        name=CITY,
+        name=name,
         metadata_version=version,
     )
-    for name, dtype in [("name", "string"), ("population", "integer")]:
-        prop = PropertyFactory(model=model, metadata_version=version)
-        MetadataFactory(
-            content_type=ContentType.objects.get_for_model(prop),
-            object_id=prop.pk,
-            dataset=dataset,
-            name=name,
-            type=dtype,
-            metadata_version=version,
-        )
+    return model
+
+
+def _add_prop(model, name: str, dtype: str, **metadata):
+    prop = PropertyFactory(model=model, metadata_version=model.metadata_version)
+    MetadataFactory(
+        content_type=ContentType.objects.get_for_model(prop),
+        object_id=prop.pk,
+        dataset=model.dataset,
+        name=name,
+        type=dtype,
+        metadata_version=model.metadata_version,
+        **metadata,
+    )
+    return prop
+
+
+def _dataset_with_city_model():
+    dataset = DatasetFactory()
+    # DatasetFactory already adds a version; a newer one becomes the latest structure version.
+    version = VersionFactory(dataset=dataset, version=dataset.latest_version().version + 1)
+    model = _add_model(dataset, version, CITY)
+    _add_prop(model, "name", "string")
+    _add_prop(model, "population", "integer")
     return dataset, version, model
 
 
@@ -137,14 +149,19 @@ def test_upload_examples_without_structure(app: DjangoTestApp, settings):
     assert not ApiExample.objects.filter(dataset=dataset).exists()
 
 
-def _add_examples(dataset):
+def _add_examples(dataset, content: str = EXAMPLES):
     example = ApiExample(dataset=dataset)
-    example.yaml_file.save("example.yaml", ContentFile(EXAMPLES.encode("utf-8")), save=False)
+    example.yaml_file.save("example.yaml", ContentFile(content.encode("utf-8")), save=False)
     example.save()
 
 
-def _spinta_answer(data: dict):
-    return patch("vitrina.structure.services.requests.get", return_value=Mock(content=json.dumps(data)))
+def _spinta_answer(*answers: dict):
+    """Spinta answers the requests in turn; the last answer repeats."""
+    responses = [Mock(content=json.dumps(data)) for data in answers]
+    return patch(
+        "vitrina.structure.services.requests.get",
+        side_effect=lambda *args, **kwargs: responses.pop(0) if len(responses) > 1 else responses[0],
+    )
 
 
 @pytest.mark.django_db
@@ -199,3 +216,98 @@ def test_getone_shows_example_when_spinta_has_no_data(app: DjangoTestApp):
     assert resp.context["is_example_data"] is True
     assert "Kaunas" in resp.context["response"]
     assert "Vilnius" not in resp.context["response"]
+
+
+@pytest.mark.django_db
+def test_getone_keeps_spinta_answer_without_id(app: DjangoTestApp):
+    dataset, version, model = _dataset_with_city_model()
+    _add_examples(dataset)
+    uuid = "7c1e3b52-5b7a-4c7e-9a61-2f0b6d2e8e10"
+
+    with _spinta_answer({"name": "Klaipėda"}):
+        resp = app.get(reverse("getone-api", args=[dataset.pk, version.pk, model.name, uuid]) + "?select(name)")
+
+    assert resp.context["is_example_data"] is False
+    assert "Klaipėda" in resp.context["response"]
+    assert "Kaunas" not in resp.context["response"]
+
+
+@pytest.mark.django_db
+def test_getall_keeps_spinta_error(app: DjangoTestApp):
+    dataset, version, model = _dataset_with_city_model()
+    _add_examples(dataset)
+
+    with _spinta_answer({"errors": ["Nepavyko gauti duomenų iš Saugyklos per nustatytą laiką"]}):
+        resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]))
+
+    assert resp.context["is_example_data"] is False
+    assert "Vilnius" not in resp.context["response"]
+
+
+@pytest.mark.django_db
+def test_getall_shows_examples_when_spinta_has_no_such_model(app: DjangoTestApp):
+    dataset, version, model = _dataset_with_city_model()
+    _add_examples(dataset)
+
+    with _spinta_answer({"errors": [{"code": "ModelNotFound"}]}):
+        resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]))
+
+    assert resp.context["is_example_data"] is True
+    assert "Vilnius" in resp.context["response"]
+
+
+@pytest.mark.django_db
+def test_getall_with_filter_keeps_empty_answer_when_model_has_data(app: DjangoTestApp):
+    dataset, version, model = _dataset_with_city_model()
+    _add_examples(dataset)
+
+    with _spinta_answer({"_data": []}, {"_data": [{"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886"}]}):
+        resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]) + "?name='Utena'")
+
+    assert resp.context["is_example_data"] is False
+    assert "Vilnius" not in resp.context["response"]
+
+
+@pytest.mark.django_db
+def test_getall_with_filter_shows_examples_when_model_has_no_data(app: DjangoTestApp):
+    dataset, version, model = _dataset_with_city_model()
+    _add_examples(dataset)
+
+    with _spinta_answer({"_data": []}):
+        resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]) + "?name='Utena'")
+
+    assert resp.context["is_example_data"] is True
+    assert "Vilnius" in resp.context["response"]
+
+
+@pytest.mark.django_db
+def test_getall_examples_hide_properties_user_cannot_see(app: DjangoTestApp):
+    dataset, version, model = _dataset_with_city_model()
+    _add_prop(model, "mayor", "string", access=Metadata.PRIVATE)
+    _add_examples(dataset, EXAMPLES.replace("population: 588000", "population: 588000\nmayor: Slaptas"))
+
+    with _spinta_answer({"_data": []}):
+        resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]))
+
+    assert resp.context["is_example_data"] is True
+    assert "Vilnius" in resp.context["response"]
+    assert "Slaptas" not in resp.context["response"]
+
+
+@pytest.mark.django_db
+def test_upload_and_show_inherited_property(app: DjangoTestApp, settings):
+    settings.IS_DEV_FEATURES_ENABLED = True
+    dataset, version, model = _dataset_with_city_model()
+    base_model = _add_model(dataset, version, "datasets/gov/example/Place")
+    _add_prop(base_model, "code", "string")
+    model.base = BaseFactory(model=base_model)
+    model.save()
+    app.set_user(UserFactory(is_staff=True))
+
+    resp = _upload(app, dataset, EXAMPLES.replace("name: Vilnius", "name: Vilnius\ncode: VNO"))
+    assert "Naujas pavyzdinis failas sėkmingai pridėtas." in resp.text
+
+    with _spinta_answer({"_data": []}):
+        resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]))
+
+    assert "VNO" in resp.context["response"]

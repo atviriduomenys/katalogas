@@ -3,7 +3,13 @@ import datetime
 import pytest
 import yaml
 
-from vitrina.api_example.services import parse_examples, to_response_rows, validate_examples, value_matches_type
+from vitrina.api_example.services import (
+    has_no_data,
+    parse_examples,
+    to_response_rows,
+    validate_examples,
+    value_matches_type,
+)
 
 CITY = "datasets/gov/example/City"
 MODELS = {CITY: {"name": "string", "population": "integer", "founded": "date", "country": "ref"}}
@@ -58,6 +64,7 @@ def test_validate_examples_reports_errors():
         {"_type": "datasets/gov/example/Kitas"},
         {"name": "be tipo"},
         "ne objektas",
+        {"_type": [CITY]},
     ]
     assert validate_examples(documents, MODELS) == [
         f"1 įrašas ({CITY}): savybė pavadinimas nerasta modelyje.",
@@ -65,6 +72,7 @@ def test_validate_examples_reports_errors():
         "2 įrašas: modelis datasets/gov/example/Kitas nerastas duomenų rinkinio struktūroje.",
         "3 įraše nenurodytas _type.",
         "4 įrašas nėra objektas.",
+        f"5 įrašas: modelis ['{CITY}'] nerastas duomenų rinkinio struktūroje.",
     ]
 
 
@@ -82,3 +90,40 @@ def test_to_response_rows_returns_records_of_model_shaped_as_spinta():
     assert to_response_rows(documents, CITY, MODELS[CITY]) == [
         {"_type": CITY, "_id": "1", "name": "Vilnius", "founded": "1323-01-25", "country": {"_id": "2"}},
     ]
+
+
+def test_to_response_rows_converts_values_as_spinta():
+    documents = [
+        {
+            "_type": CITY,
+            "_id": "1",
+            "name": 123,
+            "details": {"founded": datetime.date(1323, 1, 25), "rivers": [{"since": datetime.date(1323, 1, 1)}]},
+        },
+    ]
+    props = {"name": "string", "details": "object"}
+    assert to_response_rows(documents, CITY, props) == [
+        {
+            "_type": CITY,
+            "_id": "1",
+            "name": "123",
+            "details": {"founded": "1323-01-25", "rivers": [{"since": "1323-01-01"}]},
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    "data, expected",
+    [
+        ({}, True),
+        ({"_data": []}, True),
+        ({"errors": [{"code": "ItemDoesNotExist"}]}, True),
+        ({"errors": [{"code": "ModelNotFound"}]}, True),
+        ({"errors": ["Nepavyko gauti duomenų iš Saugyklos"]}, False),
+        ({"errors": [{"code": "InvalidValue"}]}, False),
+        ({"_data": [{"_id": "1"}]}, False),
+        ({"name": "Vilnius"}, False),
+    ],
+)
+def test_has_no_data(data, expected):
+    assert has_no_data(data) is expected

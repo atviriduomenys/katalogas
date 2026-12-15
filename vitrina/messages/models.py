@@ -225,8 +225,8 @@ class MassMail(models.Model):
     recipient_group = models.CharField(
         blank=True, null=True, verbose_name=_("Gavėjų grupė"), max_length=255, choices=RECIPIENT_GROUP_CHOICES
     )
-    email_subject = models.CharField(blank=True, null=True, verbose_name="Tema", max_length=255)
-    email_content = models.TextField(blank=True, null=True, verbose_name="Turinys")
+    email_subject = models.CharField(blank=True, null=True, verbose_name=_("Tema"), max_length=255)
+    email_content = models.TextField(blank=True, null=True, verbose_name=_("Turinys"))
     send = models.BooleanField(verbose_name=_("Siųsti"), default=False)
 
     class Meta:

@@ -116,11 +116,13 @@ class MassMailAdmin(RevisionCommentVersionAdmin):
 
             if recipients:
                 transaction.on_commit(lambda: send_mass_mail.delay(obj.pk, recipients))
-                messages.success(request, f"Laiškas buvo pridėtas į eilę: {len(recipients)} gavėjai.")
+                messages.success(
+                    request, _("Laiškas buvo pridėtas į eilę: %(count)s gavėjai.") % {"count": len(recipients)}
+                )
             else:
                 obj.send = False
                 obj.save()
-                messages.error(request, "Gavėjų sąrašas tuščias. Laiškas nebuvo išsiųstas.")
+                messages.error(request, _("Gavėjų sąrašas tuščias. Laiškas nebuvo išsiųstas."))
 
 
 admin.site.register(Subscription, SubscriptionAdmin)

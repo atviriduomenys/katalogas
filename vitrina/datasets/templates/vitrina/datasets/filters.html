@@ -110,13 +110,16 @@
                       {% endif %}
                   </div>
                   <div class="column is-11">
-                      {% if filter.name == 'level' %}
-                      <span class="icon-text">
-                        {% for star in item.value|range %}
-                        <i class="fas fa-star"></i>
-                        {% endfor %}
-                      </span>
-
+                    {% if filter.name == 'level' %}
+                      {% if item.value == 0 %}
+                        {{ item.title }}
+                      {% else %}
+                        <span class="icon-text">
+                          {% for star in item.value|range %}
+                            <i class="fas fa-star"></i>
+                          {% endfor %}
+                        </span>
+                      {% endif %}
                     {% else %}
                       {{ item.title }}
                     {% endif %}

@@ -144,6 +144,7 @@ from vitrina.helpers import (
     get_value_title,
     get_filter_url,
     get_date_filter_url,
+    MaturityLevelFilter,
 )
 from vitrina.orgs.helpers import is_org_dataset_list
 from vitrina.orgs.models import Organization, Representative
@@ -281,7 +282,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     multiple=True,
                     is_int=False,
                 ),
-                Filter(
+                MaturityLevelFilter(
                     *filter_args,
                     "level",
                     _("Brandos lygis"),
@@ -503,7 +504,8 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                 {
                     "filter_title": filter_obj.title,
                     "filter_name": filter_obj.name,
-                    "value": item.title,
+                    "title": item.title,
+                    "value": item.value,
                     "url": item.url,
                 }
             )
@@ -518,7 +520,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     {
                         "filter_title": filter_obj.title,
                         "filter_name": filter_obj.name,
-                        "value": f"{date_from} – {date_to}",
+                        "title": f"{date_from} – {date_to}",
                         "url": get_date_filter_url(self.request, date_from, date_to, True),
                     }
                 )
@@ -539,7 +541,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                 {
                     "filter_title": _("Paieška"),
                     "filter_name": "search",
-                    "value": q,
+                    "title": q,
                     "url": f"?{query_params.urlencode()}",
                 },
             )

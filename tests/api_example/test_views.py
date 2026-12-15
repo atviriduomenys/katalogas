@@ -311,3 +311,19 @@ def test_upload_and_show_inherited_property(app: DjangoTestApp, settings):
         resp = app.get(reverse("getall-api", args=[dataset.pk, version.pk, model.name]))
 
     assert "VNO" in resp.context["response"]
+
+
+@pytest.mark.django_db
+def test_getone_keeps_not_found_when_model_has_data(app: DjangoTestApp):
+    dataset, version, model = _dataset_with_city_model()
+    _add_examples(dataset)
+    uuid = "7c1e3b52-5b7a-4c7e-9a61-2f0b6d2e8e10"
+
+    with _spinta_answer(
+        {"errors": [{"code": "ItemDoesNotExist"}]},
+        {"_data": [{"_id": "c7d66fa2-a880-443d-8ab5-2ab7f9c79886"}]},
+    ):
+        resp = app.get(reverse("getone-api", args=[dataset.pk, version.pk, model.name, uuid]))
+
+    assert resp.context["is_example_data"] is False
+    assert "Kaunas" not in resp.context["response"]

@@ -127,3 +127,48 @@ def test_to_response_rows_converts_values_as_spinta():
 )
 def test_has_no_data(data, expected):
     assert has_no_data(data) is expected
+
+
+NESTED = {
+    CITY: {
+        "address.city": "string",
+        "tags[]": "string",
+        "details": "object",
+        "details.public": "string",
+        "details.secret": "string",
+    }
+}
+
+
+def test_validate_examples_checks_nested_properties_by_path():
+    documents = [
+        {
+            "_type": CITY,
+            "address": {"city": "Vilnius"},
+            "tags": ["sostinė", 1],
+            "details": {"public": "a", "secret": "b"},
+        },
+        {"_type": CITY, "address": {"town": "Vilnius"}, "tags": [["sostinė"]]},
+        {"_type": CITY, "address": "Vilnius"},
+    ]
+    assert validate_examples(documents, NESTED) == [
+        f"2 įrašas ({CITY}): savybė address.town nerasta modelyje.",
+        f"2 įrašas ({CITY}): savybės tags[] reikšmė ['sostinė'] neatitinka tipo string.",
+        f"3 įrašas ({CITY}): savybės address reikšmė 'Vilnius' neatitinka tipo object.",
+    ]
+
+
+def test_to_response_rows_hides_nested_properties_user_cannot_see():
+    documents = [
+        {
+            "_type": CITY,
+            "_id": datetime.date(2020, 1, 1),
+            "address": {"city": "Vilnius"},
+            "details": {"public": "a", "secret": "b"},
+        },
+    ]
+    props = NESTED[CITY]
+    visible = {name: dtype for name, dtype in props.items() if name != "details.secret"}
+    assert to_response_rows(documents, CITY, props, visible) == [
+        {"_type": CITY, "_id": "2020-01-01", "address": {"city": "Vilnius"}, "details": {"public": "a"}},
+    ]

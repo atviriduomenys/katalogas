@@ -38,7 +38,7 @@ from shapely.wkt import loads
 from flags.state import flag_enabled
 from filer.models import File as FilerFile
 
-from vitrina.api_example.services import has_no_data, with_example_data
+from vitrina.api_example.services import with_example_data
 from vitrina.classifiers.models import Status
 from vitrina.datasets.models import Dataset
 from vitrina.datasets.mixins import Crumb, DatasetBreadcrumbsMixin
@@ -1607,15 +1607,9 @@ class GetAllApiView(ApiView):
         else:
             query = "limit(1)"
         data = get_data_from_spinta(self.model, query=query)
-        # A filter can leave nothing on a model with data: examples only when Saugykla has none of the model.
-        if (
-            context["query_params"]
-            and has_no_data(data)
-            and not has_no_data(get_data_from_spinta(self.model, query="limit(1)"))
-        ):
-            context["is_example_data"] = False
-        else:
-            data, context["is_example_data"] = with_example_data(data, self.model, prop_filter=self.prop_filter)
+        data, context["is_example_data"] = with_example_data(
+            data, self.model, prop_filter=self.prop_filter, filtered=bool(context["query_params"])
+        )
         context["response"] = highlight(
             json.dumps(data, indent=2, ensure_ascii=False),
             JsonLexer(),

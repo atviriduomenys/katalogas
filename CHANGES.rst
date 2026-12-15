@@ -106,6 +106,7 @@ https://github.com/atviriduomenys/katalogas/issues/2902
   to name a model of the dataset in ``_type``, use only that model's properties and give values of
   the property type (integer, number, boolean, string, date, datetime, ref). This replaces the
   ``spinta getall`` call, which only checked the first model and read properties by their ``source``.
+  Nested values are checked by their property path, such as ``address.city`` or ``tags[]``.
 - Fix the example upload page, which linked to the model data page without a structure version, and
   say "Naujas pavyzdinis failas sėkmingai pridėtas." on the first upload.
 

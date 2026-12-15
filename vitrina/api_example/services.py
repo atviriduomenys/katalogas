@@ -8,6 +8,7 @@ from django.utils.translation import gettext as _
 from vitrina.api_example.models import ApiExample
 from vitrina.datasets.models import Dataset
 from vitrina.structure.models import Model, Property
+from vitrina.structure.services import get_data_from_spinta
 
 META_KEYS = {"_type", "_id", "_revision"}
 
@@ -60,8 +61,36 @@ def value_matches_type(value: Any, dtype: str) -> bool:
     return True
 
 
+def _has_fields(props: dict[str, str], path: str) -> bool:
+    """Whether the structure declares properties of an object at `path`, such as `path.name`."""
+    return any(name.startswith(f"{path}.") for name in props)
+
+
+def _has_items(props: dict[str, str], path: str) -> bool:
+    """Whether the structure declares items of an array at `path`, such as `path[]` or `path[].name`."""
+    return any(name.startswith(f"{path}[]") for name in props)
+
+
+def _check_value(path: str, value: Any, props: dict[str, str]) -> list[tuple[str, Any, str | None]]:
+    """Problems of a value at a property path: `(path, value, type)`, with type None for an unknown property."""
+    dtype = props.get(path)
+    has_fields, has_items = _has_fields(props, path), _has_items(props, path)
+    if dtype is None and not (has_fields or has_items):
+        return [(path, value, None)]
+    if dtype and dtype.split()[0] == "ref":
+        return [] if value_matches_type(value, dtype) else [(path, value, dtype)]
+    if isinstance(value, dict) and has_fields:
+        return [problem for key, item in value.items() for problem in _check_value(f"{path}.{key}", item, props)]
+    if isinstance(value, list) and has_items:
+        return [problem for item in value for problem in _check_value(f"{path}[]", item, props)]
+    if dtype is None:
+        # A container the structure declares only through its nested properties.
+        return [(path, value, "object" if has_fields else "array")]
+    return [] if value_matches_type(value, dtype) else [(path, value, dtype)]
+
+
 def validate_examples(documents: list, models: dict[str, dict[str, str]]) -> list[str]:
-    """Check documents against `{model full name: {property name: type}}` and return error messages."""
+    """Check documents against `{model full name: {property path: type}}` and return error messages."""
     errors = []
     for number, doc in enumerate(documents, start=1):
         if not isinstance(doc, dict):
@@ -82,67 +111,106 @@ def validate_examples(documents: list, models: dict[str, dict[str, str]]) -> lis
         for key, value in doc.items():
             if key in META_KEYS:
                 continue
-            if key not in props:
-                errors.append(
-                    _("{number} įrašas ({model}): savybė {prop} nerasta modelyje.").format(
-                        number=number, model=model_name, prop=key
+            for path, bad_value, dtype in _check_value(str(key), value, props):
+                if dtype is None:
+                    errors.append(
+                        _("{number} įrašas ({model}): savybė {prop} nerasta modelyje.").format(
+                            number=number, model=model_name, prop=path
+                        )
                     )
-                )
-            elif not value_matches_type(value, props[key]):
-                errors.append(
-                    _("{number} įrašas ({model}): savybės {prop} reikšmė {value} neatitinka tipo {type}.").format(
-                        number=number, model=model_name, prop=key, value=repr(value), type=props[key]
+                else:
+                    errors.append(
+                        _("{number} įrašas ({model}): savybės {prop} reikšmė {value} neatitinka tipo {type}.").format(
+                            number=number, model=model_name, prop=path, value=repr(bad_value), type=dtype
+                        )
                     )
-                )
     return errors
 
 
-def _response_value(value: Any, dtype: str) -> Any:
-    """A YAML value as Spinta would return it in JSON."""
-    base_type = (dtype.split() or [""])[0]
+def _is_visible(path: str, props: dict[str, str], visible: dict[str, str]) -> bool:
+    if path in props:
+        return path in visible
+    return _has_fields(visible, path) or _has_items(visible, path)
+
+
+def _response_value(value: Any, path: str, props: dict[str, str], visible: dict[str, str]) -> Any:
+    """A YAML value as Spinta would return it in JSON, without nested properties the user may not see."""
+    base_type = (props.get(path) or "").split()[0:1]
     if isinstance(value, (datetime.date, datetime.datetime)):
         return value.isoformat()
     if isinstance(value, dict):
-        if base_type == "ref":
-            return {"_id": value.get("_id")}
-        return {str(key): _response_value(item, "") for key, item in value.items()}
+        if base_type == ["ref"]:
+            return {"_id": _response_id(value.get("_id"))}
+        has_fields = _has_fields(props, path)
+        return {
+            str(key): _response_value(item, f"{path}.{key}", props, visible)
+            for key, item in value.items()
+            if not has_fields or _is_visible(f"{path}.{key}", props, visible)
+        }
     if isinstance(value, list):
-        return [_response_value(item, "") for item in value]
-    if base_type in STRING_TYPES and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [_response_value(item, f"{path}[]", props, visible) for item in value]
+    if base_type and base_type[0] in STRING_TYPES and isinstance(value, (int, float)) and not isinstance(value, bool):
         return str(value)
     return value
 
 
-def to_response_rows(documents: list, model_name: str, props: dict[str, str]) -> list[dict]:
-    """Records of one model shaped like Spinta returns them: `_type`, `_id` and the model's properties."""
+def _response_id(value: Any) -> str | None:
+    # YAML can read an id as a number or a date; Spinta ids are strings.
+    if value is None:
+        return None
+    if isinstance(value, (datetime.date, datetime.datetime)):
+        return value.isoformat()
+    return str(value)
+
+
+def to_response_rows(
+    documents: list,
+    model_name: str,
+    props: dict[str, str],
+    visible: dict[str, str] | None = None,
+) -> list[dict]:
+    """Records of one model shaped like Spinta returns them: `_type`, `_id` and the properties in `visible`."""
+    visible = props if visible is None else visible
     rows = []
     for doc in documents:
         if not isinstance(doc, dict) or doc.get("_type") != model_name:
             continue
-        row = {"_type": model_name, "_id": doc.get("_id")}
-        for name, dtype in props.items():
-            if name in doc:
-                row[name] = _response_value(doc[name], dtype or "")
+        row = {"_type": model_name, "_id": _response_id(doc.get("_id"))}
+        for key, value in doc.items():
+            if key not in META_KEYS and _is_visible(str(key), props, visible):
+                row[str(key)] = _response_value(value, str(key), props, visible)
         rows.append(row)
     return rows
 
 
-def get_model_props(model: Model, prop_filter: Q | None = None) -> dict[str, str]:
-    """`{property name: type}` of the model, inherited ones included; `prop_filter` keeps only the matching."""
+def _load_model_props(model: Model) -> dict[str, tuple[int, str]]:
+    """`{property path: (property id, type)}` of the model, inherited ones included."""
     props = {}
     # Farthest base first, so that nearer declarations override.
     for queryset in [*reversed(model.get_base_props().values()), model.get_given_props()]:
-        for prop in queryset:
-            if metadata := prop.metadata.first():
-                props[metadata.name] = (prop.pk, metadata.type)
-    if prop_filter is not None:
-        allowed = set(
-            Property.objects.filter(pk__in=[pk for pk, _type in props.values()])
-            .filter(prop_filter)
-            .values_list("pk", flat=True)
-        )
-        props = {name: value for name, value in props.items() if value[0] in allowed}
-    return {name: dtype for name, (_pk, dtype) in props.items()}
+        for prop in queryset.prefetch_related("metadata"):
+            if metadata := min(prop.metadata.all(), key=lambda item: item.pk, default=None):
+                props[metadata.name] = (prop.pk, metadata.type or "")
+    return props
+
+
+def get_model_props(model: Model) -> dict[str, str]:
+    """`{property path: type}` of the model, inherited ones included."""
+    return {name: dtype for name, (_pk, dtype) in _load_model_props(model).items()}
+
+
+def _get_visible_props(model: Model, prop_filter: Q | None) -> tuple[dict[str, str], dict[str, str]]:
+    """All properties of the model and the ones matching `prop_filter`."""
+    loaded = _load_model_props(model)
+    props = {name: dtype for name, (_pk, dtype) in loaded.items()}
+    if prop_filter is None:
+        return props, props
+    allowed = set(
+        Property.objects.filter(pk__in=[pk for pk, _dtype in loaded.values()])
+        .filter(prop_filter)
+        .values_list("pk", flat=True)
+    )
+    return props, {name: dtype for name, (pk, dtype) in loaded.items() if pk in allowed}
 
 
 def get_dataset_models(dataset: Dataset) -> list[Model]:
@@ -177,7 +245,7 @@ def get_example_data(model: Model, uuid: str | None = None, prop_filter: Q | Non
     documents = read_examples(model.dataset)
     if not documents:
         return None
-    rows = to_response_rows(documents, model.full_name, get_model_props(model, prop_filter))
+    rows = to_response_rows(documents, model.full_name, *_get_visible_props(model, prop_filter))
     if uuid:
         return next((row for row in rows if str(row.get("_id")) == uuid), None)
     return {"_data": rows} if rows else None
@@ -189,12 +257,16 @@ def with_example_data(
     uuid: str | None = None,
     limit: int = 1,
     prop_filter: Q | None = None,
+    filtered: bool = False,
 ) -> tuple[dict, bool]:
     """Spinta's answer, or example data when Spinta has no data of the model. Second value tells which."""
     if not has_no_data(data):
         return data, False
     example = get_example_data(model, uuid, prop_filter)
     if example is None:
+        return data, False
+    # A missing record or an empty filtered result does not mean the model has no data.
+    if (uuid or filtered) and not has_no_data(get_data_from_spinta(model, query="limit(1)")):
         return data, False
     if not uuid:
         example = {"_data": example["_data"][:limit]}

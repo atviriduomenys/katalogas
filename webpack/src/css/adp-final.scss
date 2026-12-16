@@ -81,7 +81,7 @@ $primary: #007db2;
 
 .dataset-description a {
   display: inline-block;
-  max-width: 42ch;
+  max-width: min(42ch, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

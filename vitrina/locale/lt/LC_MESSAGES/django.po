@@ -7153,6 +7153,42 @@ msgstr ""
 msgid "Mažiau"
 msgstr ""
 
+#: vitrina/templates/menu.html
+msgid "Įveskite pavadinimą, pvz. registrų"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Daugiausiai duomenų išteklių"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "išt."
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Organizacijų nerasta"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Visos organizacijos"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Pagalba"
+msgstr ""
+
+#: vitrina/templates/component/menu.html
+msgid "Į pagrindinį puslapį"
+msgstr ""
+
+#: vitrina/templates/component/menu.html
+msgid "Naudotojo meniu"
+msgstr ""
+
+#: vitrina/templates/component/menu.html
+msgid "Prisijungta kaip"
+msgstr ""
+
 #: vitrina/messages/models.py
 msgid "Visos institucijos"
 msgstr ""

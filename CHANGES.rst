@@ -31,6 +31,14 @@ https://github.com/atviriduomenys/katalogas/issues/2876
 - Remove category icon from ``Dataset`` list items.
 - Tidy up ``Dataset`` list and change the order in which properties are displayed.
 
+https://github.com/atviriduomenys/katalogas/issues/2826
+
+- Add home button to navbar.
+- Main content button is hidden until it gets focus.
+- ``For data providers`` and ``More`` navbar items are grouped together.
+- User navbar item shows icon instead of user name.
+- Add search for ``Organization`` navbar item.
+
 https://github.com/atviriduomenys/katalogas/pull/2798
 
 - Add ``/public/api/1/stats`` endpoint with organization, dataset and use case counts for the

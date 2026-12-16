@@ -31,6 +31,26 @@ https://github.com/atviriduomenys/katalogas/issues/2876
 - Remove category icon from ``Dataset`` list items.
 - Tidy up ``Dataset`` list and change the order in which properties are displayed.
 
+https://github.com/atviriduomenys/katalogas/issues/2830
+
+- Add search option for ``Dataset`` ``creator`` filter.
+- Add ``Dataset`` ``subclass`` statistics view.
+- For ``Dataset`` ``tags`` filter leave only search field.
+- Combine ``Dataset`` ``creator`` and ``publisher`` filters with tabs.
+- Show only 5 top values in filters.
+- Move ``HVD`` filter to top section as a button.
+- Remove ``My organization datasets`` link.
+- Add ``Metadata catalog`` filter and its statistics view.
+- Add ``Geoportal`` themed category to landing page.
+
+https://github.com/atviriduomenys/katalogas/issues/2826
+
+- Add home button to navbar.
+- Main content button is hidden until it gets focus.
+- ``For data providers`` and ``More`` navbar items are grouped together.
+- User navbar item shows icon instead of user name.
+- Add search for ``Organization`` navbar item.
+
 https://github.com/atviriduomenys/katalogas/pull/2798
 
 - Add ``/public/api/1/stats`` endpoint with organization, dataset and use case counts for the
@@ -48,6 +68,32 @@ https://github.com/atviriduomenys/katalogas/issues/2897
 
 - Fix the login error ``'NoneType' object has no attribute 'path'``. The task list now skips a
   representative of a dataset without an organization, or of a deleted organization or dataset.
+
+https://github.com/atviriduomenys/katalogas/issues/2712
+
+- Add ``MassMail`` feature on admin side, allowing users to select a group of email addresses and send an email to all selected recipients.
+
+https://github.com/atviriduomenys/dvms/issues/257
+
+- Stop bundling the Font Awesome JS (SVG replacement). It injected an un-nonced ``<style>`` on every
+  page, reported by the strict report-only CSP as ``style-src-elem``. Icons now come only from the
+  already loaded Font Awesome 6 CSS; the unused ``@fortawesome/fontawesome-free`` npm package is removed.
+- Highlight the API response on the ``getall``, ``getone`` and ``changes`` pages with CSS classes instead
+  of inline ``style=""`` attributes (``style-src-attr`` CSP violations). The ``borland`` colours moved
+  to ``css/pygments-api-response.css``.
+
+https://github.com/atviriduomenys/katalogas/issues/2863
+
+- In ``Dataset`` view use ``issued`` as ``Published`` date in ``DatasetDistribution`` table, falling back to ``created``.
+- Sort ``DatasetDistribution`` table items by ``issued``, then ``created``, then ``id``.
+- Fix ``DatasetDistribution`` API views to set file format.
+
+https://github.com/atviriduomenys/katalogas/issues/2858
+
+- Remove ``Dataset`` and ``Publisher`` sections from the landing page.
+- Fix image display issues in the ``Projects`` section.
+- Redesign the ``Requests`` section on the landing page.
+- Replace images in the ``Statistics`` section with real-time graphs.
 
 https://github.com/atviriduomenys/katalogas/issues/2902
 

@@ -82,6 +82,12 @@ https://github.com/atviriduomenys/dvms/issues/257
   of inline ``style=""`` attributes (``style-src-attr`` CSP violations). The ``borland`` colours moved
   to ``css/pygments-api-response.css``.
 
+https://github.com/atviriduomenys/katalogas/issues/2863
+
+- In ``Dataset`` view use ``issued`` as ``Published`` date in ``DatasetDistribution`` table, falling back to ``created``.
+- Sort ``DatasetDistribution`` table items by ``issued``, then ``created``, then ``id``.
+- Fix ``DatasetDistribution`` API views to set file format.
+
 
 v 1.29.0 (2026-11-30)
 ==================

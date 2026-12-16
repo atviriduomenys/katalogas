@@ -7704,6 +7704,18 @@ msgstr "Login failed"
 msgid "Jūsų paskyra yra neaktyvi."
 msgstr "Your account is inactive."
 
+msgid "Viisp autentifikacija pavyko, tačiau viisp platforma neperdavė el. pašto adreso."
+msgstr "Viisp authentication was a success, but viisp did not send an e-mail address."
+
+msgid "Įrašykite el. paštą savo viisp profilyje. Jei jungiatės kaip juridinio asmens atstovas, el. paštą įrašykite to juridinio asmens profilyje."
+msgstr "Add an e-mail address to your viisp profile. If you log in as a representative of a legal entity, add the e-mail address to the profile of that legal entity."
+
+msgid "Patvirtinimo nuoroda neteisinga arba nebegalioja."
+msgstr "The confirmation link is not valid or it expired."
+
+msgid "Prisijunkite per viisp dar kartą. Gausite naują patvirtinimo laišką."
+msgstr "Log in with viisp again. You will get a new confirmation e-mail."
+
 msgid ""
 "Viisp autentifikacija pavyko, tačiau nesutampa el.paštas iš viisp platformos."
 msgstr ""
@@ -7911,3 +7923,100 @@ msgstr "Hide list"
 #: vitrina/datasets/views.py
 msgid "Duomenų išteklių rūšys"
 msgstr "Resource subclasses"
+
+#: vitrina/templates/menu.html
+msgid "Įveskite pavadinimą, pvz. registrų"
+msgstr "Type in the title, e.g. registrų"
+
+#: vitrina/templates/menu.html
+msgid "Daugiausiai duomenų išteklių"
+msgstr "Most resources"
+
+#: vitrina/templates/menu.html
+msgid "išt."
+msgstr "res."
+
+#: vitrina/templates/menu.html
+msgid "Organizacijų nerasta"
+msgstr "No organizations found"
+
+#: vitrina/templates/menu.html
+msgid "Visos organizacijos"
+msgstr "All organizations"
+
+#: vitrina/templates/menu.html
+msgid "Pagalba"
+msgstr "Help"
+
+#: vitrina/templates/component/menu.html
+msgid "Į pagrindinį puslapį"
+msgstr "To home page"
+
+#: vitrina/templates/component/menu.html
+msgid "Naudotojo meniu"
+msgstr "User menu"
+
+#: vitrina/templates/component/menu.html
+msgid "Prisijungta kaip"
+msgstr "Signed in as"
+
+#: vitrina/messages/models.py
+msgid "Visos institucijos"
+msgstr "All institutions"
+
+#: vitrina/messages/models.py
+msgid "Visi koordinatoriai"
+msgstr "All coordinators"
+
+#: vitrina/messages/models.py
+msgid "Visi prisiregistravę naudotojai"
+msgstr "All registered users"
+
+#: vitrina/messages/models.py
+msgid "Visi prenumeratoriai"
+msgstr "All subscribers"
+
+#: vitrina/messages/models.py
+msgid "Visi atvirų duomenų koordinatoriai"
+msgstr "All open data coordinators"
+
+#: vitrina/messages/models.py
+msgid "Visi atvirų duomenų koordinatoriai ir tvarkytojai"
+msgstr "All open data coordinators and managers"
+
+#: vitrina/messages/models.py
+msgid "Visi duomenų išteklių koordinatoriai"
+msgstr "All data resource coordinators"
+
+#: vitrina/messages/models.py
+msgid "Visi duomenų išteklių koordinatoriai ir tvarkytojai"
+msgstr "All data resource coordinators and managers"
+
+#: vitrina/messages/models.py
+msgid "Gavėjų grupė"
+msgstr "Recipient group"
+
+#: vitrina/messages/models.py
+msgid "Tema"
+msgstr "Subject"
+
+#: vitrina/messages/models.py
+msgid "Siųsti"
+msgstr "Send"
+
+#: vitrina/messages/models.py
+msgid "Masinis laiško siuntimas"
+msgstr "Mass mail"
+
+#: vitrina/messages/models.py
+msgid "Masinis laiškų siuntimas"
+msgstr "Mass mails"
+
+#: vitrina/messages/admin.py
+msgid "Gavėjų sąrašas tuščias. Laiškas nebuvo išsiųstas."
+msgstr "The recipient list is empty. The email was not sent."
+
+#: vitrina/messages/admin.py
+#, python-format
+msgid "Laiškas buvo pridėtas į eilę: %(count)s gavėjai."
+msgstr "The email was successfully added to the queue: %(count)s recipients."

@@ -7067,6 +7067,18 @@ msgstr ""
 msgid "Jūsų paskyra yra neaktyvi."
 msgstr ""
 
+msgid "Viisp autentifikacija pavyko, tačiau viisp platforma neperdavė el. pašto adreso."
+msgstr ""
+
+msgid "Įrašykite el. paštą savo viisp profilyje. Jei jungiatės kaip juridinio asmens atstovas, el. paštą įrašykite to juridinio asmens profilyje."
+msgstr ""
+
+msgid "Patvirtinimo nuoroda neteisinga arba nebegalioja."
+msgstr ""
+
+msgid "Prisijunkite per viisp dar kartą. Gausite naują patvirtinimo laišką."
+msgstr ""
+
 msgid ""
 "Viisp autentifikacija pavyko, tačiau nesutampa el.paštas iš viisp platformos."
 msgstr ""
@@ -7139,6 +7151,127 @@ msgstr ""
 
 #: vitrina/datasets/templates/vitrina/datasets/list.html
 msgid "Mažiau"
+msgstr ""
+
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Didelės vertės rinkiniai"
+msgstr ""
+
+#: vitrina/datasets/views.py
+msgid "Duomenų skelbėjas - institucija atsakinga už duomenų publikavimą."
+msgstr ""
+
+#: vitrina/datasets/views.py
+msgid "Duomenų rengėjas - institucija atsakinga už duomenų sukūrimą."
+msgstr ""
+
+#: vitrina/datasets/views.py
+msgid "Rodyti sąrašą"
+msgstr ""
+
+#: vitrina/datasets/views.py
+msgid "Suskleisti sąrašą"
+msgstr ""
+
+#: vitrina/datasets/views.py
+msgid "Duomenų išteklių rūšys"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Įveskite pavadinimą, pvz. registrų"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Daugiausiai duomenų išteklių"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "išt."
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Organizacijų nerasta"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Visos organizacijos"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Pagalba"
+msgstr ""
+
+#: vitrina/templates/component/menu.html
+msgid "Į pagrindinį puslapį"
+msgstr ""
+
+#: vitrina/templates/component/menu.html
+msgid "Naudotojo meniu"
+msgstr ""
+
+#: vitrina/templates/component/menu.html
+msgid "Prisijungta kaip"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visos institucijos"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi koordinatoriai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi prisiregistravę naudotojai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi prenumeratoriai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi atvirų duomenų koordinatoriai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi atvirų duomenų koordinatoriai ir tvarkytojai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi duomenų išteklių koordinatoriai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Visi duomenų išteklių koordinatoriai ir tvarkytojai"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Gavėjų grupė"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Tema"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Siųsti"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Masinis laiško siuntimas"
+msgstr ""
+
+#: vitrina/messages/models.py
+msgid "Masinis laiškų siuntimas"
+msgstr ""
+
+#: vitrina/messages/admin.py
+msgid "Gavėjų sąrašas tuščias. Laiškas nebuvo išsiųstas."
+msgstr ""
+
+#: vitrina/messages/admin.py
+#, python-format
+msgid "Laiškas buvo pridėtas į eilę: %(count)s gavėjai."
 msgstr ""
 
 #: vitrina/templates/landing/requests.html

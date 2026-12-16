@@ -3,8 +3,10 @@ from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 from django.conf import settings
+from django.utils.timezone import localtime
 from django.contrib.contenttypes.models import ContentType
 from django.core import mail
+from django.http import QueryDict
 from django.urls import reverse
 from django_webtest import DjangoTestApp
 
@@ -57,6 +59,7 @@ from vitrina.datasets.models import (
     Relation,
     Attribution,
     DCATResourceSubclass,
+    DatasetGroup,
 )
 from vitrina.messages.models import Subscription
 from vitrina.orgs.factories import OrganizationFactory
@@ -68,7 +71,7 @@ from vitrina.projects.factories import ProjectFactory
 from vitrina.requests.factories import RequestObjectFactory, RequestFactory, RequestAssignmentFactory
 from vitrina.requests.models import RequestObject
 from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
-from vitrina.resources.models import Format
+from vitrina.resources.models import Format, DatasetDistribution
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure.factories import ModelFactory, MetadataFactory, VersionFactory
 from vitrina.structure import VersionStatus
@@ -445,6 +448,25 @@ class TestDatasetDetailView:
         assert data_service.endpoint_type.title in response.text
         assert endpoint_description_format.title not in response.text
 
+    def test_dataset_distribution_order(self, app: DjangoTestApp):
+        dataset = DatasetFactory()
+        distribution_1 = DatasetDistributionFactory(dataset=dataset, issued="2020-10-15")
+        distribution_2 = DatasetDistributionFactory(dataset=dataset, issued="2020-10-10")
+        distribution_3 = DatasetDistributionFactory(dataset=dataset)
+        distribution_4 = DatasetDistributionFactory(dataset=dataset, issued="2020-10-10")
+        distribution_5 = DatasetDistributionFactory(dataset=dataset)
+        DatasetDistribution.objects.filter(pk=distribution_5.pk).update(created=datetime(2020, 10, 12))
+
+        response = app.get(reverse("dataset-detail", kwargs={"pk": dataset.pk})).follow()
+
+        assert list(response.context["resources"]) == [
+            distribution_3,
+            distribution_1,
+            distribution_5,
+            distribution_4,
+            distribution_2,
+        ]
+
 
 class TestDatasetListView:
     def test_dataset_list_view_anon_user_with_datasets(self, app: DjangoTestApp):
@@ -482,19 +504,9 @@ class TestDatasetListView:
         resp = app.get(reverse("dataset-list"))
         assert len(resp.context["object_list"]) == 2
 
-    def test_org_dataset_url_is_hidden_for_anon_user(self, app: DjangoTestApp):
-        resp = app.get(reverse("dataset-list"))
-        assert not resp.html.find(id="org-dataset-url")
-
     def test_manager_dataset_url_is_hidden_for_anon_user(self, app: DjangoTestApp):
         resp = app.get(reverse("dataset-list"))
         assert not resp.html.find(id="manager-dataset-url")
-
-    def test_org_dataset_url_is_hidden_for_normal_user(self, app: DjangoTestApp):
-        user = User.objects.create_user(email="test@test.com", password="test123")
-        app.set_user(user)
-        resp = app.get(reverse("dataset-list"))
-        assert not resp.html.find(id="org-dataset-url")
 
     @pytest.mark.parametrize(
         "is_staff,can_view",
@@ -546,14 +558,6 @@ class TestDatasetListView:
         resp = app.get(reverse("dataset-list"))
         assert not resp.html.find(id="manager-dataset-url")
 
-    def test_org_dataset_url_is_shown_for_coordinator(self, app: DjangoTestApp):
-        org = OrganizationFactory()
-        DatasetFactory(organization=org)
-        user = User.objects.create_user(email="test@test.com", password="test123", organization=org)
-        app.set_user(user)
-        resp = app.get(reverse("dataset-list"))
-        assert resp.html.find(id="org-dataset-url")
-
     @pytest.mark.parametrize(
         "role",
         [
@@ -576,58 +580,6 @@ class TestDatasetListView:
         resp = app.get(reverse("dataset-list"))
 
         assert resp.html.find(id="manager-dataset-url")
-
-    def test_org_datasets_are_shown_for_coordinator(self, app: DjangoTestApp):
-        org = OrganizationFactory()
-        dataset = DatasetFactory(title="testt", organization=org)
-
-        user = User.objects.create_user(
-            email="test@test.com",
-            password="test123",
-            organization=org,
-        )
-
-        RepresentativeFactory(
-            content_type=ContentType.objects.get_for_model(Organization),
-            object_id=org.pk,
-            role=Representative.RESOURCE_COORDINATOR,
-            user=user,
-        )
-
-        app.set_user(user)
-
-        resp = app.get(reverse("dataset-list"))
-        resp = resp.click(linkid="org-dataset-url")
-        assert [int(obj.pk) for obj in resp.context["object_list"]] == [dataset.pk]
-
-    def test_org_datasets_are_shown_for_open_data_coordinator(self, app: DjangoTestApp):
-        org = OrganizationFactory()
-        public_dataset = DatasetFactory(title="public_ds", organization=org, access_rights=Dataset.PUBLIC)
-        restricted_dataset = DatasetFactory(title="restricted_ds", organization=org, access_rights=Dataset.RESTRICTED)
-        confidential_dataset = DatasetFactory(
-            title="confidential_ds", organization=org, access_rights=Dataset.NON_PUBLIC
-        )
-
-        user = User.objects.create_user(
-            email="opendata@test.com",
-            password="test123",
-            organization=org,
-        )
-        RepresentativeFactory(
-            content_type=ContentType.objects.get_for_model(Organization),
-            object_id=org.pk,
-            role=Representative.OPEN_DATA_COORDINATOR,
-            user=user,
-        )
-
-        app.set_user(user)
-
-        resp = app.get(reverse("dataset-list"))
-        resp = resp.click(linkid="org-dataset-url")
-        visible_dataset_ids = [int(obj.pk) for obj in resp.context["object_list"]]
-        assert public_dataset.pk in visible_dataset_ids
-        assert restricted_dataset.pk in visible_dataset_ids
-        assert confidential_dataset.pk not in visible_dataset_ids
 
     def test_manager_datasets_are_shown_for_manager(self, app: DjangoTestApp):
         org = OrganizationFactory()
@@ -1171,6 +1123,61 @@ class TestDatasetListView:
         assert len(response.context["object_list"]) == 1
         for ds in response.context["object_list"]:
             assert ds.get_creators() == [creator2.pk]
+
+    def test_hvd_group_select(self, app: DjangoTestApp):
+        hvd_group = DatasetGroupFactory(name=DatasetGroup.HVD)
+        category = CategoryFactory()
+        DatasetGroupCategoryUriFactory(group=hvd_group, category=category)
+        hvd_dataset = DatasetFactory(title="Test 1", status=Dataset.HAS_DATA)
+        hvd_dataset.category.add(category)
+        hvd_dataset.save()
+
+        dataset = DatasetFactory(title="Test 2", status=Dataset.HAS_DATA)
+
+        response = app.get(reverse("dataset-list") + f"?selected_facets=status_exact:{Dataset.HAS_DATA}&q=Test")
+
+        assert response.context["hvd_group_selected"] is False
+        assert QueryDict(response.context["hvd_group_url"].lstrip("?")) == QueryDict(
+            f"selected_facets=status_exact:{Dataset.HAS_DATA}&selected_facets=groups_exact:{hvd_group.pk}&q=Test"
+        )
+        assert sorted([obj.pk for obj in response.context["object_list"]]) == sorted([hvd_dataset.pk, dataset.pk])
+
+        response = response.click(linkid="hvd-group")
+
+        assert response.context["hvd_group_selected"] is True
+        assert QueryDict(response.context["hvd_group_url"].lstrip("?")) == QueryDict(
+            f"selected_facets=status_exact:{Dataset.HAS_DATA}&q=Test"
+        )
+        assert sorted([obj.pk for obj in response.context["object_list"]]) == sorted([hvd_dataset.pk])
+
+    def test_hvd_group_deselect(self, app: DjangoTestApp):
+        hvd_group = DatasetGroupFactory(name=DatasetGroup.HVD)
+        category = CategoryFactory()
+        DatasetGroupCategoryUriFactory(group=hvd_group, category=category)
+        hvd_dataset = DatasetFactory(title="Test 1", status=Dataset.HAS_DATA)
+        hvd_dataset.category.add(category)
+        hvd_dataset.save()
+
+        dataset = DatasetFactory(title="Test 2", status=Dataset.HAS_DATA)
+
+        response = app.get(
+            reverse("dataset-list")
+            + f"?selected_facets=status_exact:{Dataset.HAS_DATA}&selected_facets=groups_exact:{hvd_group.pk}&q=Test"
+        )
+
+        assert response.context["hvd_group_selected"] is True
+        assert QueryDict(response.context["hvd_group_url"].lstrip("?")) == QueryDict(
+            f"selected_facets=status_exact:{Dataset.HAS_DATA}&q=Test"
+        )
+        assert sorted([obj.pk for obj in response.context["object_list"]]) == sorted([hvd_dataset.pk])
+
+        response = response.click(linkid="hvd-group")
+
+        assert response.context["hvd_group_selected"] is False
+        assert QueryDict(response.context["hvd_group_url"].lstrip("?")) == QueryDict(
+            f"selected_facets=status_exact:{Dataset.HAS_DATA}&selected_facets=groups_exact:{hvd_group.pk}&q=Test"
+        )
+        assert sorted([obj.pk for obj in response.context["object_list"]]) == sorted([hvd_dataset.pk, dataset.pk])
 
 
 class TestDatasetUpdateView:
@@ -4183,10 +4190,10 @@ def test_dataset_dynamic_resources(app: DjangoTestApp):
         [
             "",
             resource.title,
-            "-",
+            str(resource.file.size),
             "Saugykla API",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "PeržiūrėtiAtsisiųsti",
             "Redaguoti",
             "Ištrinti",
@@ -4196,8 +4203,8 @@ def test_dataset_dynamic_resources(app: DjangoTestApp):
             "TestModel",
             "-",
             "JSON",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "",
             "",
             "Atidaryti",
@@ -4207,8 +4214,8 @@ def test_dataset_dynamic_resources(app: DjangoTestApp):
             "TestModel",
             "-",
             "JSONL",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "",
             "",
             "Atidaryti",
@@ -4218,8 +4225,8 @@ def test_dataset_dynamic_resources(app: DjangoTestApp):
             "TestModel",
             "-",
             "RDF",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "",
             "",
             "Atidaryti",
@@ -4229,8 +4236,8 @@ def test_dataset_dynamic_resources(app: DjangoTestApp):
             "TestModel",
             "-",
             "CSV",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "",
             "",
             "Atidaryti",
@@ -4277,10 +4284,10 @@ def test_dataset_dynamic_resources_multiple_models(app: DjangoTestApp):
         [
             "",
             resource.title,
-            "-",
+            str(resource.file.size),
             "Saugykla API",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "PeržiūrėtiAtsisiųsti",
             "Redaguoti",
             "Ištrinti",
@@ -4290,8 +4297,8 @@ def test_dataset_dynamic_resources_multiple_models(app: DjangoTestApp):
             "TestModel",
             "-",
             "JSON",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "",
             "",
             "Atidaryti",
@@ -4301,8 +4308,8 @@ def test_dataset_dynamic_resources_multiple_models(app: DjangoTestApp):
             "TestModel",
             "-",
             "JSONL",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "",
             "",
             "Atidaryti",
@@ -4312,8 +4319,8 @@ def test_dataset_dynamic_resources_multiple_models(app: DjangoTestApp):
             "TestModel",
             "-",
             "RDF",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "",
             "",
             "Atidaryti",
@@ -4323,8 +4330,8 @@ def test_dataset_dynamic_resources_multiple_models(app: DjangoTestApp):
             "TestModel",
             "-",
             "CSV",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "",
             "",
             "Atidaryti",
@@ -4334,8 +4341,8 @@ def test_dataset_dynamic_resources_multiple_models(app: DjangoTestApp):
             "TestModel2",
             "-",
             "CSV",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "",
             "",
             "Atidaryti",
@@ -4345,8 +4352,8 @@ def test_dataset_dynamic_resources_multiple_models(app: DjangoTestApp):
             "TestModel3",
             "-",
             "CSV",
-            resource.created.strftime("%Y-%m-%d"),
-            resource.modified.strftime("%Y-%m-%d"),
+            localtime(resource.created).strftime("%Y-%m-%d"),
+            localtime(resource.modified).strftime("%Y-%m-%d"),
             "",
             "",
             "Atidaryti",
@@ -4444,7 +4451,7 @@ def test_dataset_rdf_download__dataset_with_landing_page(app: DjangoTestApp):
         <dct:description xml:lang="lt">Duomenų rinkinio aprašymas.</dct:description>
         <dcat:theme rdf:resource="http://publications.europa.eu/resource/authority/data-theme/ENVI"/>
         <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2016-08-01</dct:issued>
-        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dataset.modified.strftime("%Y-%m-%d")}</dct:modified>
+        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dataset.modified).strftime("%Y-%m-%d")}</dct:modified>
         <dct:accessRights rdf:resource="http://publications.europa.eu/resource/authority/access-right/PUBLIC"/>
         <dct:publisher>
             <foaf:Organization>
@@ -4466,8 +4473,8 @@ def test_dataset_rdf_download__dataset_with_landing_page(app: DjangoTestApp):
                 <dct:type rdf:resource="http://publications.europa.eu/resource/authority/distribution-type/DOWNLOADABLE_FILE"/>
                 <dct:title xml:lang="lt">Failas 1</dct:title>
                 <dct:description xml:lang="lt">Failas su prieigos nuoroda</dct:description>
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist1.created.strftime("%Y-%m-%d")}</dct:issued>
-                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist1.created.strftime("%Y-%m-%d")}</dct:modified>
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist1.created).strftime("%Y-%m-%d")}</dct:issued>
+                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist1.created).strftime("%Y-%m-%d")}</dct:modified>
                 <dcat:accessURL rdf:resource="{dist1.access_url}"/>
                 <dcat:downloadURL rdf:resource="http://localhost{dist1.file.url}"/>
                 <dct:rights>
@@ -4491,8 +4498,8 @@ def test_dataset_rdf_download__dataset_with_landing_page(app: DjangoTestApp):
                 <dct:type rdf:resource="http://publications.europa.eu/resource/authority/distribution-type/DOWNLOADABLE_FILE"/>
                 <dct:title xml:lang="lt">Failas 2</dct:title>
                 <dct:description xml:lang="lt">Failas be prieigos nuorodos</dct:description>
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist2.created.strftime("%Y-%m-%d")}</dct:issued>
-                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist2.created.strftime("%Y-%m-%d")}</dct:modified>
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist2.created).strftime("%Y-%m-%d")}</dct:issued>
+                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist2.created).strftime("%Y-%m-%d")}</dct:modified>
                 <dcat:accessURL rdf:resource="{dataset.landing_page}"/>
                 <dcat:downloadURL rdf:resource="http://localhost{dist2.file.url}"/>
                 <dct:rights>
@@ -4604,7 +4611,7 @@ def test_dataset_rdf_download__dataset_without_landing_page(app: DjangoTestApp):
         <dct:description xml:lang="lt">Duomenų rinkinio aprašymas.</dct:description>
         <dcat:theme rdf:resource="http://publications.europa.eu/resource/authority/data-theme/ENVI"/>
         <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2016-08-01</dct:issued>
-        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dataset.modified.strftime("%Y-%m-%d")}</dct:modified>
+        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dataset.modified).strftime("%Y-%m-%d")}</dct:modified>
         <dct:accessRights rdf:resource="http://publications.europa.eu/resource/authority/access-right/PUBLIC"/>
         <dct:publisher>
             <foaf:Organization>
@@ -4625,8 +4632,8 @@ def test_dataset_rdf_download__dataset_without_landing_page(app: DjangoTestApp):
                 <dct:type rdf:resource="http://publications.europa.eu/resource/authority/distribution-type/DOWNLOADABLE_FILE"/>
                 <dct:title xml:lang="lt">Failas 1</dct:title>
                 <dct:description xml:lang="lt">Failas su prieigos nuoroda</dct:description>
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist1.created.strftime("%Y-%m-%d")}</dct:issued>
-                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist1.created.strftime("%Y-%m-%d")}</dct:modified>
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist1.created).strftime("%Y-%m-%d")}</dct:issued>
+                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist1.created).strftime("%Y-%m-%d")}</dct:modified>
                 <dcat:accessURL rdf:resource="{dist1.access_url}"/>
                 <dcat:downloadURL rdf:resource="http://localhost{dist1.file.url}"/>
                 <dct:rights>
@@ -4650,8 +4657,8 @@ def test_dataset_rdf_download__dataset_without_landing_page(app: DjangoTestApp):
                 <dct:type rdf:resource="http://publications.europa.eu/resource/authority/distribution-type/DOWNLOADABLE_FILE"/>
                 <dct:title xml:lang="lt">Failas 2</dct:title>
                 <dct:description xml:lang="lt">Failas be prieigos nuorodos</dct:description>
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist2.created.strftime("%Y-%m-%d")}</dct:issued>
-                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist2.created.strftime("%Y-%m-%d")}</dct:modified>
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist2.created).strftime("%Y-%m-%d")}</dct:issued>
+                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist2.created).strftime("%Y-%m-%d")}</dct:modified>
                 <dcat:accessURL rdf:resource="http://localhost{dist2.file.url}"/>
                 <dcat:downloadURL rdf:resource="http://localhost{dist2.file.url}"/>
                 <dct:rights>
@@ -4819,7 +4826,7 @@ def test_dataset_rdf_download__dataset_with_spinta_data(app: DjangoTestApp):
         <dct:description xml:lang="lt">Duomenų rinkinio aprašymas.</dct:description>
         <dcat:theme rdf:resource="http://publications.europa.eu/resource/authority/data-theme/ENVI"/>
         <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2016-08-01</dct:issued>
-        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dataset.modified.strftime("%Y-%m-%d")}</dct:modified>
+        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dataset.modified).strftime("%Y-%m-%d")}</dct:modified>
         <dct:accessRights rdf:resource="http://publications.europa.eu/resource/authority/access-right/PUBLIC"/>
         <dct:publisher>
             <foaf:Organization>
@@ -4840,8 +4847,8 @@ def test_dataset_rdf_download__dataset_with_spinta_data(app: DjangoTestApp):
                 <dct:type rdf:resource="URL"/>
                 <dct:title xml:lang="lt">Duomenys</dct:title>
                 <dct:description xml:lang="lt">Duomenys iš spintos</dct:description>
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist.created.strftime("%Y-%m-%d")}</dct:issued>
-                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist.created.strftime("%Y-%m-%d")}</dct:modified>
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist.created).strftime("%Y-%m-%d")}</dct:issued>
+                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist.created).strftime("%Y-%m-%d")}</dct:modified>
                 <dcat:accessURL rdf:resource="{SPINTA_SERVER_URL}/test/dataset"/>
                 <dcat:downloadURL rdf:resource="{SPINTA_SERVER_URL}/test/dataset/:all/:format/json"/>
                 <dcat:accessService rdf:resource="http://localhost/datasets/{data_service.pk}/"/>
@@ -4866,8 +4873,8 @@ def test_dataset_rdf_download__dataset_with_spinta_data(app: DjangoTestApp):
                 <dct:type rdf:resource="URL"/>
                 <dct:title xml:lang="lt">Duomenys</dct:title>
                 <dct:description xml:lang="lt">Duomenys iš spintos</dct:description>
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist.created.strftime("%Y-%m-%d")}</dct:issued>
-                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist.created.strftime("%Y-%m-%d")}</dct:modified>
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist.created).strftime("%Y-%m-%d")}</dct:issued>
+                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist.created).strftime("%Y-%m-%d")}</dct:modified>
                 <dcat:accessURL rdf:resource="{SPINTA_SERVER_URL}/test/dataset"/>
                 <dcat:downloadURL rdf:resource="{SPINTA_SERVER_URL}/test/dataset/:all/:format/jsonl"/>
                 <dcat:accessService rdf:resource="http://localhost/datasets/{data_service.pk}/"/>
@@ -4886,8 +4893,8 @@ def test_dataset_rdf_download__dataset_with_spinta_data(app: DjangoTestApp):
                 <dct:type rdf:resource="URL"/>
                 <dct:title xml:lang="lt">Duomenys</dct:title>
                 <dct:description xml:lang="lt">Duomenys iš spintos</dct:description>
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist.created.strftime("%Y-%m-%d")}</dct:issued>
-                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist.created.strftime("%Y-%m-%d")}</dct:modified>
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist.created).strftime("%Y-%m-%d")}</dct:issued>
+                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist.created).strftime("%Y-%m-%d")}</dct:modified>
                 <dcat:accessURL rdf:resource="{SPINTA_SERVER_URL}/test/dataset"/>
                 <dcat:downloadURL rdf:resource="{SPINTA_SERVER_URL}/test/dataset/:all/:format/rdf"/>
                 <dcat:accessService rdf:resource="http://localhost/datasets/{data_service.pk}/"/>
@@ -4912,8 +4919,8 @@ def test_dataset_rdf_download__dataset_with_spinta_data(app: DjangoTestApp):
                 <dct:type rdf:resource="URL"/>
                 <dct:title xml:lang="lt">Duomenys</dct:title>
                 <dct:description xml:lang="lt">Duomenys iš spintos</dct:description>
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist.created.strftime("%Y-%m-%d")}</dct:issued>
-                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist.created.strftime("%Y-%m-%d")}</dct:modified>
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist.created).strftime("%Y-%m-%d")}</dct:issued>
+                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dist.created).strftime("%Y-%m-%d")}</dct:modified>
                 <dcat:accessURL rdf:resource="{SPINTA_SERVER_URL}/test/dataset"/>
                 <dcat:downloadURL rdf:resource="{SPINTA_SERVER_URL}/test/dataset/TestModel/:format/csv"/>
                 <dcat:accessService rdf:resource="http://localhost/datasets/{data_service.pk}/"/>
@@ -5009,7 +5016,7 @@ def test_dataset_rdf_download__datas_service(app: DjangoTestApp):
         <dct:description xml:lang="lt">Duomenų rinkinio aprašymas.</dct:description>
         <dcat:theme rdf:resource="http://publications.europa.eu/resource/authority/data-theme/ENVI"/>
         <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2016-08-01</dct:issued>
-        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dataset.modified.strftime("%Y-%m-%d")}</dct:modified>
+        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{localtime(dataset.modified).strftime("%Y-%m-%d")}</dct:modified>
         <dct:accessRights rdf:resource="http://publications.europa.eu/resource/authority/access-right/PUBLIC"/>
         <dct:publisher>
             <foaf:Organization>
@@ -5274,3 +5281,67 @@ def test_autocomplete_tags_without_limit(app: DjangoTestApp, monkeypatch):
     app.set_user(UserFactory())
     resp = app.get(reverse("autocomplete_tags"), {"q": "wat"})
     assert resp.json == {"options": [{"value": "water", "label": "water"}], "more": False}
+
+
+@pytest.mark.django_db
+def test_dataset_get_catalogs(app: DjangoTestApp):
+    organization = OrganizationFactory()
+    dataset_subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.DATASET)
+    is_subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.INFORMATION_SYSTEM)
+    catalog_subclass = DCATResourceSubclassFactory(name=DCATResourceSubclass.CATALOG)
+
+    dataset = DatasetFactory(organization=organization, subclass=dataset_subclass)
+    is_dataset = DatasetFactory(organization=organization, subclass=is_subclass)
+    catalog_dataset = DatasetFactory(organization=organization, subclass=catalog_subclass)
+
+    relation = RelationFactory(name=Relation.CATALOG)
+    DatasetRelationFactory(relation=relation, dataset=dataset, part_of=catalog_dataset)
+    DatasetRelationFactory(relation=relation, dataset=dataset, part_of=is_dataset)
+
+    assert dataset.get_catalogs() == [catalog_dataset.pk]
+
+
+class TestUpdateDatasetCreatorFilters:
+    def test_filters_creators_no_datasets(self, app: DjangoTestApp):
+        resp = app.get(reverse("update-dataset-creator-filters") + "?term=test")
+        assert len(resp.context["filter_items"]) == 0
+
+    def test_filters_creators_case_insensitive(self, app: DjangoTestApp):
+        organization = OrganizationFactory(title="Test Organization")
+        dataset = DatasetFactory()
+        attribution = Attribution.objects.get(name=Attribution.CREATOR)
+        DatasetAttributionFactory(dataset=dataset, attribution=attribution, organization=organization)
+        dataset.save()
+        resp = app.get(reverse("update-dataset-creator-filters") + "?term=TEST")
+
+        assert [item.title for item in resp.context["filter_items"]] == [organization.title]
+
+    def test_excludes_non_matching_creators(self, app: DjangoTestApp):
+        organization = OrganizationFactory(title="Test Organization")
+        dataset = DatasetFactory()
+        attribution = Attribution.objects.get(name=Attribution.CREATOR)
+        DatasetAttributionFactory(dataset=dataset, attribution=attribution, organization=organization)
+        dataset.save()
+        resp = app.get(reverse("update-dataset-creator-filters") + "?term=xyz")
+
+        assert len(resp.context["filter_items"]) == 0
+
+    def test_does_not_return_filter_items_when_term_too_short(self, app: DjangoTestApp):
+        organization = OrganizationFactory(title="Test Organization")
+        dataset = DatasetFactory()
+        attribution = Attribution.objects.get(name=Attribution.CREATOR)
+        DatasetAttributionFactory(dataset=dataset, attribution=attribution, organization=organization)
+        dataset.save()
+        resp = app.get(reverse("update-dataset-creator-filters") + "?term=Te")
+
+        assert len(resp.context["filter_items"]) == 0
+
+    def test_does_not_return_filter_items_without_term(self, app: DjangoTestApp):
+        organization = OrganizationFactory(title="Test Organization")
+        dataset = DatasetFactory()
+        attribution = Attribution.objects.get(name=Attribution.CREATOR)
+        DatasetAttributionFactory(dataset=dataset, attribution=attribution, organization=organization)
+        dataset.save()
+        resp = app.get(reverse("update-dataset-creator-filters"))
+
+        assert len(resp.context["filter_items"]) == 0

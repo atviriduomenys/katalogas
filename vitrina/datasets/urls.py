@@ -64,6 +64,9 @@ from vitrina.datasets.views import (
     DatasetChildResourceListView,
     ResourceSubclassCreateView,
     DatasetChildResourceCreateView,
+    UpdateDatasetCreatorFilters,
+    DatasetSubclassView,
+    DatasetsCatalogsView,
 )
 
 urlpatterns = [
@@ -71,6 +74,11 @@ urlpatterns = [
         "update-dataset-org-filters/",
         UpdateDatasetOrgFilters.as_view(),
         name="update-dataset-org-filters",
+    ),
+    path(
+        "update-dataset-creator-filters/",
+        UpdateDatasetCreatorFilters.as_view(),
+        name="update-dataset-creator-filters",
     ),
     path(
         "update-dataset-cat-filters/",
@@ -165,6 +173,11 @@ urlpatterns = [
         "datasets/stats/creator/",
         DatasetsCreatorsView.as_view(),
         name="dataset-stats-creator",
+    ),
+    path(
+        "datasets/stats/catalog/",
+        DatasetsCatalogsView.as_view(),
+        name="dataset-stats-catalog",
     ),
     path(
         "orgs/<int:pk>/datasets/add/",
@@ -300,6 +313,11 @@ urlpatterns = [
         name="dataset-stats-jurisdiction",
     ),
     path(
+        "dataset/stats/subclass/",
+        DatasetSubclassView.as_view(),
+        name="dataset-stats-subclass",
+    ),
+    path(
         "dataset/atviru-duomenu-katalogo-api/",
         OpenDataPortalDatasetDetailView.as_view(),
         name="open-data-portal-dataset",
@@ -361,7 +379,7 @@ urlpatterns = [
         name="dataset-plans-history",
     ),
     path(
-        "datasets/<int:pk>/members/<int:rep_id>/api/<key>",
+        "datasets/<int:pk>/members/<int:rep_id>/api/",
         DatasetRepresentativeApiKeyView.as_view(),
         name="dataset-representative-api-key",
     ),

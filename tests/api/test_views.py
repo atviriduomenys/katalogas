@@ -6,6 +6,8 @@ import pytest
 from django.test import TestCase
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.sites.models import Site
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django_webtest import DjangoTestApp
@@ -19,6 +21,8 @@ from vitrina.api.models import ApiKey
 from vitrina.catalogs.factories import CatalogFactory
 from vitrina.classifiers.factories import CategoryFactory
 from vitrina.datasets.factories import (
+    AttributionFactory,
+    DatasetAttributionFactory,
     DatasetFactory,
     DatasetRelationFactory,
     DatasetServiceFactory,
@@ -28,7 +32,7 @@ from vitrina.datasets.factories import (
     DatasetGroupCategoryUriFactory,
     RelationFactory,
 )
-from vitrina.datasets.models import Dataset, Relation
+from vitrina.datasets.models import Attribution, Dataset, Relation
 from vitrina.orgs.factories import RepresentativeFactory, OrganizationFactory
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.statistics.models import ModelDownloadStats
@@ -38,7 +42,8 @@ from vitrina.classifiers.factories import FrequencyFactory
 from vitrina.resources.factories import FileFormat
 from vitrina.utils import RevisionComment, RevisionSource
 
-from vitrina.api.helpers import _encode_xml_control_chars, get_datasets_for_rdf
+from vitrina.api.helpers import _encode_xml_control_chars, cached_edp_feed, get_datasets_for_rdf, render_rdf
+from vitrina.sparql.tasks import build_rdf_feeds
 
 
 @pytest.mark.django_db
@@ -1232,6 +1237,7 @@ def test_create_dataset_distribution_with_empty_file(app: DjangoTestApp):
 def test_create_dataset_distribution_with_file(app: DjangoTestApp):
     domain = Site.objects.get_current().domain
     dataset = DatasetFactory()
+    FileFormat(extension="CSV")
     ct = ContentType.objects.get_for_model(dataset.organization)
     representative = RepresentativeFactory(
         content_type=ct,
@@ -1267,6 +1273,7 @@ def test_create_dataset_distribution_with_file(app: DjangoTestApp):
         "upload_to_storage": distribution.upload_to_storage,
         "data_last_updated": None,
     }
+    assert distribution.format.extension == "CSV"
 
 
 @pytest.mark.django_db
@@ -1314,6 +1321,7 @@ def test_create_dataset_distribution_with_url(app: DjangoTestApp):
 def test_create_dataset_distribution_with_overwrite(app: DjangoTestApp):
     domain = Site.objects.get_current().domain
     distribution = DatasetDistributionFactory()
+    FileFormat(extension="CSV")
     ct = ContentType.objects.get_for_model(distribution.dataset.organization)
     representative = RepresentativeFactory(
         content_type=ct,
@@ -1351,6 +1359,7 @@ def test_create_dataset_distribution_with_overwrite(app: DjangoTestApp):
         "data_last_updated": res.json["data_last_updated"],
     }
     assert res.json["data_last_updated"] is not None
+    assert distribution.format.extension == "CSV"
 
 
 @pytest.mark.parametrize("access_rights", [Dataset.NON_PUBLIC, Dataset.CONFIDENTIAL])
@@ -1576,6 +1585,7 @@ def test_put_create_dataset_distribution_with_empty_file(app: DjangoTestApp):
 def test_put_create_dataset_distribution_with_file(app: DjangoTestApp):
     domain = Site.objects.get_current().domain
     dataset = DatasetFactory()
+    FileFormat(extension="CSV")
     ct = ContentType.objects.get_for_model(dataset.organization)
     representative = RepresentativeFactory(
         content_type=ct,
@@ -1611,6 +1621,7 @@ def test_put_create_dataset_distribution_with_file(app: DjangoTestApp):
         "upload_to_storage": distribution.upload_to_storage,
         "data_last_updated": None,
     }
+    assert distribution.format.extension == "CSV"
 
 
 @pytest.mark.django_db
@@ -1996,6 +2007,7 @@ def test_update_dataset_distribution_with_not_allowed_file(app: DjangoTestApp):
 def test_update_dataset_distribution_with_file(app: DjangoTestApp):
     domain = Site.objects.get_current().domain
     distribution = DatasetDistributionFactory()
+    FileFormat(extension="XLSX")
     ct = ContentType.objects.get_for_model(distribution.dataset.organization)
     representative = RepresentativeFactory(
         content_type=ct,
@@ -2009,7 +2021,7 @@ def test_update_dataset_distribution_with_file(app: DjangoTestApp):
             ("region", "Geo"),
             ("municipality", "Location"),
         ],
-        files=[("file", "updated_file.csv", b"test")],
+        files=[("file", "updated_file.xlsx", b"test")],
     )
     app.extra_environ.update({"HTTP_AUTHORIZATION": "ApiKey test", "CONTENT_TYPE": content_type})
     res = app.patch(
@@ -2036,6 +2048,7 @@ def test_update_dataset_distribution_with_file(app: DjangoTestApp):
         "data_last_updated": res.json["data_last_updated"],
     }
     assert res.json["data_last_updated"] is not None
+    assert distribution.format.extension == "XLSX"
 
 
 @pytest.mark.django_db
@@ -2089,6 +2102,7 @@ def test_update_dataset_distribution_with_internal_id(app: DjangoTestApp):
     domain = Site.objects.get_current().domain
     dataset = DatasetFactory(internal_id="test")
     distribution = DatasetDistributionFactory(dataset=dataset)
+    FileFormat(extension="XLSX")
     ct = ContentType.objects.get_for_model(dataset.organization)
     representative = RepresentativeFactory(
         content_type=ct,
@@ -2102,7 +2116,7 @@ def test_update_dataset_distribution_with_internal_id(app: DjangoTestApp):
             ("region", "Geo"),
             ("municipality", "Location"),
         ],
-        files=[("file", "updated_file.csv", b"test")],
+        files=[("file", "updated_file.xlsx", b"test")],
     )
     app.extra_environ.update({"HTTP_AUTHORIZATION": "ApiKey test", "CONTENT_TYPE": content_type})
     res = app.patch(
@@ -2130,6 +2144,7 @@ def test_update_dataset_distribution_with_internal_id(app: DjangoTestApp):
         "data_last_updated": res.json["data_last_updated"],
     }
     assert res.json["data_last_updated"] is not None
+    assert distribution.format.extension == "XLSX"
 
 
 @pytest.mark.django_db
@@ -2846,6 +2861,7 @@ def test_edp_dcat_ap_rdf(app: DjangoTestApp):
         ),
         licence=LicenceFactory(url=f"{po}/licence/CC_BY_4_0"),
         conditions="platinimo sąlygos",
+        issued="2016-10-15",
     )
 
     res = app.get("/edp/dcat-ap.rdf")
@@ -2880,7 +2896,7 @@ def test_edp_dcat_ap_rdf(app: DjangoTestApp):
         <dct:description xml:lang="lt">Duomenų rinkinio aprašymas.</dct:description>
         <dcat:theme rdf:resource="http://publications.europa.eu/resource/authority/data-theme/ENVI"/>
         <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2016-08-01</dct:issued>
-        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dataset.modified.strftime("%Y-%m-%d")}</dct:modified>
+        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{timezone.localtime(dataset.modified).strftime("%Y-%m-%d")}</dct:modified>
         <dct:accessRights rdf:resource="http://publications.europa.eu/resource/authority/access-right/PUBLIC"/>
         <dct:publisher>
             <foaf:Organization>
@@ -2901,8 +2917,8 @@ def test_edp_dcat_ap_rdf(app: DjangoTestApp):
                 <dct:type rdf:resource="http://publications.europa.eu/resource/authority/distribution-type/DOWNLOADABLE_FILE"/>
                 <dct:title xml:lang="lt">CSV failas</dct:title>
                 <dct:description xml:lang="lt">Atviras duomenų šaltinis.</dct:description>
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist1.created.strftime("%Y-%m-%d")}</dct:issued>
-                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist1.modified.strftime("%Y-%m-%d")}</dct:modified>
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{timezone.localtime(dist1.created).strftime("%Y-%m-%d")}</dct:issued>
+                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{timezone.localtime(dist1.modified).strftime("%Y-%m-%d")}</dct:modified>
                 <dcat:accessURL rdf:resource="http://localhost{dist1.file.url}"/>
                 <dcat:downloadURL rdf:resource="http://localhost{dist1.file.url}"/>
                 <dct:rights>
@@ -2926,8 +2942,8 @@ def test_edp_dcat_ap_rdf(app: DjangoTestApp):
                 <dct:type rdf:resource="http://publications.europa.eu/resource/authority/distribution-type/WEB_SERVICE"/>
                 <dct:title xml:lang="lt">Duomenų teikimo paslauga</dct:title>
                 <dct:description xml:lang="lt">Universali duomenų teikimo paslauga.</dct:description>
-                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist2.created.strftime("%Y-%m-%d")}</dct:issued>
-                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist2.modified.strftime("%Y-%m-%d")}</dct:modified>
+                <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dist2.issued}</dct:issued>
+                    <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{timezone.localtime(dist2.modified).strftime("%Y-%m-%d")}</dct:modified>
                 <dcat:accessURL rdf:resource="http://localhost{dist2.file.url}"/>
                 <dcat:downloadURL rdf:resource="http://localhost{dist2.file.url}"/>
                 <dct:rights>
@@ -3277,7 +3293,7 @@ def test_edp_dcat_ap_rdf_hvd_dataset(app: DjangoTestApp):
         <dcatap:hvdCategory rdf:resource="http://data.europa.eu/bna/c_dd313021"/>
         <dcat:theme rdf:resource="http://publications.europa.eu/resource/authority/data-theme/ENVI"/>
         <dct:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2016-08-01</dct:issued>
-        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{dataset.modified.strftime("%Y-%m-%d")}</dct:modified>
+        <dct:modified rdf:datatype="http://www.w3.org/2001/XMLSchema#date">{timezone.localtime(dataset.modified).strftime("%Y-%m-%d")}</dct:modified>
         <dct:accessRights rdf:resource="http://publications.europa.eu/resource/authority/access-right/PUBLIC"/>
         <dct:publisher>
             <foaf:Organization>
@@ -3461,3 +3477,51 @@ def test_edp_dcat_ap_rdf_serves_dataset_excludes_hidden_datasets(app: DjangoTest
     assert f'<dcat:Dataset rdf:about="http://localhost/datasets/{served.pk}/" />' in res.text
     for dataset in (hidden, planned, deleted, exported_in_other_feed):
         assert f"/datasets/{dataset.pk}/" not in res.text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "url_name, feed",
+    [
+        ("edp-dcat-ap-rdf", "public"),
+        ("edp-dcat-ap-restricted-rdf", "restricted"),
+    ],
+)
+def test_edp_dcat_ap_rdf_serves_the_cached_feed(app: DjangoTestApp, settings, url_name, feed):
+    settings.FUSEKI_URL = ""
+    access_rights = Dataset.PUBLIC if feed == "public" else Dataset.RESTRICTED
+    DatasetFactory(title="Built before", access_rights=access_rights)
+    build_rdf_feeds()
+    DatasetFactory(title="Created after", access_rights=access_rights)
+
+    res = app.get(reverse(url_name))
+
+    assert res.content_type == "application/rdf+xml"
+    assert res.body == cached_edp_feed(feed)
+    assert "Built before" in res.text
+    assert "Created after" not in res.text
+
+
+@pytest.mark.django_db
+def test_rdf_query_count_does_not_grow_with_datasets():
+    creator = AttributionFactory(name=Attribution.CREATOR)
+    parent_category = CategoryFactory()
+
+    def create_dataset():
+        dataset = DatasetFactory(access_rights=Dataset.PUBLIC, tags="raktas")
+        dataset.category.add(parent_category.add_child(title=f"Vaikinė {dataset.pk}", featured=False, version=1))
+        DatasetDistributionFactory(dataset=dataset, licence=LicenceFactory())
+        DatasetAttributionFactory(dataset=dataset, attribution=creator)
+
+    def count_queries() -> int:
+        with CaptureQueriesContext(connection) as queries:
+            render_rdf(Dataset.edp_public.all(), only_link_rendered_datasets=True)
+        return len(queries)
+
+    create_dataset()
+    count_queries()
+    one_dataset = count_queries()
+    create_dataset()
+    create_dataset()
+
+    assert count_queries() == one_dataset

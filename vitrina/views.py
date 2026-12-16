@@ -4,6 +4,7 @@ import json
 import logging
 from urllib.parse import urlsplit, urlparse, urlunparse
 
+from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Paginator
 from django.db.models import Model, QuerySet, Prefetch
@@ -50,6 +51,8 @@ def home(request):
         representative__role__in=Representative.COORDINATOR_ROLES + Representative.MANAGER_ROLES
     ).count()
 
+    geoportal_catalog = Dataset.objects.filter(pk=settings.GEOPORTAL_ID).first()
+
     stat_chart_data = []
     stat_routes = StatRoute.objects.filter(featured=True).order_by("order")
     for stat_route in stat_routes:
@@ -81,6 +84,7 @@ def home(request):
             "projects": get_projects(request.user, limit=cards_limit, require_images=True),
             "stat_routes": stat_routes,
             "stat_chart_data": stat_chart_data,
+            "geoportal_catalog": geoportal_catalog,
         },
     )
 

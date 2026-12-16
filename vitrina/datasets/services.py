@@ -1,4 +1,4 @@
-import secrets
+from functools import cached_property
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import List, Any, Dict, Iterable, Mapping, Type
@@ -21,11 +21,10 @@ from itsdangerous import URLSafeSerializer
 
 from vitrina.datasets.models import Dataset, DatasetGroup, DCATResourceSubclass
 from vitrina.helpers import get_filter_url, get_current_domain
-from vitrina.api.models import ApiKey
 from vitrina.helpers import email
 from vitrina.messages.models import Subscription, SentMail
 from vitrina.orgs.models import Organization, Representative
-from vitrina.orgs.services import has_perm, Action, hash_api_key
+from vitrina.orgs.services import has_perm, Action, issue_api_key
 from vitrina.requests.models import Request, RequestObject
 from vitrina.resources.models import Format
 from vitrina.settings import SPINTA_SERVER_URL
@@ -463,8 +462,18 @@ class DynamicResourceService:
     def __init__(self, dataset: Dataset, metadata_version: Version | None):
         self.dataset: Dataset = dataset
         self.metadata_version: Version | None = metadata_version
-        self.dataset_service = Dataset.objects.filter(service=True, endpoint_url=SPINTA_SERVER_URL).first()
-        self.uapi_distribution = self.dataset.datasetdistribution_set.filter(format__extension="UAPI").first()
+        self.uapi_distribution = self.dataset.get_uapi_distribution()
+
+    @cached_property
+    def dataset_service(self) -> Dataset | None:
+        return Dataset.objects.filter(service=True, endpoint_url=SPINTA_SERVER_URL).first()
+
+    @cached_property
+    def _format_uris(self) -> dict[str, tuple[str, str]]:
+        formats = Format.objects.filter(
+            title__in=[self.JSON_FORMAT, self.JSONL_FORMAT, self.CSV_FORMAT, self.RDF_FORMAT]
+        )
+        return {f.title: (f.uri, f.media_type_uri) for f in formats.order_by("-pk")}
 
     def generate_resources(self, is_for_rdf_export=False):
         if not self.dataset.is_part_of_dataservice():
@@ -485,10 +494,7 @@ class DynamicResourceService:
     def _create_distribution(self, models, distribution_format, is_for_rdf_export):
         download_url, distribution_name = self._generate_download_url(models, distribution_format)
         if is_for_rdf_export:
-            format_uri = Format.objects.filter(title=distribution_format).values_list("uri", flat=True).first()
-            format_media_type = (
-                Format.objects.filter(title=distribution_format).values_list("media_type_uri", flat=True).first()
-            )
+            format_uri, format_media_type = self._format_uris.get(distribution_format, (None, None))
             return {
                 "uri": reverse(
                     "dynamic-resource-detail-no-version",
@@ -522,6 +528,7 @@ class DynamicResourceService:
                 "modified": self.uapi_distribution.modified,
                 "data_last_updated": self.uapi_distribution.data_last_updated,
                 "is_hvd": self.uapi_distribution.is_hvd,
+                "issued": self.uapi_distribution.issued,
             }
         return {
             "title": distribution_name,
@@ -546,6 +553,7 @@ class DynamicResourceService:
                     distribution_format.lower(),
                 ],
             ),
+            "issued": self.uapi_distribution.issued,
         }
 
     def _create_csv_distributions(self, models, is_for_rdf_export, no_models=False):
@@ -634,7 +642,7 @@ class DatasetRepresentativeService:
         self.request = request
 
     @transaction.atomic
-    def create_from_form(self, form: Form) -> tuple[Representative, str | None]:
+    def create_from_form(self, form: Form) -> Representative:
         representative = self._prepare_representative(form)
 
         if user := self._find_user(representative.email):
@@ -645,20 +653,6 @@ class DatasetRepresentativeService:
             self._handle_new_representative(form, representative)
 
         return self._finalize_representative(form, representative)
-
-    def update_from_form(self, form: Form, representative: Representative) -> tuple[Representative, str | None]:
-        representative = form.save()
-
-        if representative.user:
-            self._manage_user_subscription(form, representative.user)
-
-        api_key_token = None
-        if representative.has_api_access:
-            api_key_token = self._handle_api_key_update(form, representative)
-        else:
-            representative.apikey_set.all().delete()
-
-        return self._finalize_representative(form, representative, api_key_token)
 
     def _prepare_representative(self, form: Form) -> Representative:
         rep = form.save(commit=False)
@@ -705,42 +699,17 @@ class DatasetRepresentativeService:
             transaction.on_commit(lambda data=email_data: self._send_registration_email_by_pk(data))
             messages.info(self.request, _("Naudotojui išsiųstas laiškas dėl registracijos"))
 
-    def _finalize_representative(
-        self, form: Form, representative: Representative, api_key_token: str | None = None
-    ) -> tuple[Representative, str | None]:
+    def _finalize_representative(self, form: Form, representative: Representative) -> Representative:
         if phone := form.cleaned_data.get("phone"):
             representative.phone = phone
             representative.save()
 
-        if api_key_token is None and representative.has_api_access:
-            api_key_token = self._create_api_key(representative)
+        if representative.has_api_access:
+            issue_api_key(self.request, representative)
 
         self.dataset.save()
 
-        return representative, api_key_token
-
-    def _create_api_key(self, representative: Representative) -> str:
-        raw_api_key = secrets.token_urlsafe()
-        ApiKey.objects.create(api_key=hash_api_key(raw_api_key), enabled=True, representative=representative)
-
-        serializer = URLSafeSerializer(settings.SECRET_KEY)
-        return serializer.dumps({"api_key": raw_api_key})
-
-    def _handle_api_key_update(self, form: Form, representative: Representative) -> str | None:
-        if not representative.apikey_set.exists():
-            return self._create_api_key(representative)
-
-        if form.cleaned_data.get("regenerate_api_key"):
-            raw_api_key = secrets.token_urlsafe()
-            api_key_obj = representative.apikey_set.first()
-            api_key_obj.api_key = hash_api_key(raw_api_key)
-            api_key_obj.enabled = True
-            api_key_obj.save()
-
-            serializer = URLSafeSerializer(settings.SECRET_KEY)
-            return serializer.dumps({"api_key": raw_api_key})
-
-        return None
+        return representative
 
     def _manage_user_subscription(self, form: Form, user: User) -> None:
         link = self._build_dataset_url()

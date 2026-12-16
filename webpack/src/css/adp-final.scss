@@ -72,6 +72,13 @@ $primary: #007db2;
   margin-bottom: 0px !important;
 }
 
+.dataset-description {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
 .dataset-description a {
   display: inline-block;
   max-width: min(42ch, 100%);

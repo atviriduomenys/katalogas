@@ -95,6 +95,10 @@ https://github.com/atviriduomenys/katalogas/issues/2858
 - Redesign the ``Requests`` section on the landing page.
 - Replace images in the ``Statistics`` section with real-time graphs.
 
+https://github.com/atviriduomenys/katalogas/issues/2902
+
+- Fix ``Dataset`` detail description rendering and styles.
+
 
 v 1.29.0 (2026-11-30)
 ==================

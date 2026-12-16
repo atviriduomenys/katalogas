@@ -7274,3 +7274,19 @@ msgstr ""
 msgid "Laiškas buvo pridėtas į eilę: %(count)s gavėjai."
 msgstr ""
 
+#: vitrina/templates/landing/requests.html
+msgid "Neradote reikiamų duomenų?"
+msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Pateikite prašymą atverti duomenis - institucija gaus pranešimą ir turės atsakyti."
+msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Peržiūrėti prašymus"
+msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Pateikti prašymą"
+msgstr ""
+

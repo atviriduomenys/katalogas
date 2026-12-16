@@ -4,6 +4,15 @@ Changes
 v 1.30.0 (current)
 ==================
 
+- Show the reason on the VIISP change-email page: the emails do not match, VIISP sent no email, or
+  the confirmation link is not valid. Log each redirect to this page with its reason.
+- Remove spaces around the values from the VIISP user data.
+
+https://github.com/atviriduomenys/katalogas/issues/2775
+
+- Remove the API key from the representative API key page URL. The key now passes through the session
+  and shows only one time.
+
 https://github.com/atviriduomenys/katalogas/issues/2840
 
 - Metadata catalog can be created only by administrator.
@@ -21,6 +30,57 @@ https://github.com/atviriduomenys/katalogas/issues/2876
 
 - Remove category icon from ``Dataset`` list items.
 - Tidy up ``Dataset`` list and change the order in which properties are displayed.
+
+https://github.com/atviriduomenys/katalogas/issues/2830
+
+- Add search option for ``Dataset`` ``creator`` filter.
+- Add ``Dataset`` ``subclass`` statistics view.
+- For ``Dataset`` ``tags`` filter leave only search field.
+- Combine ``Dataset`` ``creator`` and ``publisher`` filters with tabs.
+- Show only 5 top values in filters.
+- Move ``HVD`` filter to top section as a button.
+- Remove ``My organization datasets`` link.
+- Add ``Metadata catalog`` filter and its statistics view.
+- Add ``Geoportal`` themed category to landing page.
+
+https://github.com/atviriduomenys/katalogas/issues/2826
+
+- Add home button to navbar.
+- Main content button is hidden until it gets focus.
+- ``For data providers`` and ``More`` navbar items are grouped together.
+- User navbar item shows icon instead of user name.
+- Add search for ``Organization`` navbar item.
+
+https://github.com/atviriduomenys/katalogas/pull/2798
+
+- Add ``/public/api/1/stats`` endpoint with organization, dataset and use case counts for the
+  landing page. ``scope=public`` (default) counts what an anonymous visitor can see,
+  ``scope=all`` counts everything and is available to staff users only.
+
+https://github.com/atviriduomenys/katalogas/issues/2904
+
+- Build the EDP RDF feeds in a Celery task every 10 minutes and serve them from the cache.
+  The ``sync_public_graph`` task is renamed to ``build_rdf_feeds``.
+- Remove N+1 queries from the RDF export (public feed: 69049 -> 932 queries, 40 s -> 7 s).
+- Order RDF datasets by ``published`` and ``pk``, so that the feed is stable between builds.
+
+https://github.com/atviriduomenys/katalogas/issues/2897
+
+- Fix the login error ``'NoneType' object has no attribute 'path'``. The task list now skips a
+  representative of a dataset without an organization, or of a deleted organization or dataset.
+
+https://github.com/atviriduomenys/katalogas/issues/2712
+
+- Add ``MassMail`` feature on admin side, allowing users to select a group of email addresses and send an email to all selected recipients.
+
+https://github.com/atviriduomenys/dvms/issues/257
+
+- Stop bundling the Font Awesome JS (SVG replacement). It injected an un-nonced ``<style>`` on every
+  page, reported by the strict report-only CSP as ``style-src-elem``. Icons now come only from the
+  already loaded Font Awesome 6 CSS; the unused ``@fortawesome/fontawesome-free`` npm package is removed.
+- Highlight the API response on the ``getall``, ``getone`` and ``changes`` pages with CSS classes instead
+  of inline ``style=""`` attributes (``style-src-attr`` CSP violations). The ``borland`` colours moved
+  to ``css/pygments-api-response.css``.
 
 https://github.com/atviriduomenys/katalogas/issues/2863
 

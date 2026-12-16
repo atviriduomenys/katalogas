@@ -63,11 +63,11 @@ def get_active_tasks(
         Q(user=user),
     ]
 
-    for org in orgs:
-        if isinstance(org.content_object, Organization):
-            org = org.content_object
-        elif isinstance(org.content_object, Dataset):
-            org = org.content_object.organization
+    for representative in orgs:
+        target = representative.content_object
+        org = target.organization if isinstance(target, Dataset) else target
+        if not isinstance(org, Organization):
+            continue
         args += [
             # 2. User can see his represented org tasks.
             Q(organization=org)

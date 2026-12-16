@@ -1,6 +1,5 @@
 import csv
 import itertools
-import secrets
 import json
 import logging
 import uuid
@@ -13,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
-from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
@@ -44,7 +42,6 @@ from django.views.generic import DetailView, ListView, TemplateView
 from django.views.generic.edit import CreateView, UpdateView, DeleteView
 from vitrina.search.models import DatasetSearchFacet
 from vitrina.search.views import FacetedListView
-from itsdangerous import URLSafeSerializer
 from parler.utils.context import switch_language
 from parler.utils.i18n import get_language
 from parler.views import (
@@ -64,7 +61,6 @@ from vitrina.datasets.view_helpers import (
 from vitrina.datasets.view_helpers import save_dataset_creator
 from vitrina.structure.models import Version as _Version
 from vitrina.api.helpers import render_rdf_response
-from vitrina.api.models import ApiKey
 from vitrina.comments.models import Comment
 from vitrina.datasets.forms import (
     DatasetStructureImportForm,
@@ -151,7 +147,13 @@ from vitrina.helpers import (
 )
 from vitrina.orgs.helpers import is_org_dataset_list
 from vitrina.orgs.models import Organization, Representative
-from vitrina.orgs.services import has_perm, Action, hash_api_key, remove_representative_subscription
+from vitrina.orgs.services import (
+    has_perm,
+    Action,
+    issue_api_key,
+    pop_issued_api_key,
+    remove_representative_subscription,
+)
 from vitrina.plans.models import Plan, PlanDataset
 from vitrina.projects.models import Project
 from vitrina.requests.models import RequestObject, RequestAssignment, Request
@@ -190,6 +192,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
         "type",
         "access_rights",
         "subclass",
+        "catalog",
     ]
     form_class = DatasetSearchForm
     facet_model = DatasetSearchFacet
@@ -281,18 +284,14 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                 ),
                 Filter(
                     *filter_args,
-                    "level",
-                    _("Brandos lygis"),
-                    multiple=False,
-                    is_int=True,
-                ),
-                Filter(
-                    *filter_args,
                     "organization",
                     _("Duomenų skelbėjas"),
                     Organization,
                     multiple=True,
                     is_int=False,
+                    info=_("Duomenų skelbėjas - institucija atsakinga už duomenų publikavimą."),
+                    tab_group="organizations",
+                    group_title=_("Organizacija"),
                 ),
                 Filter(
                     *filter_args,
@@ -301,6 +300,9 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     Organization,
                     multiple=True,
                     is_int=False,
+                    info=_("Duomenų rengėjas - institucija atsakinga už duomenų sukūrimą."),
+                    tab_group="organizations",
+                    group_title=_("Organizacija"),
                 ),
                 Filter(
                     *filter_args,
@@ -310,6 +312,9 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     multiple=True,
                     is_int=False,
                     use_str=True,
+                    default_item_count=0,
+                    expand_text=_("Rodyti sąrašą"),
+                    collapse_text=_("Suskleisti sąrašą"),
                 ),
                 Filter(
                     *filter_args,
@@ -323,19 +328,11 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                 ),
                 Filter(
                     *filter_args,
-                    "groups",
-                    _("Grupė"),
-                    DatasetGroup,
+                    "formats",
+                    _("Formatas"),
+                    Format,
                     multiple=True,
                     is_int=False,
-                ),
-                Filter(
-                    *filter_args,
-                    "access_rights",
-                    _("Prieigos teisės"),
-                    choices=Dataset.FILTER_ACCESS_RIGHTS,
-                    is_int=False,
-                    expand=False,
                 ),
                 Filter(
                     *filter_args,
@@ -345,6 +342,33 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     multiple=True,
                     is_int=False,
                     use_str=True,
+                    default_item_count=0,
+                    expand=False,
+                ),
+                Filter(
+                    *filter_args,
+                    "catalog",
+                    _("Metaduomenų katalogas"),
+                    Dataset,
+                    multiple=True,
+                    is_int=False,
+                    use_str=True,
+                ),
+                Filter(
+                    *filter_args,
+                    "access_rights",
+                    _("Prieigos teisės"),
+                    choices=Dataset.FILTER_ACCESS_RIGHTS,
+                    is_int=False,
+                    default_item_count=0,
+                ),
+                Filter(
+                    *filter_args,
+                    "level",
+                    _("Brandos lygis"),
+                    multiple=False,
+                    is_int=True,
+                    default_item_count=0,
                 ),
                 Filter(
                     *filter_args,
@@ -354,6 +378,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     multiple=False,
                     is_int=True,
                     use_str=True,
+                    default_item_count=0,
                 ),
                 Filter(
                     *filter_args,
@@ -361,15 +386,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     _("Duomenų ištekliaus rūšis"),
                     choices=Dataset.FILTER_SUBCLASSES,
                     is_int=False,
-                    stats=False,
-                ),
-                Filter(
-                    *filter_args,
-                    "formats",
-                    _("Formatas"),
-                    Format,
-                    multiple=True,
-                    is_int=False,
+                    default_item_count=0,
                 ),
                 DateFilter(
                     self.request,
@@ -379,12 +396,62 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     _("Įkėlimo data"),
                     multiple=False,
                     is_int=False,
+                    default_item_count=0,
+                ),
+                Filter(
+                    *filter_args,
+                    "groups",
+                    _("Grupė"),
+                    DatasetGroup,
+                    multiple=True,
+                    is_int=False,
+                    is_visible=False,
                 ),
             ],
             "group_facet": update_facet_data(self.request, facet_fields, "groups", DatasetGroup),
             "selected_groups": get_selected_value(form, "groups", True, False),
             "q": q,
         }
+
+        filter_groups = defaultdict(list)
+        sections = []
+
+        for f in extra_context["filters"]:
+            if not f.is_visible:
+                continue
+
+            if f.tab_group:
+                if f.tab_group not in filter_groups:
+                    group = {
+                        "type": "tabs",
+                        "name": f.tab_group,
+                        "filters": filter_groups[f.tab_group],
+                    }
+                    filter_groups[f.tab_group] = group["filters"]
+                    sections.append(group)
+
+                filter_groups[f.tab_group].append(f)
+            else:
+                sections.append({"type": "filter", "filter": f})
+        extra_context["filter_sections"] = sections
+
+        hvd_group = DatasetGroup.objects.filter(name=DatasetGroup.HVD).first()
+        context["hvd_group_url"] = ""
+        context["hvd_group_selected"] = False
+        if hvd_group:
+            facet = f"groups_exact:{hvd_group.pk}"
+            query = self.request.GET.copy()
+            selected_facets = query.getlist("selected_facets")
+            is_selected = facet in selected_facets
+            if is_selected:
+                selected_facets.remove(facet)
+            else:
+                selected_facets.append(facet)
+            query.setlist("selected_facets", selected_facets)
+            query.pop("page", None)
+            context["hvd_group_url"] = "?" + query.urlencode()
+            context["hvd_group_selected"] = is_selected
+
         search_query_dict = dict(self.request.GET.copy())
         if "query" in search_query_dict:
             search_query_dict.pop("query")
@@ -1827,17 +1894,14 @@ class CreateMemberView(
         service = DatasetRepresentativeService(self.dataset, self.request)
 
         try:
-            self.object, api_key_token = service.create_from_form(form)
+            self.object = service.create_from_form(form)
         except RepresentativeCreationError as e:
             form.add_error(e.field, e.message)
             return self.form_invalid(form)
 
-        if api_key_token:
+        if self.object.has_api_access:
             return HttpResponseRedirect(
-                reverse(
-                    "dataset-representative-api-key",
-                    args=[self.dataset.pk, self.object.pk, api_key_token],
-                )
+                reverse("dataset-representative-api-key", args=[self.dataset.pk, self.object.pk])
             )
 
         return HttpResponseRedirect(self.get_success_url())
@@ -1965,35 +2029,10 @@ class UpdateMemberView(
         )
 
         if self.object.has_api_access:
-            if not self.object.apikey_set.exists():
-                api_key = secrets.token_urlsafe()
-                ApiKey.objects.create(
-                    api_key=hash_api_key(api_key),
-                    enabled=True,
-                    representative=self.object,
-                )
-                serializer = URLSafeSerializer(settings.SECRET_KEY)
-                api_key = serializer.dumps({"api_key": api_key})
+            if not self.object.apikey_set.exists() or form.cleaned_data.get("regenerate_api_key"):
+                issue_api_key(self.request, self.object)
                 return HttpResponseRedirect(
-                    reverse(
-                        "dataset-representative-api-key",
-                        args=[self.dataset.pk, self.object.pk, api_key],
-                    )
-                )
-            elif form.cleaned_data.get("regenerate_api_key"):
-                api_key = secrets.token_urlsafe()
-                api_key_obj = self.object.apikey_set.first()
-                api_key_obj.api_key = hash_api_key(api_key)
-                api_key_obj.enabled = True
-                api_key_obj.save()
-
-                serializer = URLSafeSerializer(settings.SECRET_KEY)
-                api_key = serializer.dumps({"api_key": api_key})
-                return HttpResponseRedirect(
-                    reverse(
-                        "dataset-representative-api-key",
-                        args=[self.dataset.pk, self.object.pk, api_key],
-                    )
+                    reverse("dataset-representative-api-key", args=[self.dataset.pk, self.object.pk])
                 )
         else:
             self.object.apikey_set.all().delete()
@@ -2602,6 +2641,23 @@ class DatasetManagementsView(DatasetStatsMixin, DatasetListView):
             return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio valdymo sritį laike")
 
 
+class DatasetSubclassView(DatasetStatsMixin, DatasetListView):
+    title = _("Duomenų ištekliaus rūšis")
+    current_title = _("Duomenų išteklių rūšys")
+    filter = "subclass"
+    filter_choices = Dataset.FILTER_SUBCLASSES
+
+    def get_graph_title(self, indicator):
+        if indicator == "level-average" or indicator == "object-count":
+            return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio rūšį rinkinio įkėlimo datai")
+        else:
+            return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio rūšį laike")
+
+    def get_display_value(self, item):
+        value = super().get_display_value(item)
+        return str(value)
+
+
 class DatasetsLevelView(DatasetStatsMixin, DatasetListView):
     title = _("Brandos lygis")
     current_title = _("Duomenų rinkinių brandos lygiai")
@@ -2641,6 +2697,21 @@ class DatasetsCreatorsView(DatasetStatsMixin, DatasetListView):
             return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio organizaciją rinkinio įkėlimo datai")
         else:
             return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio organizaciją laike")
+
+
+class DatasetsCatalogsView(DatasetStatsMixin, DatasetListView):
+    title = _("Metaduomenų katalogas")
+    current_title = _("Metaduomenų katalogas")
+    filter = "catalog"
+    filter_model = Dataset
+
+    def get_graph_title(self, indicator):
+        if indicator == "level-average" or indicator == "object-count":
+            return _(
+                f"{self.get_title_for_indicator(indicator)} pagal rinkinio metaduomenų katalogą rinkinio įkėlimo datai"
+            )
+        else:
+            return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio metaduomenų katalogą laike")
 
 
 class DatasetsTagsView(DatasetStatsMixin, DatasetListView):
@@ -3490,10 +3561,6 @@ class DatasetRelationCreateView(PermissionRequiredMixin, CreateView):
             self.object.save()
             self.object.dataset.part_of.add(self.object)
 
-            # need to save to update search index
-            self.object.dataset.save()
-            self.object.part_of.save()
-
         return redirect(self.dataset.get_absolute_url())
 
 
@@ -3768,6 +3835,35 @@ class UpdateDatasetOrgFilters(DatasetFilterItemsView):
             return context
 
 
+class UpdateDatasetCreatorFilters(DatasetFilterItemsView):
+    template_name = "vitrina/datasets/creator_filter_items.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        term = self.request.GET.get("term")
+        items = []
+        if term and len(term) > 2:
+            facet_fields = context.get("facets").get("fields")
+            form = context.get("form")
+            filter_args = (self.request, form, facet_fields)
+            creator_filter = Filter(
+                *filter_args,
+                "creator",
+                _("Duomenų rengėjas"),
+                Organization,
+                multiple=True,
+                is_int=False,
+                remove_search_query=True,
+            )
+
+            for item in creator_filter.items():
+                if term.lower() in item.title.lower():
+                    items.append(item)
+        extra_context = {"filter_items": items}
+        context.update(extra_context)
+        return context
+
+
 class UpdateDatasetCategoryFilters(DatasetFilterItemsView):
     template_name = "vitrina/datasets/category_filter_items.html"
 
@@ -3894,7 +3990,7 @@ class UpdateDatasetPublisherFilters(DatasetFilterItemsView):
 class DatasetRepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
     template_name = "vitrina/orgs/api_key.html"
 
-    dataset: Organization
+    dataset: Dataset
     representative: Representative
 
     def dispatch(self, request, *args, **kwargs):
@@ -3910,12 +4006,15 @@ class DatasetRepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
             self.dataset,
         )
 
+    def get(self, request, *args, **kwargs):
+        self.api_key = pop_issued_api_key(request, self.representative)
+        if self.api_key is None:
+            return redirect("dataset-members", pk=self.dataset.pk)
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        serializer = URLSafeSerializer(settings.SECRET_KEY)
-        api_key = kwargs.get("key")
-        data = serializer.loads(api_key)
-        context["api_key"] = data.get("api_key")
+        context["api_key"] = self.api_key
         context["url"] = reverse("dataset-members", args=[self.dataset.pk])
         context["parent_links"] = {
             reverse("home"): _("Pradžia"),

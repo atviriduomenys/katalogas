@@ -38,6 +38,7 @@ from shapely.wkt import loads
 from flags.state import flag_enabled
 from filer.models import File as FilerFile
 
+from vitrina.api_example.services import is_uuid, with_example_data
 from vitrina.classifiers.models import Status
 from vitrina.datasets.models import Dataset
 from vitrina.datasets.mixins import Crumb, DatasetBreadcrumbsMixin
@@ -1445,6 +1446,7 @@ class ApiView(DatasetBreadcrumbsMixin, HistoryMixin, StructureMixin, PlanMixin, 
     object: Dataset
     model: Model
     models: List[Model]
+    prop_filter: Q
     can_manage_structure: bool
 
     def has_permission(self):
@@ -1479,6 +1481,15 @@ class ApiView(DatasetBreadcrumbsMixin, HistoryMixin, StructureMixin, PlanMixin, 
             has_perm(self.request.user, Action.STRUCTURE, Dataset, self.object)
             and self.model.visibility in allowed_visibilities_structure
         )
+        # Properties the user may see, as in ModelDataView; used for example data.
+        allowed_visibilities_property = get_allowed_visibilities(
+            self.request.user, self.object, Action.VIEW, model_class=Property
+        )
+        self.prop_filter = Q(metadata__visibility__in=allowed_visibilities_property) | Q(
+            metadata__visibility__isnull=True
+        )
+        if not self.can_manage_structure:
+            self.prop_filter &= Q(metadata__access__gte=Metadata.PUBLIC)
 
         if self.can_manage_structure:
             self.models = (
@@ -1596,6 +1607,9 @@ class GetAllApiView(ApiView):
         else:
             query = "limit(1)"
         data = get_data_from_spinta(self.model, query=query)
+        data, context["is_example_data"] = with_example_data(
+            data, self.model, prop_filter=self.prop_filter, filtered=bool(context["query_params"])
+        )
         context["response"] = highlight(
             json.dumps(data, indent=2, ensure_ascii=False),
             JsonLexer(),
@@ -1611,6 +1625,9 @@ class GetAllApiView(ApiView):
                 data = get_data_from_spinta(self.model, query="limit(1)")
                 if data.get("_data"):
                     uuid = data.get("_data")[0].get("_id")
+            # An id of an older uploaded example may not fit the getone URL.
+            if uuid is not None and not is_uuid(uuid):
+                uuid = None
 
             context["actions"] = {
                 "getall": "%s%s"
@@ -1659,6 +1676,9 @@ class GetOneApiView(ApiView):
             data = get_data_from_spinta(self.model, self.kwargs.get("uuid"), query=query)
         else:
             data = {}
+        data, context["is_example_data"] = with_example_data(
+            data, self.model, uuid=self.kwargs.get("uuid"), prop_filter=self.prop_filter
+        )
         context["response"] = highlight(
             json.dumps(data, indent=2, ensure_ascii=False),
             JsonLexer(),

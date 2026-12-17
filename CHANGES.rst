@@ -99,6 +99,20 @@ https://github.com/atviriduomenys/katalogas/issues/2902
 
 - Fix ``Dataset`` detail description rendering and styles.
 
+- Show the example data a data provider uploaded (YAML) on the model's "API" page (getall and getone)
+  of the latest structure version when Saugykla has no data of the model, with a note that the data
+  is an example. Only properties the user may see are shown, inherited ones included.
+- Check uploaded example data against the latest structure version of the dataset: every record has
+  to name a model of the dataset in ``_type``, use only that model's properties and give values of
+  the property type (integer, number, boolean, string, date, datetime, ref). This replaces the
+  ``spinta getall`` call, which only checked the first model and read properties by their ``source``.
+  Nested values are checked by their property path, such as ``address.city`` or ``tags[]``, and
+  ``_id``, when given, has to be a UUID.
+- Fix the example upload page, which linked to the model data page without a structure version, and
+  say "Naujas pavyzdinis failas sėkmingai pridėtas." on the first upload.
+
+https://github.com/atviriduomenys/katalogas/issues/1371
+
 
 v 1.29.0 (2026-11-30)
 ==================

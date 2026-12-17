@@ -163,15 +163,19 @@ def _response_value(value: Any, path: str, props: dict[str, str], visible: dict[
     if value is None:
         return None
     base_type = (props.get(path) or "").split()[0:1]
-    # Checked before the value's own type, so that no value of an array gets past hidden items.
-    if _has_items(props, path) and not _is_visible(f"{path}[]", props, visible):
+    has_fields, has_items = _has_fields(props, path), _has_items(props, path)
+    if base_type == ["ref"]:
+        return {"_id": _response_id(value.get("_id"))} if isinstance(value, dict) else None
+    # Shapes are checked before the contents, as older uploads were not checked against them.
+    if has_items and not _is_visible(f"{path}[]", props, visible):
         return []
+    if has_fields and not isinstance(value, dict):
+        return None
+    if has_items and not isinstance(value, (list, tuple, set)):
+        return None
     if isinstance(value, (datetime.date, datetime.datetime)):
         return value.isoformat()
     if isinstance(value, dict):
-        if base_type == ["ref"]:
-            return {"_id": _response_id(value.get("_id"))}
-        has_fields = _has_fields(props, path)
         return {
             str(key): _response_value(item, f"{path}.{key}", props, visible)
             for key, item in value.items()
@@ -184,7 +188,7 @@ def _response_value(value: Any, path: str, props: dict[str, str], visible: dict[
         return base64.b64encode(value).decode("ascii")
     if base_type and base_type[0] in STRING_TYPES and isinstance(value, (int, float)) and not isinstance(value, bool):
         return str(value)
-    if value is None or isinstance(value, (str, int, float, bool)):
+    if isinstance(value, (str, int, float, bool)):
         return value
     return str(value)
 

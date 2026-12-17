@@ -228,3 +228,27 @@ def test_validate_examples_accepts_null_containers_and_checks_set_items():
     assert validate_examples(documents, {CITY: props}) == [
         f"2 įrašas ({CITY}): savybės tags[] reikšmė 'Vilnius' neatitinka tipo integer.",
     ]
+
+
+def test_to_response_rows_hides_values_of_wrong_shape():
+    props = {
+        "details": "object",
+        "details.secret": "string",
+        "codes": "array",
+        "codes[].secret": "string",
+        "codes[].code": "string",
+        "country": "ref",
+    }
+    visible = {"details": "object", "codes": "array", "codes[].code": "string", "country": "ref"}
+    documents = [
+        {
+            "_type": CITY,
+            "_id": "1",
+            "details": [{"secret": "Slaptas"}],
+            "codes": {"secret": "Slaptas"},
+            "country": "Slaptas",
+        }
+    ]
+    assert to_response_rows(documents, CITY, props, visible) == [
+        {"_type": CITY, "_id": "1", "details": None, "codes": None, "country": None},
+    ]

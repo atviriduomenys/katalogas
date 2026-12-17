@@ -340,3 +340,18 @@ def test_getall_with_example_id_not_fit_for_url(app: DjangoTestApp):
     assert resp.context["is_example_data"] is True
     assert "Vilnius" in resp.context["response"]
     assert resp.context["actions"]["getone"].endswith("/None/")
+
+
+@pytest.mark.django_db
+def test_getall_of_older_structure_version_shows_no_examples(app: DjangoTestApp):
+    dataset, version, _ = _dataset_with_city_model()
+    old_version = dataset.dataset_version.exclude(pk=version.pk).get()
+    old_model = _add_model(dataset, old_version, CITY)
+    _add_prop(old_model, "name", "string")
+    _add_examples(dataset)
+
+    with _spinta_answer({"_data": []}):
+        resp = app.get(reverse("getall-api", args=[dataset.pk, old_version.pk, old_model.name]))
+
+    assert resp.context["is_example_data"] is False
+    assert "Vilnius" not in resp.context["response"]

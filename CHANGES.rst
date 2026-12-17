@@ -100,8 +100,8 @@ https://github.com/atviriduomenys/katalogas/issues/2902
 - Fix ``Dataset`` detail description rendering and styles.
 
 - Show the example data a data provider uploaded (YAML) on the model's "API" page (getall and getone)
-  when Saugykla has no data of the model, with a note that the data is an example. Only properties
-  the user may see are shown, inherited ones included.
+  of the latest structure version when Saugykla has no data of the model, with a note that the data
+  is an example. Only properties the user may see are shown, inherited ones included.
 - Check uploaded example data against the latest structure version of the dataset: every record has
   to name a model of the dataset in ``_type``, use only that model's properties and give values of
   the property type (integer, number, boolean, string, date, datetime, ref). This replaces the

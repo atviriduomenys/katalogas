@@ -281,6 +281,10 @@ def has_no_data(data: dict) -> bool:
 
 def get_example_data(model: Model, uuid: str | None = None, prop_filter: Q | None = None) -> dict | None:
     """Example data of a model, as Spinta would answer getall (or getone with `uuid`); None if there is none."""
+    # Examples are checked against the latest structure version, so only its permissions apply to them.
+    latest = model.dataset.latest_version()
+    if latest is None or model.metadata_version_id != latest.pk:
+        return None
     documents = read_examples(model.dataset)
     if not documents:
         return None

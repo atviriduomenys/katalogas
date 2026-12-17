@@ -218,3 +218,13 @@ def test_array_items_user_cannot_see_stay_hidden_in_any_value():
         f"1 įrašas ({CITY}): savybės tags reikšmė {{'value': 'slaptas'}} neatitinka tipo array.",
     ]
     assert to_response_rows(documents, CITY, props, {"tags": "array"}) == [{"_type": CITY, "_id": "1", "tags": []}]
+
+
+def test_validate_examples_accepts_null_containers_and_checks_set_items():
+    props = {"address.city": "string", "tags": "array", "tags[]": "integer"}
+    documents = parse_examples(
+        f"_type: {CITY}\naddress: null\ntags: null\n---\n_type: {CITY}\ntags: !!set {{Vilnius: null}}\n"
+    )
+    assert validate_examples(documents, {CITY: props}) == [
+        f"2 įrašas ({CITY}): savybės tags[] reikšmė 'Vilnius' neatitinka tipo integer.",
+    ]

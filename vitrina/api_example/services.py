@@ -92,11 +92,13 @@ def _check_value(path: str, value: Any, props: dict[str, str]) -> list[tuple[str
     has_fields, has_items = _has_fields(props, path), _has_items(props, path)
     if dtype is None and not (has_fields or has_items):
         return [(path, value, None)]
+    if value is None:
+        return []
     if dtype and dtype.split()[0] == "ref":
         return [] if value_matches_type(value, dtype) else [(path, value, dtype)]
     if isinstance(value, dict) and has_fields:
         return [problem for key, item in value.items() for problem in _check_value(f"{path}.{key}", item, props)]
-    if isinstance(value, list) and has_items:
+    if isinstance(value, (list, tuple, set)) and has_items:
         return [problem for item in value for problem in _check_value(f"{path}[]", item, props)]
     if has_items and not isinstance(value, (list, tuple, set)):
         return [(path, value, "array")]
@@ -158,6 +160,8 @@ def _is_visible(path: str, props: dict[str, str], visible: dict[str, str]) -> bo
 
 def _response_value(value: Any, path: str, props: dict[str, str], visible: dict[str, str]) -> Any:
     """A YAML value as Spinta would return it in JSON, without nested properties the user may not see."""
+    if value is None:
+        return None
     base_type = (props.get(path) or "").split()[0:1]
     # Checked before the value's own type, so that no value of an array gets past hidden items.
     if _has_items(props, path) and not _is_visible(f"{path}[]", props, visible):

@@ -1105,7 +1105,11 @@ class DatasetCreateView(
 
         if self.object.is_public:
             self.object.published = timezone.now()
-            if self.object.service and self.object.endpoint_url:
+            if (self.object.service and self.object.endpoint_url) or (
+                subclass.name
+                in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
+                and (self.object.landing_page or "").strip()
+            ):
                 self.object.status = Dataset.HAS_DATA
             else:
                 self.object.status = Dataset.INVENTORED
@@ -1364,18 +1368,34 @@ class DatasetUpdateView(
         self.object.tags.set(tags)
         self.object.information_system_publishers.set(form.cleaned_data.get("information_system_publishers") or [])
 
-        if ("endpoint_url" in form.changed_data) or (self.object.is_public and not self.object.published):
-            if self.object.is_public and not self.object.published:
+        if self.object.is_public and (
+            "endpoint_url" in form.changed_data
+            or (
+                self.object.subclass.name
+                in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
+                and "landing_page" in form.changed_data
+            )
+            or not self.object.published
+        ):
+            if not self.object.published:
                 self.object.published = timezone.now()
 
-            if self.object.datasetdistribution_set.exists() or (self.object.service and self.object.endpoint_url):
+            if (
+                self.object.datasetdistribution_set.exists()
+                or (
+                    (self.object.landing_page or "").strip()
+                    and self.object.subclass.name
+                    in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
+                )
+                or (self.object.service and self.object.endpoint_url)
+            ):
                 self.object.status = Dataset.HAS_DATA
             elif self.object.plandataset_set.exists():
                 self.object.status = Dataset.PLANNED
             else:
                 self.object.status = Dataset.INVENTORED
 
-        elif not self.object.is_public and self.object.published:
+        elif not self.object.is_public:
             self.object.published = None
             self.object.status = Dataset.UNASSIGNED
 

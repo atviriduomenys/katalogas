@@ -54,6 +54,26 @@ class Prefix(models.Model):
 
 
 class Metadata(models.Model):
+    HISTORY_FIELDS = [
+        "name",
+        "title",
+        "description",
+        "type",
+        "type_args",
+        "ref",
+        "source",
+        "prepare",
+        "level",
+        "level_given",
+        "access",
+        "visibility",
+        "eli",
+        "status",
+        "uri",
+        "required",
+        "unique",
+    ]
+
     UNDEFINED = None
     PRIVATE = 0
     PROTECTED = 1
@@ -163,6 +183,11 @@ class Base(models.Model):
 
 
 class Model(models.Model):
+    HISTORY_FIELDS = [
+        "base",
+        "is_parameterized",
+    ]
+
     created = models.DateTimeField(blank=True, null=True, auto_now_add=True)
     dataset = models.ForeignKey("vitrina_datasets.Dataset", models.CASCADE, verbose_name=_("Duomenų rinkinys"))
     distribution = models.ForeignKey(
@@ -351,6 +376,10 @@ class Model(models.Model):
 
 
 class Property(models.Model):
+    HISTORY_FIELDS = [
+        "ref_model",
+    ]
+
     created = models.DateTimeField(blank=True, null=True, auto_now_add=True)
     model = models.ForeignKey(
         Model,

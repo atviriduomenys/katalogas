@@ -65,7 +65,7 @@ from vitrina.messages.models import Subscription
 from vitrina.orgs.factories import OrganizationFactory
 from vitrina.orgs.factories import RepresentativeFactory
 from vitrina.orgs.models import Representative, Organization
-from vitrina.plans.factories import PlanFactory
+from vitrina.plans.factories import PlanFactory, PlanDatasetFactory
 from vitrina.plans.models import Plan, PlanDataset
 from vitrina.projects.factories import ProjectFactory
 from vitrina.requests.factories import RequestObjectFactory, RequestFactory, RequestAssignmentFactory
@@ -1781,6 +1781,292 @@ class TestDatasetUpdateView:
         ]
         assert not EndpointDescription.objects.filter(download_url="http://api.data.gov.lt").exists()
 
+    @pytest.mark.parametrize(
+        (
+            "subclass_name,"
+            "initial_is_public,"
+            "new_is_public,"
+            "initial_landing_page,"
+            "new_landing_page,"
+            "initial_endpoint_url,"
+            "new_endpoint_url,"
+            "has_distribution,"
+            "has_plan,"
+            "initial_published,"
+            "initial_status,"
+            "expected_status"
+        ),
+        [
+            # DATASET: landing page
+            (
+                DCATResourceSubclass.DATASET,
+                True,
+                True,
+                None,
+                "https://example.com",
+                None,
+                None,
+                False,
+                False,
+                True,
+                Dataset.INVENTORED,
+                Dataset.HAS_DATA,
+            ),
+            (
+                DCATResourceSubclass.DATASET,
+                True,
+                True,
+                "https://example.com",
+                None,
+                None,
+                None,
+                False,
+                False,
+                True,
+                Dataset.HAS_DATA,
+                Dataset.INVENTORED,
+            ),
+            # SERIES: landing page
+            (
+                DCATResourceSubclass.SERIES,
+                True,
+                True,
+                None,
+                "https://example.com",
+                None,
+                None,
+                False,
+                False,
+                True,
+                Dataset.INVENTORED,
+                Dataset.HAS_DATA,
+            ),
+            (
+                DCATResourceSubclass.SERIES,
+                True,
+                True,
+                "https://example.com",
+                None,
+                None,
+                None,
+                False,
+                False,
+                True,
+                Dataset.HAS_DATA,
+                Dataset.INVENTORED,
+            ),
+            # CATALOG: landing page
+            (
+                DCATResourceSubclass.CATALOG,
+                True,
+                True,
+                None,
+                "https://example.com",
+                None,
+                None,
+                False,
+                False,
+                True,
+                Dataset.INVENTORED,
+                Dataset.HAS_DATA,
+            ),
+            (
+                DCATResourceSubclass.CATALOG,
+                True,
+                True,
+                "https://example.com",
+                None,
+                None,
+                None,
+                False,
+                False,
+                True,
+                Dataset.HAS_DATA,
+                Dataset.INVENTORED,
+            ),
+            # INFORMATION SYSTEM: landing page
+            (
+                DCATResourceSubclass.INFORMATION_SYSTEM,
+                True,
+                True,
+                None,
+                "https://example.com",
+                None,
+                None,
+                False,
+                False,
+                True,
+                Dataset.INVENTORED,
+                Dataset.INVENTORED,
+            ),
+            # SERVICE: endpoint URL
+            (
+                DCATResourceSubclass.SERVICE,
+                True,
+                True,
+                None,
+                None,
+                None,
+                "https://example.com",
+                False,
+                False,
+                True,
+                Dataset.INVENTORED,
+                Dataset.HAS_DATA,
+            ),
+            (
+                DCATResourceSubclass.SERVICE,
+                True,
+                True,
+                None,
+                None,
+                "https://example.com",
+                None,
+                False,
+                False,
+                True,
+                Dataset.HAS_DATA,
+                Dataset.INVENTORED,
+            ),
+            # DATASET: distributions
+            (
+                DCATResourceSubclass.DATASET,
+                False,
+                True,
+                None,
+                None,
+                None,
+                None,
+                True,
+                False,
+                False,
+                Dataset.UNASSIGNED,
+                Dataset.HAS_DATA,
+            ),
+            # DATASET: plans
+            (
+                DCATResourceSubclass.DATASET,
+                False,
+                True,
+                None,
+                None,
+                None,
+                None,
+                False,
+                True,
+                False,
+                Dataset.UNASSIGNED,
+                Dataset.PLANNED,
+            ),
+            # DATASET: no landing page, distribution or plan
+            (
+                DCATResourceSubclass.DATASET,
+                False,
+                True,
+                None,
+                None,
+                None,
+                None,
+                False,
+                False,
+                False,
+                Dataset.UNASSIGNED,
+                Dataset.INVENTORED,
+            ),
+            # DATASET: from public to private
+            (
+                DCATResourceSubclass.DATASET,
+                True,
+                False,
+                "https://example.com",
+                "https://example.com",
+                None,
+                None,
+                False,
+                False,
+                True,
+                Dataset.HAS_DATA,
+                Dataset.UNASSIGNED,
+            ),
+        ],
+    )
+    def test_update_dataset_status(
+        self,
+        app: DjangoTestApp,
+        subclass_name,
+        initial_is_public,
+        new_is_public,
+        initial_landing_page,
+        new_landing_page,
+        initial_endpoint_url,
+        new_endpoint_url,
+        has_distribution,
+        has_plan,
+        initial_published,
+        initial_status,
+        expected_status,
+    ):
+        FrequencyFactory(is_default=True)
+
+        subclass = DCATResourceSubclassFactory(name=subclass_name)
+        org = OrganizationFactory()
+        contact = ContactFactory(organization=org)
+        importance_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_IMPORTANCE_SCHEMA_URI)
+        importance = ConceptFactory(concept_schemas=[importance_schema])
+        is_type_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_TYPE_SCHEMA_URI)
+        is_type = ConceptFactory(concept_schemas=[is_type_schema])
+        agent = AgentFactory(organization=org)
+        app.set_user(UserFactory(is_staff=True))
+
+        dataset = DatasetFactory(
+            organization=org,
+            subclass=subclass,
+            is_public=initial_is_public,
+            published=datetime(2026, 12, 1).replace(tzinfo=timezone) if initial_published else None,
+            status=initial_status,
+            landing_page=initial_landing_page,
+            endpoint_url=initial_endpoint_url,
+            service=(subclass_name == DCATResourceSubclass.SERVICE),
+        )
+
+        if has_distribution:
+            DatasetDistributionFactory(dataset=dataset)
+
+        if has_plan:
+            PlanDatasetFactory(dataset=dataset)
+
+        url = reverse("dataset-change", kwargs={"pk": dataset.pk})
+        form = app.get(url).forms["dataset-form"]
+
+        form["is_public"] = new_is_public
+        form["title"] = "Updated dataset status"
+        form["description"] = "Updated description"
+        form["tags"] = "test"
+        form["contact"] = contact.pk
+
+        if "landing_page" in form.fields:
+            form["landing_page"] = new_landing_page or ""
+
+        if "endpoint_url" in form.fields:
+            form["endpoint_url"] = new_endpoint_url or ""
+
+        if subclass_name == DCATResourceSubclass.INFORMATION_SYSTEM:
+            form["information_system_importance"] = importance.pk
+            form["information_system_type"] = is_type.pk
+            form["information_system_publishers"] = [str(org.pk)]
+
+        if subclass_name == DCATResourceSubclass.SERVICE and not new_endpoint_url:
+            form["agent"] = agent.pk
+
+        form.submit()
+
+        dataset.refresh_from_db()
+        assert dataset.status == expected_status
+        if not new_is_public:
+            assert dataset.published is None
+        elif not initial_published:
+            assert dataset.published is not None
+
 
 class TestDatasetCreateView:
     def test_add_form_no_login(self, app: DjangoTestApp):
@@ -2509,6 +2795,80 @@ class TestDatasetCreateView:
             expect_errors=True,
         )
         assert res.status_code == expected_status
+
+    @pytest.mark.parametrize(
+        "subclass_name, is_public, landing_page, endpoint_url, expected_status",
+        [
+            # SERVICE
+            (DCATResourceSubclass.SERVICE, True, None, "https://example.com", Dataset.HAS_DATA),
+            (DCATResourceSubclass.SERVICE, True, None, None, Dataset.INVENTORED),
+            # DATASET
+            (DCATResourceSubclass.DATASET, True, "https://example.com", None, Dataset.HAS_DATA),
+            (DCATResourceSubclass.DATASET, True, None, None, Dataset.INVENTORED),
+            # SERIES
+            (DCATResourceSubclass.SERIES, True, "https://example.com", None, Dataset.HAS_DATA),
+            (DCATResourceSubclass.SERIES, True, None, None, Dataset.INVENTORED),
+            # CATALOG
+            (DCATResourceSubclass.CATALOG, True, "https://example.com", None, Dataset.HAS_DATA),
+            (DCATResourceSubclass.CATALOG, True, None, None, Dataset.INVENTORED),
+            # INFORMATION SYSTEM
+            (DCATResourceSubclass.INFORMATION_SYSTEM, True, "https://example.com", None, Dataset.INVENTORED),
+            # Private resources
+            (DCATResourceSubclass.DATASET, False, "https://example.com", None, Dataset.UNASSIGNED),
+            (DCATResourceSubclass.SERIES, False, "https://example.com", None, Dataset.UNASSIGNED),
+            (DCATResourceSubclass.CATALOG, False, "https://example.com", None, Dataset.UNASSIGNED),
+            (DCATResourceSubclass.SERVICE, False, None, "https://example.com", Dataset.UNASSIGNED),
+            (DCATResourceSubclass.INFORMATION_SYSTEM, False, "https://example.com", None, Dataset.UNASSIGNED),
+        ],
+    )
+    def test_create_dataset_status(
+        self,
+        app: DjangoTestApp,
+        subclass_name,
+        is_public,
+        landing_page,
+        endpoint_url,
+        expected_status,
+    ):
+        FrequencyFactory(is_default=True)
+        subclass = DCATResourceSubclassFactory(name=subclass_name)
+        org = OrganizationFactory()
+        contact = ContactFactory(organization=org)
+        importance_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_IMPORTANCE_SCHEMA_URI)
+        importance = ConceptFactory(concept_schemas=[importance_schema])
+        is_type_schema = ConceptSchema.objects.get(uri=Dataset.INFORMATION_SYSTEM_TYPE_SCHEMA_URI)
+        is_type = ConceptFactory(concept_schemas=[is_type_schema])
+        agent = AgentFactory(organization=org)
+        app.set_user(UserFactory(is_staff=True))
+
+        url = reverse("dataset-add", kwargs={"pk": org.id, "subclass_uuid": subclass.pk})
+        form = app.get(url).forms["dataset-form"]
+        form["is_public"] = is_public
+        form["title"] = "Test dataset status"
+        form["description"] = "Test description"
+        form["access_rights"] = Dataset.PUBLIC
+        form["tags"] = "test"
+        form["contact"] = contact.pk
+
+        if landing_page:
+            form["landing_page"] = landing_page or ""
+
+        if endpoint_url:
+            form["endpoint_url"] = endpoint_url or ""
+
+        if subclass_name == DCATResourceSubclass.INFORMATION_SYSTEM:
+            form["information_system_importance"] = importance.pk
+            form["information_system_type"] = is_type.pk
+            form["information_system_publishers"] = [str(org.pk)]
+            form["creator"].force_value(str(org.pk))
+
+        if subclass_name == DCATResourceSubclass.SERVICE and not endpoint_url:
+            form["agent"] = agent.pk
+
+        form.submit()
+
+        dataset = Dataset.objects.filter(translations__title="Test dataset status").first()
+        assert dataset.status == expected_status
 
 
 class TestDatasetDeleteView:
@@ -4145,6 +4505,21 @@ def test_delete_last_distribution_from_dataset_with_plans(app: DjangoTestApp):
     assert dataset.comments.count() == 1
     assert dataset.comments.first().type == Comment.STATUS
     assert dataset.comments.first().status == Comment.PLANNED
+
+
+def test_delete_last_distribution_from_dataset_with_landing_page(app: DjangoTestApp):
+    organization = OrganizationFactory()
+    user = UserFactory(is_staff=True, organization=organization)
+    app.set_user(user)
+    dataset = DatasetFactory(organization=organization, status=Dataset.HAS_DATA, landing_page="https://example.com")
+    resource = DatasetDistributionFactory(dataset=dataset)
+    ModelFactory(dataset=resource.dataset, distribution=resource)
+
+    app.post(reverse("resource-delete", args=[resource.pk, resource.metadata_version.pk]))
+
+    dataset.refresh_from_db()
+    assert dataset.datasetdistribution_set.count() == 0
+    assert dataset.status == Dataset.HAS_DATA
 
 
 def test_request_tab_with_non_public_dataset_without_access(app: DjangoTestApp):

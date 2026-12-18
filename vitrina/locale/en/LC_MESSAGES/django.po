@@ -8036,3 +8036,6 @@ msgstr "View requests"
 #: vitrina/templates/landing/requests.html
 msgid "Pateikti prašymą"
 msgstr "Submit a request"
+
+msgid "Pakeista: %(line)s"
+msgstr "Changed: %(line)s"

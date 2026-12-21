@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "vitrina"
-version = "1.29.0"
+version = "1.30.0"
 description = ""
 authors = ["IVPK <atviriduomenys@ivpk.lt>"]
 packages = [
@@ -9,7 +9,7 @@ packages = [
 
 [tool.poetry.dependencies]
 python = "^3.11.5"
-Django = "~5.2.18"
+Django = "~5.2.20"
 django-cms = "^5.0.0"
 django-sekizai = "^4.1.0"
 django-filer = "^3.3.0"

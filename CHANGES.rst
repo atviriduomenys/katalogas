@@ -4,12 +4,19 @@ Changes
 v 1.30.0 (current)
 ==================
 
+https://github.com/atviriduomenys/katalogas/issues/2914
+
+- Show the maturity level in the dataset list and the level filter for datasets with more than one
+  dataset metadata row. Run ``rebuild_search`` after deploy to correct the level facets.
+
+
+https://github.com/atviriduomenys/katalogas/issues/2775
+
 - Show the reason on the VIISP change-email page: the emails do not match, VIISP sent no email, or
   the confirmation link is not valid. Log each redirect to this page with its reason.
 - Remove spaces around the values from the VIISP user data.
 
-https://github.com/atviriduomenys/katalogas/issues/2775
-
+<No Ticket>
 - Remove the API key from the representative API key page URL. The key now passes through the session
   and shows only one time.
 

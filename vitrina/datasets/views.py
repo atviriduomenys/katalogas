@@ -1375,6 +1375,7 @@ class DatasetUpdateView(
         self.object.tags.set(tags)
         self.object.information_system_publishers.set(form.cleaned_data.get("information_system_publishers") or [])
 
+        old_status = self.object.status
         if self.object.is_public and (
             "endpoint_url" in form.changed_data
             or (
@@ -1401,18 +1402,7 @@ class DatasetUpdateView(
                 self.object.status = Dataset.INVENTORED
                 comment_status = Comment.INVENTORED
 
-            latest_status_comment = (
-                Comment.objects.filter(
-                    content_type=ContentType.objects.get_for_model(self.object),
-                    object_id=self.object.pk,
-                    type=Comment.STATUS,
-                    status__isnull=False,
-                )
-                .order_by("-created")
-                .first()
-            )
-
-            if not latest_status_comment or latest_status_comment.status != comment_status:
+            if old_status != self.object.status:
                 Comment.objects.create(
                     content_type=ContentType.objects.get_for_model(self.object),
                     object_id=self.object.pk,

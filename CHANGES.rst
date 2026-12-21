@@ -1,7 +1,11 @@
 Changes
 #######
 
-v 1.30.0 (current)
+v 1.31.0 (current)
+==================
+
+
+v 1.30.0 (2026-12-21)
 ==================
 
 https://github.com/atviriduomenys/katalogas/issues/2903

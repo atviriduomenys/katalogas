@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "vitrina"
-version = "1.29.0"
+version = "1.30.0"
 description = ""
 authors = ["IVPK <atviriduomenys@ivpk.lt>"]
 packages = [

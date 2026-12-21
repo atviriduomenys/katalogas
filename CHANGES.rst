@@ -8,6 +8,7 @@ v 1.30.0 (current)
   can edit the dataset see them.
 - Show the changes of dataset and distribution translations and of structure metadata in the
   dataset history.
+- Hide the structure metadata changes when the old or the new visibility is not visible to the user.
 - Show a word diff for long text values.
 - Show one line with the count when one revision changes more than 20 objects of one type.
 - Fix the error 500 on the dataset history page when a version has no stored data, or when a model or

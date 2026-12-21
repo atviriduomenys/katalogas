@@ -164,6 +164,9 @@ class HistoryView(PermissionRequiredMixin, TemplateView):
     def can_view_changes(self) -> bool:
         return False
 
+    def can_show_version_data(self, model: type[Model], fields: dict) -> bool:
+        return True
+
     def get_history_list(self, revisions: QuerySet[Revision]) -> list[dict[str, Any]]:
         revisions = list(revisions)
         can_view_changes = self.can_view_changes()
@@ -181,7 +184,8 @@ class HistoryView(PermissionRequiredMixin, TemplateView):
                     for (model, _), versions in groups.items()
                     if model not in collapsed[revision_pk]
                     for version in versions
-                ]
+                ],
+                self.can_show_version_data,
             )
         objects_by_key = self.get_objects(grouped, collapsed)
 

@@ -1,5 +1,6 @@
 import json
 import re
+from collections.abc import Callable
 from difflib import SequenceMatcher
 from collections import defaultdict
 from dataclasses import dataclass
@@ -159,7 +160,13 @@ def empty_fields(model: type[Model], new: dict) -> dict:
     return {name: "" if isinstance(new.get(name), str) else None for name in history_fields(model)}
 
 
-def build_diffs(versions: list[Version]) -> dict[int, VersionDiff]:
+def show_all(model: type[Model], fields: dict) -> bool:
+    return True
+
+
+def build_diffs(
+    versions: list[Version], can_show: Callable[[type[Model], dict], bool] = show_all
+) -> dict[int, VersionDiff]:
     versions = [version for version in versions if (model := version_model(version)) and history_fields(model)]
     previous_versions = get_previous_versions(versions) if versions else {}
 
@@ -177,7 +184,7 @@ def build_diffs(versions: list[Version]) -> dict[int, VersionDiff]:
             diffs[version.pk] = VersionDiff(created=True, changes=[])
             continue
         old = empty_fields(model, new) if created else version_fields(previous)
-        if old is None:
+        if old is None or not (can_show(model, old) and can_show(model, new)):
             continue
         changes = changed_fields(model, old, new)
         for field, old_value, new_value in changes:

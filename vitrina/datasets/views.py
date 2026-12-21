@@ -1484,6 +1484,21 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
         action = Action.INFORMATION_SYSTEM_UPDATE if self.object.subclass.is_information_system else Action.UPDATE
         return has_perm(self.request.user, action, self.object)
 
+    @cached_property
+    def allowed_metadata_visibilities(self) -> dict[int, set[int]]:
+        return {
+            ContentType.objects.get_for_model(model_class).pk: get_allowed_visibilities(
+                self.request.user, self.object, Action.VIEW, model_class=model_class
+            )
+            for model_class in (Model, Property)
+        }
+
+    def can_show_version_data(self, model: TypingType[models.Model], fields: dict) -> bool:
+        if model is not Metadata:
+            return True
+        allowed = self.allowed_metadata_visibilities.get(fields.get("content_type"))
+        return allowed is None or fields.get("visibility") is None or fields.get("visibility") in allowed
+
     def get_history_objects(self):
         allowed_model_visibilities = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
         allowed_prop_visibilities = get_allowed_visibilities(

@@ -282,3 +282,32 @@ def test_dataset_history_metadata_only_revision_query_count_does_not_grow(app: D
 
     queries_for(1)
     assert queries_for(3) == queries_for(1)
+
+
+def test_dataset_history_hides_metadata_changes_from_private_period(app: DjangoTestApp, maintainer, dataset):
+    prop, metadata = make_property(dataset)
+    metadata.visibility = Metadata.PRIVATE
+    save_in_revision(prop, metadata)
+    metadata.visibility = Metadata.VISIBILITY_PUBLIC
+    metadata.level = 4
+    save_in_revision(metadata)
+    app.set_user(maintainer)
+
+    objects = objects_of(history(app, dataset)[0])
+
+    assert len(objects) == 1
+    assert objects[0][2] is None
+
+
+def test_dataset_history_staff_sees_metadata_changes_from_private_period(app: DjangoTestApp, dataset):
+    prop, metadata = make_property(dataset)
+    metadata.visibility = Metadata.PRIVATE
+    save_in_revision(prop, metadata)
+    metadata.visibility = Metadata.VISIBILITY_PUBLIC
+    metadata.level = 4
+    save_in_revision(metadata)
+    app.set_user(UserFactory(is_staff=True))
+
+    objects = objects_of(history(app, dataset)[0])
+
+    assert FieldChange(label(Metadata, "level"), "3", "4") in objects[0][2].changes

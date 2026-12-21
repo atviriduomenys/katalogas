@@ -187,6 +187,7 @@ class Model(models.Model):
         "base",
         "is_parameterized",
     ]
+    HISTORY_PREFETCH = ["metadata", "metadata_version", "dataset"]
 
     created = models.DateTimeField(blank=True, null=True, auto_now_add=True)
     dataset = models.ForeignKey("vitrina_datasets.Dataset", models.CASCADE, verbose_name=_("Duomenų rinkinys"))
@@ -220,6 +221,7 @@ class Model(models.Model):
             models.Index(fields=["dataset", "metadata_version"], name="model_dataset_mv_idx"),
         ]
         verbose_name = _("Modelis")
+        verbose_name_plural = _("Modeliai")
 
     def _get_first_metadata(self) -> Metadata | None:
         prefetched = getattr(self, "_prefetched_objects_cache", {})
@@ -292,7 +294,7 @@ class Model(models.Model):
                 metadata.save()
 
     def get_absolute_url(self) -> str | None:
-        if self.name:
+        if self.name and self.metadata_version_id:
             return reverse(
                 "model-structure",
                 kwargs={"pk": self.dataset.pk, "model": self.name, "version_id": self.metadata_version.pk},
@@ -300,7 +302,7 @@ class Model(models.Model):
         return None
 
     def get_data_url(self) -> str | None:
-        if self.name:
+        if self.name and self.metadata_version_id:
             return reverse(
                 "model-data",
                 kwargs={"pk": self.dataset.pk, "model": self.name, "version_id": self.metadata_version.pk},
@@ -308,7 +310,7 @@ class Model(models.Model):
         return None
 
     def get_api_url(self) -> str | None:
-        if self.name:
+        if self.name and self.metadata_version_id:
             return reverse(
                 "getall-api", kwargs={"pk": self.dataset.pk, "version_id": self.metadata_version.pk, "model": self.name}
             )
@@ -379,6 +381,7 @@ class Property(models.Model):
     HISTORY_FIELDS = [
         "ref_model",
     ]
+    HISTORY_PREFETCH = ["metadata", "metadata_version", "model__metadata", "model__dataset"]
 
     created = models.DateTimeField(blank=True, null=True, auto_now_add=True)
     model = models.ForeignKey(
@@ -418,6 +421,7 @@ class Property(models.Model):
             models.Index(fields=["model", "given", "metadata_version"], name="property_model_given_mv_idx"),
         ]
         verbose_name = _("Savybė")
+        verbose_name_plural = _("Savybės")
 
     def _get_first_metadata(self) -> Metadata | None:
         prefetched = getattr(self, "_prefetched_objects_cache", {})
@@ -434,7 +438,7 @@ class Property(models.Model):
         return ""
 
     def get_absolute_url(self):
-        if self.model.name and self.name:
+        if self.metadata_version_id and self.model.name and self.name:
             return reverse(
                 "property-structure",
                 kwargs={

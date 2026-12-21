@@ -50,10 +50,10 @@ def add_metadata(obj, dataset: Dataset, **kwargs) -> Metadata:
     )
 
 
-def make_property(dataset: Dataset, model: Model | None = None) -> tuple[Property, Metadata]:
+def make_property(dataset: Dataset, model: Model | None = None, model_name: str = "") -> tuple[Property, Metadata]:
     if model is None:
         model = ModelFactory(dataset=dataset, metadata_version=None)
-        add_metadata(model, dataset, name="")
+        add_metadata(model, dataset, name=model_name)
     prop = PropertyFactory(model=model, metadata_version=None, given=True)
     return prop, add_metadata(prop, dataset, name="title", level=3)
 
@@ -148,8 +148,8 @@ def test_dataset_history_large_revision_is_collapsed(app: DjangoTestApp, maintai
 
     entry = history(app, dataset)[0]
 
-    assert entry["action"]["collapsed"] == [f"21 {Property._meta.verbose_name_plural}"]
-    assert all(diff is None for _, _, diff in objects_of(entry))
+    assert entry["action"]["collapsed"] == ["Savybės (21)"]
+    assert objects_of(entry) == []
 
 
 def test_dataset_history_query_count_does_not_grow(app: DjangoTestApp, maintainer, dataset):
@@ -213,3 +213,72 @@ def test_dataset_history_long_description_shows_word_diff(app: DjangoTestApp, ma
 
     assert "<del>sena.</del>" in resp.text
     assert "<ins>nauja.</ins>" in resp.text
+
+
+def changes_in(entries: list[dict]) -> list[FieldChange]:
+    return [change for entry in entries for _, _, diff in objects_of(entry) if diff for change in diff.changes]
+
+
+def test_dataset_history_metadata_change_on_named_unversioned_property(app: DjangoTestApp, maintainer, dataset):
+    prop, metadata = make_property(dataset, model_name="Miestas")
+    save_in_revision(prop, metadata)
+    metadata.level = 4
+    save_in_revision(metadata)
+    app.set_user(maintainer)
+
+    objects = objects_of(history(app, dataset)[0])
+
+    assert objects == [(str(Property.objects.get(pk=prop.pk)), None, objects[0][2])]
+    assert FieldChange(label(Metadata, "level"), "3", "4") in objects[0][2].changes
+
+
+def test_dataset_history_keeps_title_change_of_deleted_distribution(app: DjangoTestApp, maintainer, dataset):
+    distribution = DatasetDistributionFactory(dataset=dataset)
+    translation = distribution.translations.get(language_code="lt")
+    old_title = translation.title
+    save_in_revision(distribution, translation)
+    translation.title = "Deleted distribution title"
+    save_in_revision(translation)
+    distribution.delete()
+    app.set_user(maintainer)
+
+    title_label = label(DatasetDistribution._parler_meta.root_model, "title")
+    assert FieldChange(f"{title_label} (lt)", old_title, "Deleted distribution title") in changes_in(
+        history(app, dataset)
+    )
+
+
+def test_dataset_history_keeps_title_change_of_deleted_language(app: DjangoTestApp, maintainer, dataset):
+    dataset.set_current_language("en")
+    dataset.title = "English title"
+    with reversion.create_revision():
+        dataset.save_translations()
+    translation = dataset.translations.get(language_code="en")
+    translation.title = "New English title"
+    save_in_revision(translation)
+    translation.delete()
+    app.set_user(maintainer)
+
+    title_label = label(Dataset._parler_meta.root_model, "title")
+    assert FieldChange(f"{title_label} (en)", "English title", "New English title") in changes_in(history(app, dataset))
+
+
+def test_dataset_history_metadata_only_revision_query_count_does_not_grow(app: DjangoTestApp, maintainer, organization):
+    def queries_for(count: int) -> int:
+        dataset = DatasetFactory(organization=organization)
+        model = ModelFactory(dataset=dataset, metadata_version=None)
+        add_metadata(model, dataset, name="Miestas")
+        pairs = [make_property(dataset, model=model) for _ in range(count)]
+        save_in_revision(*[obj for pair in pairs for obj in pair])
+        for _, metadata in pairs:
+            metadata.level = 4
+        save_in_revision(*[metadata for _, metadata in pairs])
+        url = reverse("dataset-history", args=[dataset.pk])
+        app.set_user(maintainer)
+        app.get(url)
+        with CaptureQueriesContext(connection) as queries:
+            app.get(url)
+        return len(queries)
+
+    queries_for(1)
+    assert queries_for(3) == queries_for(1)

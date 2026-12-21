@@ -7292,3 +7292,6 @@ msgstr ""
 
 msgid "Pakeista: %(line)s"
 msgstr ""
+
+msgid "Savybės"
+msgstr ""

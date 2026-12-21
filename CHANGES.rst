@@ -10,7 +10,8 @@ v 1.30.0 (current)
   dataset history.
 - Show a word diff for long text values.
 - Show one line with the count when one revision changes more than 20 objects of one type.
-- Fix the error 500 on the dataset history page when a version has no stored data.
+- Fix the error 500 on the dataset history page when a version has no stored data, or when a model or
+  property has no structure version.
 
 https://github.com/atviriduomenys/katalogas/issues/2903
 

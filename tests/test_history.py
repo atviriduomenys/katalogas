@@ -7,13 +7,13 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from reversion.models import Version
 
-from vitrina.classifiers.factories import CategoryFactory, StatusFactory
+from vitrina.classifiers.factories import CategoryFactory, FrequencyFactory, StatusFactory
 from vitrina.datasets.factories import DatasetFactory
 from vitrina.datasets.models import Dataset, DatasetAttribution, DatasetRelation, EndpointDescription
-from vitrina.history import FieldChange, VersionDiff, build_diffs, word_diff
+from vitrina.history import FieldChange, VersionDiff, build_diffs, object_label, word_diff
 from vitrina.plans.models import Plan
 from vitrina.resources.models import DatasetDistribution
-from vitrina.structure.factories import MetadataFactory, PropertyFactory
+from vitrina.structure.factories import MetadataFactory, ModelFactory, PropertyFactory
 from vitrina.structure.models import Metadata, Model, Property
 
 pytestmark = pytest.mark.django_db
@@ -282,9 +282,9 @@ def test_build_diffs__new_translation_lists_its_values():
 def test_word_diff_marks_changed_words():
     assert word_diff("one two three", "one four three") == (
         ("equal", "one "),
-        ("delete", "two"),
-        ("insert", "four"),
-        ("equal", " three"),
+        ("delete", "two "),
+        ("insert", "four "),
+        ("equal", "three"),
     )
 
 
@@ -298,8 +298,8 @@ def test_build_diffs__long_text_has_word_segments(monkeypatch):
 
     change = build_diffs([new])[new.pk].changes[0]
     assert (change.old, change.new) == (old_text, metadata.description)
-    assert ("delete", "old") in change.segments
-    assert ("insert", "new") in change.segments
+    assert ("delete", "old ") in change.segments
+    assert ("insert", "new ") in change.segments
 
 
 def test_build_diffs__short_text_has_no_segments(metadata_fields):
@@ -309,3 +309,44 @@ def test_build_diffs__short_text_has_no_segments(metadata_fields):
     new = save_version(metadata)
 
     assert build_diffs([new])[new.pk].changes[0].segments == ()
+
+
+def test_build_diffs__very_long_text_has_no_segments(monkeypatch):
+    monkeypatch.setattr(Metadata, "HISTORY_FIELDS", ["description"], raising=False)
+    metadata = make_metadata(description="word " * 2000)
+    save_version(metadata)
+    metadata.description = "word " * 2000 + "end"
+    new = save_version(metadata)
+
+    change = build_diffs([new])[new.pk].changes[0]
+    assert change.segments == ()
+    assert change.new == metadata.description
+
+
+def test_object_label__str_that_is_not_text_falls_back_to_pk():
+    frequency = FrequencyFactory(title=None)
+
+    assert object_label(frequency) == str(frequency.pk)
+
+
+def test_build_diffs__ref_model_labels_use_fixed_queries():
+    def queries_for(count: int) -> int:
+        versions = []
+        for _ in range(count):
+            prop = PropertyFactory()
+            save_version(prop)
+            ref_model = ModelFactory(dataset=prop.model.dataset)
+            MetadataFactory(
+                content_type=ContentType.objects.get_for_model(ref_model),
+                object_id=ref_model.pk,
+                dataset=ref_model.dataset,
+                name="Ref",
+            )
+            prop.ref_model = ref_model
+            versions.append(save_version(prop))
+        with CaptureQueriesContext(connection) as queries:
+            build_diffs(versions)
+        return len(queries)
+
+    queries_for(1)
+    assert queries_for(3) == queries_for(1)

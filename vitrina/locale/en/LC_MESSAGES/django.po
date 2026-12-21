@@ -8039,3 +8039,6 @@ msgstr "Submit a request"
 
 msgid "Pakeista: %(line)s"
 msgstr "Changed: %(line)s"
+
+msgid "Savybės"
+msgstr "Properties"

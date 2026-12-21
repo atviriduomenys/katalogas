@@ -31,7 +31,7 @@ from vitrina.statistics.services import get_chart_data_for_route
 from vitrina.users.models import User
 from vitrina.orgs.services import has_perm, Action
 from vitrina.utils import RevisionComment
-from vitrina.history import VersionDiff, build_diffs, group_versions, merge_diffs, version_model
+from vitrina.history import VersionDiff, build_diffs, group_versions, load_objects, merge_diffs, version_model
 
 
 def home(request):
@@ -183,7 +183,7 @@ class HistoryView(PermissionRequiredMixin, TemplateView):
                     for version in versions
                 ]
             )
-        parents = self.get_parents_without_version(grouped)
+        objects_by_key = self.get_objects(grouped, collapsed)
 
         history = []
         for revision in revisions:
@@ -193,10 +193,11 @@ class HistoryView(PermissionRequiredMixin, TemplateView):
                 "action": {
                     "comment": self.prep_comment_for_display(revision.comment),
                     "objects": self.prep_versions_for_display(
-                        grouped[revision.pk], diffs, collapsed[revision.pk], parents
+                        grouped[revision.pk], diffs, collapsed[revision.pk], objects_by_key
                     ),
                     "collapsed": [
-                        f"{count} {model._meta.verbose_name_plural}" for model, count in collapsed[revision.pk].items()
+                        f"{model._meta.verbose_name_plural} ({count})"
+                        for model, count in collapsed[revision.pk].items()
                     ],
                 },
             }
@@ -207,18 +208,18 @@ class HistoryView(PermissionRequiredMixin, TemplateView):
         counts = Counter(model for model, _ in groups)
         return {model: count for model, count in counts.items() if count > self.collapse_limit}
 
-    def get_parents_without_version(
-        self, grouped: dict[int, dict[tuple[type[Model], str], list[Version]]]
+    @staticmethod
+    def get_objects(
+        grouped: dict[int, dict[tuple[type[Model], str], list[Version]]],
+        collapsed: dict[int, dict[type[Model], int]],
     ) -> dict[tuple[type[Model], str], Model]:
-        missing = defaultdict(set)
-        for groups in grouped.values():
-            for (model, object_id), versions in groups.items():
-                if not any(self.is_own_version(version, model, object_id) for version in versions):
-                    missing[model].add(object_id)
+        object_ids = defaultdict(set)
+        for revision_pk, groups in grouped.items():
+            for model, object_id in groups:
+                if model not in collapsed[revision_pk]:
+                    object_ids[model].add(object_id)
         return {
-            (model, str(pk)): obj
-            for model, object_ids in missing.items()
-            for pk, obj in model._default_manager.in_bulk(list(object_ids)).items()
+            (model, str(pk)): obj for model, ids in object_ids.items() for pk, obj in load_objects(model, ids).items()
         }
 
     @staticmethod
@@ -230,20 +231,22 @@ class HistoryView(PermissionRequiredMixin, TemplateView):
         groups: dict[tuple[type[Model], str], list[Version]],
         diffs: dict[int, VersionDiff] | None,
         collapsed: dict[type[Model], int],
-        parents: dict[tuple[type[Model], str], Model],
+        objects_by_key: dict[tuple[type[Model], str], Model],
     ) -> list[tuple[str, str | None, VersionDiff | None]]:
         objects = []
         for (model, object_id), versions in groups.items():
+            if model in collapsed:
+                continue
             own = next((version for version in versions if self.is_own_version(version, model, object_id)), None)
+            obj = objects_by_key.get((model, object_id))
             if own:
-                obj, repr_ = own.object, own.object_repr
+                repr_ = own.object_repr
             else:
-                obj = parents.get((model, object_id))
                 repr_ = str(obj) if obj is not None else versions[0].object_repr
             url = obj.get_absolute_url() if obj is not None and hasattr(obj, "get_absolute_url") else None
 
             diff = None
-            if diffs is not None and model not in collapsed:
+            if diffs is not None:
                 diff = merge_diffs(
                     diffs.get(own.pk) if own else None,
                     [diffs[version.pk] for version in versions if version is not own and version.pk in diffs],

@@ -1534,14 +1534,12 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
             object_id__in=list(endpoint_description_ids)
         )
 
-        distribution_translation_ids = DatasetDistribution._parler_meta.root_model.objects.filter(
-            master__dataset=self.object
-        ).values_list("pk", flat=True)
-        translation_history_objects = Version.objects.get_for_model(Dataset._parler_meta.root_model).filter(
-            object_id__in=[str(pk) for pk in self.object.translations.values_list("pk", flat=True)]
-        ) | Version.objects.get_for_model(DatasetDistribution._parler_meta.root_model).filter(
-            object_id__in=[str(pk) for pk in distribution_translation_ids]
-        )
+        distribution_ids = set(DatasetDistribution.objects.filter(dataset=self.object).values_list("pk", flat=True)) | {
+            int(pk) for pk in dataset_distribution_history_objects.values_list("object_id", flat=True)
+        }
+        translation_history_objects = self._get_translation_versions(
+            Dataset, {self.object.pk}
+        ) | self._get_translation_versions(DatasetDistribution, distribution_ids)
         metadata_ids = Metadata.objects.filter(
             Q(content_type=ContentType.objects.get_for_model(Model), object_id__in=list(model_ids))
             | Q(content_type=ContentType.objects.get_for_model(Property), object_id__in=list(property_ids))
@@ -1563,6 +1561,14 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
             | endpoint_description_history_objects
         )
         return history_objects.order_by("-revision__date_created")
+
+    @staticmethod
+    def _get_translation_versions(model: TypingType[models.Model], master_ids: set[int]) -> QuerySet[Version]:
+        versions = Version.objects.get_for_model(model._parler_meta.root_model)
+        if not master_ids:
+            return versions.none()
+        master_pattern = "|".join(str(pk) for pk in sorted(master_ids))
+        return versions.filter(serialized_data__regex=rf'"master": ({master_pattern})[,}}]')
 
     def _get_history_objects_for_model(self, model: TypingType[models.Model]) -> QuerySet[Version]:
         all_versions = Version.objects.get_for_model(model)

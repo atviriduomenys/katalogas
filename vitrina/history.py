@@ -28,11 +28,16 @@ class VersionDiff:
 
 
 WORD_DIFF_MIN_LENGTH = 200
+WORD_DIFF_MAX_LENGTH = 5000
+
+
+def split_words(text: str) -> list[str]:
+    return re.findall(r"\s+|\S+\s*", text)
 
 
 def word_diff(old: str, new: str) -> tuple[tuple[str, str], ...]:
-    old_words = re.split(r"(\s+)", old)
-    new_words = re.split(r"(\s+)", new)
+    old_words = split_words(old)
+    new_words = split_words(new)
     segments = []
     matcher = SequenceMatcher(None, old_words, new_words, autojunk=False)
     for tag, old_start, old_end, new_start, new_end in matcher.get_opcodes():
@@ -46,7 +51,7 @@ def word_diff(old: str, new: str) -> tuple[tuple[str, str], ...]:
 
 
 def make_change(label: str, old: str, new: str) -> FieldChange:
-    if max(len(old), len(new)) > WORD_DIFF_MIN_LENGTH:
+    if WORD_DIFF_MIN_LENGTH < max(len(old), len(new)) <= WORD_DIFF_MAX_LENGTH:
         return FieldChange(label, old, new, word_diff(old, new))
     return FieldChange(label, old, new)
 
@@ -115,13 +120,17 @@ def related_ids(field: Field, value: object) -> list:
 def object_label(obj: Model) -> str:
     try:
         return str(obj)
-    except (AttributeError, ObjectDoesNotExist):
+    except (AttributeError, ObjectDoesNotExist, TypeError):
         return str(obj.pk)
+
+
+def load_objects(model: type[Model], ids: set) -> dict:
+    return model._default_manager.prefetch_related(*getattr(model, "HISTORY_PREFETCH", [])).in_bulk(list(ids))
 
 
 def get_labels(ids_by_model: dict[type[Model], set]) -> dict[type[Model], dict[str, str]]:
     return {
-        model: {str(pk): object_label(obj) for pk, obj in model._default_manager.in_bulk(list(ids)).items()}
+        model: {str(pk): object_label(obj) for pk, obj in load_objects(model, ids).items()}
         for model, ids in ids_by_model.items()
     }
 

@@ -1191,6 +1191,15 @@ class Dataset(Resource):
             ).values_list("organization__pk", flat=True)
         )
 
+    def get_catalogs(self):
+        return [
+            relation.part_of_id
+            for relation in self.dataset_relations.all()
+            if relation.relation.name == Relation.CATALOG
+            and relation.part_of_id is not None
+            and relation.part_of.subclass.is_catalog
+        ]
+
     def published_created_sort(self):
         return self.published or self.created
 
@@ -1198,8 +1207,7 @@ class Dataset(Resource):
         prefetched = getattr(self, "_prefetched_objects_cache", {})
         if "metadata" in prefetched:
             if not hasattr(self, "_cached_first_metadata"):
-                metadata_list = list(self.metadata.all())
-                self._cached_first_metadata = metadata_list[0] if metadata_list else None
+                self._cached_first_metadata = min(self.metadata.all(), key=lambda metadata: metadata.pk, default=None)
             return self._cached_first_metadata
         else:
             return self.metadata.first()

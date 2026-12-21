@@ -7900,6 +7900,66 @@ msgstr "More"
 msgid "Mažiau"
 msgstr "Less"
 
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Didelės vertės rinkiniai"
+msgstr "High value datasets"
+
+#: vitrina/datasets/views.py
+msgid "Duomenų skelbėjas - institucija atsakinga už duomenų publikavimą."
+msgstr "Data publisher - institution responsible for publishing data."
+
+#: vitrina/datasets/views.py
+msgid "Duomenų rengėjas - institucija atsakinga už duomenų sukūrimą."
+msgstr "Data creator - institution responsible for data creation."
+
+#: vitrina/datasets/views.py
+msgid "Rodyti sąrašą"
+msgstr "Show list"
+
+#: vitrina/datasets/views.py
+msgid "Suskleisti sąrašą"
+msgstr "Hide list"
+
+#: vitrina/datasets/views.py
+msgid "Duomenų išteklių rūšys"
+msgstr "Resource subclasses"
+
+#: vitrina/templates/menu.html
+msgid "Įveskite pavadinimą, pvz. registrų"
+msgstr "Type in the title, e.g. registrų"
+
+#: vitrina/templates/menu.html
+msgid "Daugiausiai duomenų išteklių"
+msgstr "Most resources"
+
+#: vitrina/templates/menu.html
+msgid "išt."
+msgstr "res."
+
+#: vitrina/templates/menu.html
+msgid "Organizacijų nerasta"
+msgstr "No organizations found"
+
+#: vitrina/templates/menu.html
+msgid "Visos organizacijos"
+msgstr "All organizations"
+
+#: vitrina/templates/menu.html
+msgid "Pagalba"
+msgstr "Help"
+
+#: vitrina/templates/component/menu.html
+msgid "Į pagrindinį puslapį"
+msgstr "To home page"
+
+#: vitrina/templates/component/menu.html
+msgid "Naudotojo meniu"
+msgstr "User menu"
+
+#: vitrina/templates/component/menu.html
+msgid "Prisijungta kaip"
+msgstr "Signed in as"
+
 #: vitrina/messages/models.py
 msgid "Visos institucijos"
 msgstr "All institutions"
@@ -7960,6 +8020,22 @@ msgstr "The recipient list is empty. The email was not sent."
 #, python-format
 msgid "Laiškas buvo pridėtas į eilę: %(count)s gavėjai."
 msgstr "The email was successfully added to the queue: %(count)s recipients."
+
+#: vitrina/templates/landing/requests.html
+msgid "Neradote reikiamų duomenų?"
+msgstr "Couldn't find the data you need?"
+
+#: vitrina/templates/landing/requests.html
+msgid "Pateikite prašymą atverti duomenis - institucija gaus pranešimą ir turės atsakyti."
+msgstr "Submit a request to open the data – the institution will be notified and will be required to respond."
+
+#: vitrina/templates/landing/requests.html
+msgid "Peržiūrėti prašymus"
+msgstr "View requests"
+
+#: vitrina/templates/landing/requests.html
+msgid "Pateikti prašymą"
+msgstr "Submit a request"
 
 #: vitrina/helpers.py
 msgid "Be brandos lygio"

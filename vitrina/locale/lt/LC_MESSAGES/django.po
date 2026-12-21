@@ -7153,6 +7153,66 @@ msgstr ""
 msgid "Mažiau"
 msgstr ""
 
+#: vitrina/datasets/templates/vitrina/datasets/list.html
+msgid "Didelės vertės rinkiniai"
+msgstr ""
+
+#: vitrina/datasets/views.py
+msgid "Duomenų skelbėjas - institucija atsakinga už duomenų publikavimą."
+msgstr ""
+
+#: vitrina/datasets/views.py
+msgid "Duomenų rengėjas - institucija atsakinga už duomenų sukūrimą."
+msgstr ""
+
+#: vitrina/datasets/views.py
+msgid "Rodyti sąrašą"
+msgstr ""
+
+#: vitrina/datasets/views.py
+msgid "Suskleisti sąrašą"
+msgstr ""
+
+#: vitrina/datasets/views.py
+msgid "Duomenų išteklių rūšys"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Įveskite pavadinimą, pvz. registrų"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Daugiausiai duomenų išteklių"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "išt."
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Organizacijų nerasta"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Visos organizacijos"
+msgstr ""
+
+#: vitrina/templates/menu.html
+msgid "Pagalba"
+msgstr ""
+
+#: vitrina/templates/component/menu.html
+msgid "Į pagrindinį puslapį"
+msgstr ""
+
+#: vitrina/templates/component/menu.html
+msgid "Naudotojo meniu"
+msgstr ""
+
+#: vitrina/templates/component/menu.html
+msgid "Prisijungta kaip"
+msgstr ""
+
 #: vitrina/messages/models.py
 msgid "Visos institucijos"
 msgstr ""
@@ -7212,6 +7272,22 @@ msgstr ""
 #: vitrina/messages/admin.py
 #, python-format
 msgid "Laiškas buvo pridėtas į eilę: %(count)s gavėjai."
+msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Neradote reikiamų duomenų?"
+msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Pateikite prašymą atverti duomenis - institucija gaus pranešimą ir turės atsakyti."
+msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Peržiūrėti prašymus"
+msgstr ""
+
+#: vitrina/templates/landing/requests.html
+msgid "Pateikti prašymą"
 msgstr ""
 
 #: vitrina/helpers.py

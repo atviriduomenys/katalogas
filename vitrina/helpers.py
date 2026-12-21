@@ -123,8 +123,8 @@ class Filter:
         query = self.request.GET.urlencode()
         return f"{path}?{query}"
 
-    def items(self):
-        fields = self.fields
+    def items(self, fields=None):
+        fields = fields if fields is not None else self.fields
         if not fields:
             return
 
@@ -212,14 +212,17 @@ class MaturityLevelFilter(Filter):
             for level in range(6):
                 counts.setdefault(level, 0)
 
-        self.fields[self.name] = sorted(counts.items())
+        fields = {
+            **self.fields,
+            self.name: sorted(counts.items()),
+        }
 
         self.choices = {
             0: _("Be brandos lygio"),
             **{level: str(level) for level in range(1, 6)},
         }
 
-        yield from super().items()
+        yield from super().items(fields=fields)
 
 
 DateFacetItem = Tuple[

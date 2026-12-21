@@ -250,6 +250,8 @@ def assert_snapshot(name, value):
     if not path.exists():
         path.write_text(serialized + "\n", encoding="utf-8")
         pytest.fail(f"Snapshot {path.name} was missing. It is written now. Check it, then run the test again.")
+    print(serialized)
+    print(path.read_text(encoding="utf-8").rstrip("\n"))
     assert serialized == path.read_text(encoding="utf-8").rstrip("\n")
 
 

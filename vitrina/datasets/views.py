@@ -283,7 +283,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     multiple=True,
                     is_int=False,
                 ),
-                MaturityLevelFilter(
+                Filter(
                     *filter_args,
                     "organization",
                     _("Duomenų skelbėjas"),
@@ -363,7 +363,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     is_int=False,
                     default_item_count=0,
                 ),
-                Filter(
+                MaturityLevelFilter(
                     *filter_args,
                     "level",
                     _("Brandos lygis"),

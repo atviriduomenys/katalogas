@@ -4,6 +4,8 @@ Changes
 v 1.30.0 (current)
 ==================
 
+https://github.com/atviriduomenys/katalogas/issues/2903
+
 - Show the changed fields with the old and new values on the dataset history page. Only users who
   can edit the dataset see them.
 - Show the changes of dataset and distribution translations and of structure metadata in the
@@ -14,7 +16,11 @@ v 1.30.0 (current)
 - Fix the error 500 on the dataset history page when a version has no stored data, or when a model or
   property has no structure version.
 
-https://github.com/atviriduomenys/katalogas/issues/2903
+
+https://github.com/atviriduomenys/katalogas/issues/2917
+
+- Update Django to 5.2.20, and ``cross-spawn``, ``terser`` and ``semver`` in the webpack build, to
+  fix the Dependabot and ``npm audit`` security alerts.
 
 https://github.com/atviriduomenys/katalogas/issues/2914
 

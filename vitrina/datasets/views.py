@@ -1105,10 +1105,21 @@ class DatasetCreateView(
 
         if self.object.is_public:
             self.object.published = timezone.now()
-            if self.object.service and self.object.endpoint_url:
+            if (self.object.service and self.object.endpoint_url) or self.object.has_open_data():
                 self.object.status = Dataset.HAS_DATA
+                comment_status = Comment.OPENED
             else:
                 self.object.status = Dataset.INVENTORED
+                comment_status = Comment.INVENTORED
+
+            Comment.objects.create(
+                content_type=ContentType.objects.get_for_model(self.object),
+                object_id=self.object.pk,
+                user=self.request.user,
+                type=Comment.STATUS,
+                status=comment_status,
+            )
+
         if subclass.name == DCATResourceSubclass.INFORMATION_SYSTEM and (
             identifier := form.cleaned_data.get("identifier")
         ):
@@ -1364,18 +1375,43 @@ class DatasetUpdateView(
         self.object.tags.set(tags)
         self.object.information_system_publishers.set(form.cleaned_data.get("information_system_publishers") or [])
 
-        if ("endpoint_url" in form.changed_data) or (self.object.is_public and not self.object.published):
-            if self.object.is_public and not self.object.published:
+        old_status = self.object.status
+        if self.object.is_public and (
+            "endpoint_url" in form.changed_data
+            or (
+                self.object.subclass.name
+                in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
+                and "landing_page" in form.changed_data
+            )
+            or not self.object.published
+        ):
+            if not self.object.published:
                 self.object.published = timezone.now()
 
-            if self.object.datasetdistribution_set.exists() or (self.object.service and self.object.endpoint_url):
+            if (
+                self.object.datasetdistribution_set.exists()
+                or self.object.has_open_data()
+                or (self.object.service and self.object.endpoint_url)
+            ):
                 self.object.status = Dataset.HAS_DATA
+                comment_status = Comment.OPENED
             elif self.object.plandataset_set.exists():
                 self.object.status = Dataset.PLANNED
+                comment_status = Comment.PLANNED
             else:
                 self.object.status = Dataset.INVENTORED
+                comment_status = Comment.INVENTORED
 
-        elif not self.object.is_public and self.object.published:
+            if old_status != self.object.status:
+                Comment.objects.create(
+                    content_type=ContentType.objects.get_for_model(self.object),
+                    object_id=self.object.pk,
+                    user=self.request.user,
+                    type=Comment.STATUS,
+                    status=comment_status,
+                )
+
+        elif not self.object.is_public:
             self.object.published = None
             self.object.status = Dataset.UNASSIGNED
 

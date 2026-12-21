@@ -1878,6 +1878,13 @@ class Dataset(Resource):
 
         return sorted(urls)
 
+    def has_open_data(self):
+        return (
+            self.subclass.name
+            in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
+            and (self.landing_page or "").strip()
+        )
+
 
 class DatasetReport(Dataset):
     class Meta:

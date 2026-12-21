@@ -265,7 +265,11 @@ class ResourceDeleteView(LoginRequiredMixin, PermissionRequiredMixin, DeleteView
         resource.delete()
         resource.metadata.all().delete()
 
-        if not DatasetDistribution.objects.filter(dataset=dataset).exists() and dataset.is_public:
+        if (
+            not DatasetDistribution.objects.filter(dataset=dataset).exists()
+            and dataset.is_public
+            and not dataset.has_open_data()
+        ):
             if dataset.plandataset_set.exists():
                 dataset.status = Dataset.PLANNED
                 comment_status = Comment.PLANNED

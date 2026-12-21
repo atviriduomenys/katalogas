@@ -106,6 +106,12 @@ https://github.com/atviriduomenys/katalogas/issues/2902
 
 - Fix ``Dataset`` detail description rendering and styles.
 
+https://github.com/atviriduomenys/katalogas/issues/2911
+
+- For ``Dataset``, ``Series`` and ``Catalog`` subclass resources update ``status`` to ``HAS_DATA`` when ``landing_page`` is set.
+- Fix ``Dataset.status`` being incorrectly changed when setting ``endpoint_url`` for private dataset in wizard.
+- Create status ``Comment`` after ``Dataset.status`` is changed.
+
 
 v 1.29.0 (2026-11-30)
 ==================

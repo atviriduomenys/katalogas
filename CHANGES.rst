@@ -4,6 +4,18 @@ Changes
 v 1.30.0 (current)
 ==================
 
+- Show the changed fields with the old and new values on the dataset history page. Only users who
+  can edit the dataset see them.
+- Show the changes of dataset and distribution translations and of structure metadata in the
+  dataset history.
+- Hide the structure metadata changes when the old or the new visibility is not visible to the user.
+- Show a word diff for long text values.
+- Show one line with the count when one revision changes more than 20 objects of one type.
+- Fix the error 500 on the dataset history page when a version has no stored data, or when a model or
+  property has no structure version.
+
+https://github.com/atviriduomenys/katalogas/issues/2903
+
 https://github.com/atviriduomenys/katalogas/issues/2914
 
 - Show the maturity level in the dataset list and the level filter for datasets with more than one

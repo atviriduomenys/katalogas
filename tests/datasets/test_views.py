@@ -4223,7 +4223,7 @@ def _create_service_with_endpoint_description(app: DjangoTestApp, user, url_valu
 
 def _get_history_reprs(app: DjangoTestApp, dataset: Dataset) -> list[str]:
     resp = app.get(reverse("dataset-history", args=[dataset.pk]))
-    return [repr_ for entry in resp.context["history"] for repr_, url in entry["action"]["objects"]]
+    return [repr_ for entry in resp.context["history"] for repr_, url, diff in entry["action"]["objects"]]
 
 
 def _history_reprs_contain(reprs: list[str], repr_: str) -> bool:

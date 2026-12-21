@@ -188,7 +188,7 @@ class DatasetStructureMixin(StructureMixin):
             )
 
     def get_data_url(self):
-        if self.models and self.models[0].name:
+        if self.models and self.models[0].name and self.models[0].metadata_version_id:
             return reverse(
                 "model-data",
                 kwargs={

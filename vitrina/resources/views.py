@@ -13,7 +13,7 @@ from reversion import add_to_revision
 
 from vitrina import settings
 from vitrina.comments.models import Comment
-from vitrina.datasets.models import Dataset, DCATResourceSubclass
+from vitrina.datasets.models import Dataset
 from vitrina.datasets.services import DynamicResourceService
 from vitrina.orgs.models import Representative
 from vitrina.orgs.services import Action, has_perm
@@ -268,15 +268,7 @@ class ResourceDeleteView(LoginRequiredMixin, PermissionRequiredMixin, DeleteView
         if (
             not DatasetDistribution.objects.filter(dataset=dataset).exists()
             and dataset.is_public
-            and not (
-                (dataset.landing_page or "").strip()
-                and dataset.subclass.name
-                in [
-                    DCATResourceSubclass.DATASET,
-                    DCATResourceSubclass.SERIES,
-                    DCATResourceSubclass.CATALOG,
-                ]
-            )
+            and not dataset.has_open_data()
         ):
             if dataset.plandataset_set.exists():
                 dataset.status = Dataset.PLANNED

@@ -1798,7 +1798,7 @@ class TestDatasetUpdateView:
         ),
         [
             # DATASET: landing page
-            (
+            pytest.param(
                 DCATResourceSubclass.DATASET,
                 True,
                 True,
@@ -1811,8 +1811,9 @@ class TestDatasetUpdateView:
                 True,
                 Dataset.INVENTORED,
                 Dataset.HAS_DATA,
+                id="dataset-landing-page-set",
             ),
-            (
+            pytest.param(
                 DCATResourceSubclass.DATASET,
                 True,
                 True,
@@ -1825,9 +1826,10 @@ class TestDatasetUpdateView:
                 True,
                 Dataset.HAS_DATA,
                 Dataset.INVENTORED,
+                id="dataset-landing-page-removed",
             ),
             # SERIES: landing page
-            (
+            pytest.param(
                 DCATResourceSubclass.SERIES,
                 True,
                 True,
@@ -1840,8 +1842,9 @@ class TestDatasetUpdateView:
                 True,
                 Dataset.INVENTORED,
                 Dataset.HAS_DATA,
+                id="series-landing-page-set",
             ),
-            (
+            pytest.param(
                 DCATResourceSubclass.SERIES,
                 True,
                 True,
@@ -1854,9 +1857,10 @@ class TestDatasetUpdateView:
                 True,
                 Dataset.HAS_DATA,
                 Dataset.INVENTORED,
+                id="series-landing-page-removed",
             ),
             # CATALOG: landing page
-            (
+            pytest.param(
                 DCATResourceSubclass.CATALOG,
                 True,
                 True,
@@ -1869,8 +1873,9 @@ class TestDatasetUpdateView:
                 True,
                 Dataset.INVENTORED,
                 Dataset.HAS_DATA,
+                id="catalog-landing-page-set",
             ),
-            (
+            pytest.param(
                 DCATResourceSubclass.CATALOG,
                 True,
                 True,
@@ -1883,9 +1888,10 @@ class TestDatasetUpdateView:
                 True,
                 Dataset.HAS_DATA,
                 Dataset.INVENTORED,
+                id="catalog-landing-page-removed",
             ),
             # INFORMATION SYSTEM: landing page
-            (
+            pytest.param(
                 DCATResourceSubclass.INFORMATION_SYSTEM,
                 True,
                 True,
@@ -1898,9 +1904,10 @@ class TestDatasetUpdateView:
                 True,
                 Dataset.INVENTORED,
                 Dataset.INVENTORED,
+                id="information-system-landing-page-set",
             ),
             # SERVICE: endpoint URL
-            (
+            pytest.param(
                 DCATResourceSubclass.SERVICE,
                 True,
                 True,
@@ -1913,8 +1920,9 @@ class TestDatasetUpdateView:
                 True,
                 Dataset.INVENTORED,
                 Dataset.HAS_DATA,
+                id="service-endpoint-url-set",
             ),
-            (
+            pytest.param(
                 DCATResourceSubclass.SERVICE,
                 True,
                 True,
@@ -1927,9 +1935,10 @@ class TestDatasetUpdateView:
                 True,
                 Dataset.HAS_DATA,
                 Dataset.INVENTORED,
+                id="service-endpoint-url-removed",
             ),
             # DATASET: distributions
-            (
+            pytest.param(
                 DCATResourceSubclass.DATASET,
                 False,
                 True,
@@ -1942,9 +1951,10 @@ class TestDatasetUpdateView:
                 False,
                 Dataset.UNASSIGNED,
                 Dataset.HAS_DATA,
+                id="dataset-with-distribution",
             ),
             # DATASET: plans
-            (
+            pytest.param(
                 DCATResourceSubclass.DATASET,
                 False,
                 True,
@@ -1957,9 +1967,10 @@ class TestDatasetUpdateView:
                 False,
                 Dataset.UNASSIGNED,
                 Dataset.PLANNED,
+                id="dataset-with-plan",
             ),
             # DATASET: no landing page, distribution or plan
-            (
+            pytest.param(
                 DCATResourceSubclass.DATASET,
                 False,
                 True,
@@ -1972,9 +1983,10 @@ class TestDatasetUpdateView:
                 False,
                 Dataset.UNASSIGNED,
                 Dataset.INVENTORED,
+                id="dataset-without-data-or-plan",
             ),
             # DATASET: from public to private
-            (
+            pytest.param(
                 DCATResourceSubclass.DATASET,
                 True,
                 False,
@@ -1987,6 +1999,7 @@ class TestDatasetUpdateView:
                 True,
                 Dataset.HAS_DATA,
                 Dataset.UNASSIGNED,
+                id="dataset-changed-from-public-to-private",
             ),
         ],
     )
@@ -2800,25 +2813,123 @@ class TestDatasetCreateView:
         "subclass_name, is_public, landing_page, endpoint_url, expected_status",
         [
             # SERVICE
-            (DCATResourceSubclass.SERVICE, True, None, "https://example.com", Dataset.HAS_DATA),
-            (DCATResourceSubclass.SERVICE, True, None, None, Dataset.INVENTORED),
+            pytest.param(
+                DCATResourceSubclass.SERVICE,
+                True,
+                None,
+                "https://example.com",
+                Dataset.HAS_DATA,
+                id="service-with-endpoint-url",
+            ),
+            pytest.param(
+                DCATResourceSubclass.SERVICE,
+                True,
+                None,
+                None,
+                Dataset.INVENTORED,
+                id="service-without-endpoint-url",
+            ),
             # DATASET
-            (DCATResourceSubclass.DATASET, True, "https://example.com", None, Dataset.HAS_DATA),
-            (DCATResourceSubclass.DATASET, True, None, None, Dataset.INVENTORED),
+            pytest.param(
+                DCATResourceSubclass.DATASET,
+                True,
+                "https://example.com",
+                None,
+                Dataset.HAS_DATA,
+                id="dataset-with-landing-page",
+            ),
+            pytest.param(
+                DCATResourceSubclass.DATASET,
+                True,
+                None,
+                None,
+                Dataset.INVENTORED,
+                id="dataset-without-landing-page",
+            ),
             # SERIES
-            (DCATResourceSubclass.SERIES, True, "https://example.com", None, Dataset.HAS_DATA),
-            (DCATResourceSubclass.SERIES, True, None, None, Dataset.INVENTORED),
+            pytest.param(
+                DCATResourceSubclass.SERIES,
+                True,
+                "https://example.com",
+                None,
+                Dataset.HAS_DATA,
+                id="series-with-landing-page",
+            ),
+            pytest.param(
+                DCATResourceSubclass.SERIES,
+                True,
+                None,
+                None,
+                Dataset.INVENTORED,
+                id="series-without-landing-page",
+            ),
             # CATALOG
-            (DCATResourceSubclass.CATALOG, True, "https://example.com", None, Dataset.HAS_DATA),
-            (DCATResourceSubclass.CATALOG, True, None, None, Dataset.INVENTORED),
+            pytest.param(
+                DCATResourceSubclass.CATALOG,
+                True,
+                "https://example.com",
+                None,
+                Dataset.HAS_DATA,
+                id="catalog-with-landing-page",
+            ),
+            pytest.param(
+                DCATResourceSubclass.CATALOG,
+                True,
+                None,
+                None,
+                Dataset.INVENTORED,
+                id="catalog-without-landing-page",
+            ),
             # INFORMATION SYSTEM
-            (DCATResourceSubclass.INFORMATION_SYSTEM, True, "https://example.com", None, Dataset.INVENTORED),
+            pytest.param(
+                DCATResourceSubclass.INFORMATION_SYSTEM,
+                True,
+                "https://example.com",
+                None,
+                Dataset.INVENTORED,
+                id="information-system-with-landing-page",
+            ),
             # Private resources
-            (DCATResourceSubclass.DATASET, False, "https://example.com", None, Dataset.UNASSIGNED),
-            (DCATResourceSubclass.SERIES, False, "https://example.com", None, Dataset.UNASSIGNED),
-            (DCATResourceSubclass.CATALOG, False, "https://example.com", None, Dataset.UNASSIGNED),
-            (DCATResourceSubclass.SERVICE, False, None, "https://example.com", Dataset.UNASSIGNED),
-            (DCATResourceSubclass.INFORMATION_SYSTEM, False, "https://example.com", None, Dataset.UNASSIGNED),
+            pytest.param(
+                DCATResourceSubclass.DATASET,
+                False,
+                "https://example.com",
+                None,
+                Dataset.UNASSIGNED,
+                id="private-dataset",
+            ),
+            pytest.param(
+                DCATResourceSubclass.SERIES,
+                False,
+                "https://example.com",
+                None,
+                Dataset.UNASSIGNED,
+                id="private-series",
+            ),
+            pytest.param(
+                DCATResourceSubclass.CATALOG,
+                False,
+                "https://example.com",
+                None,
+                Dataset.UNASSIGNED,
+                id="private-catalog",
+            ),
+            pytest.param(
+                DCATResourceSubclass.SERVICE,
+                False,
+                None,
+                "https://example.com",
+                Dataset.UNASSIGNED,
+                id="private-service",
+            ),
+            pytest.param(
+                DCATResourceSubclass.INFORMATION_SYSTEM,
+                False,
+                "https://example.com",
+                None,
+                Dataset.UNASSIGNED,
+                id="private-information-system",
+            ),
         ],
     )
     def test_create_dataset_status(

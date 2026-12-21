@@ -1105,14 +1105,21 @@ class DatasetCreateView(
 
         if self.object.is_public:
             self.object.published = timezone.now()
-            if (self.object.service and self.object.endpoint_url) or (
-                subclass.name
-                in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
-                and (self.object.landing_page or "").strip()
-            ):
+            if (self.object.service and self.object.endpoint_url) or self.object.has_open_data():
                 self.object.status = Dataset.HAS_DATA
+                comment_status = Comment.OPENED
             else:
                 self.object.status = Dataset.INVENTORED
+                comment_status = Comment.INVENTORED
+
+            Comment.objects.create(
+                content_type=ContentType.objects.get_for_model(self.object),
+                object_id=self.object.pk,
+                user=self.request.user,
+                type=Comment.STATUS,
+                status=comment_status,
+            )
+
         if subclass.name == DCATResourceSubclass.INFORMATION_SYSTEM and (
             identifier := form.cleaned_data.get("identifier")
         ):
@@ -1382,18 +1389,37 @@ class DatasetUpdateView(
 
             if (
                 self.object.datasetdistribution_set.exists()
-                or (
-                    (self.object.landing_page or "").strip()
-                    and self.object.subclass.name
-                    in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
-                )
+                or self.object.has_open_data()
                 or (self.object.service and self.object.endpoint_url)
             ):
                 self.object.status = Dataset.HAS_DATA
+                comment_status = Comment.OPENED
             elif self.object.plandataset_set.exists():
                 self.object.status = Dataset.PLANNED
+                comment_status = Comment.PLANNED
             else:
                 self.object.status = Dataset.INVENTORED
+                comment_status = Comment.INVENTORED
+
+            latest_status_comment = (
+                Comment.objects.filter(
+                    content_type=ContentType.objects.get_for_model(self.object),
+                    object_id=self.object.pk,
+                    type=Comment.STATUS,
+                    status__isnull=False,
+                )
+                .order_by("-created")
+                .first()
+            )
+
+            if not latest_status_comment or latest_status_comment.status != comment_status:
+                Comment.objects.create(
+                    content_type=ContentType.objects.get_for_model(self.object),
+                    object_id=self.object.pk,
+                    user=self.request.user,
+                    type=Comment.STATUS,
+                    status=comment_status,
+                )
 
         elif not self.object.is_public:
             self.object.published = None

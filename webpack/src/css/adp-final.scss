@@ -154,8 +154,13 @@ $primary: #007db2;
 
 .help-nav-columns {
     display: grid;
-    grid-template-columns: repeat(2, minmax(200px, 1fr));
-    gap: 2rem;
+    grid-template-columns: repeat(2, minmax(250px, 1fr));
+}
+
+@media screen and (max-width: 1023px) {
+    .help-nav-columns {
+        grid-template-columns: 1fr;
+    }
 }
 
 .help-nav-column {
@@ -174,6 +179,11 @@ $primary: #007db2;
 
 .help-nav-menu-link::after {
     display: none !important;
+}
+
+.help-nav-column-title,
+.help-nav-child-link {
+    white-space: normal !important;
 }
 
 .organization-dropdown {

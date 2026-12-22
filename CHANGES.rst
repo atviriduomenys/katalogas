@@ -134,6 +134,10 @@ https://github.com/atviriduomenys/katalogas/issues/2911
 - Fix ``Dataset.status`` being incorrectly changed when setting ``endpoint_url`` for private dataset in wizard.
 - Create status ``Comment`` after ``Dataset.status`` is changed.
 
+https://github.com/atviriduomenys/katalogas/issues/2920
+
+- Disable organization search autocomplete in navbar.
+
 
 v 1.29.0 (2026-11-30)
 ==================

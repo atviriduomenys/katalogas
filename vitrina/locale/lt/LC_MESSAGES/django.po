@@ -7290,6 +7290,12 @@ msgstr ""
 msgid "Pateikti prašymą"
 msgstr ""
 
+msgid "Pakeista: %(line)s"
+msgstr ""
+
+msgid "Savybės"
+msgstr ""
+
 #: vitrina/helpers.py
 msgid "Be brandos lygio"
 msgstr ""

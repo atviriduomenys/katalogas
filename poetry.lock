@@ -1655,14 +1655,14 @@ dev = ["PyMySQL", "coverage", "cryptography", "flake8", "pip", "psycopg2-binary"
 
 [[package]]
 name = "django"
-version = "5.2.18"
+version = "5.2.20"
 description = "A high-level Python web framework that encourages rapid development and clean, pragmatic design."
 optional = false
 python-versions = ">=3.10"
 groups = ["main", "dev"]
 files = [
-    {file = "django-5.2.18-py3-none-any.whl", hash = "sha256:92ed81d500be6408ecd704d7bd1366c534f30427bffcc63c5fefb129561aec7c"},
-    {file = "django-5.2.18.tar.gz", hash = "sha256:461c5dd06d2ea16bd5ca37d3f46e4def1d6b0fe7588c6f4e2119517bb0af8b2d"},
+    {file = "django-5.2.20-py3-none-any.whl", hash = "sha256:3b06f7a4843dea6bc14e33daf2044a40dc6df8c2105765ea03a29c64b61be0e0"},
+    {file = "django-5.2.20.tar.gz", hash = "sha256:37a2895b4039ad388ffc8fb62603aba497b0c2fe884eb40ead3e8ad7a3ccad57"},
 ]
 
 [package.dependencies]
@@ -7565,4 +7565,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11.5"
-content-hash = "3bb8c253c6eb7f056f40042aed0bc71ffd162e14c8e71fc1539b7443d1391de0"
+content-hash = "fde4260547e6d0842f884ab37c07d77f28a13844cb7811eb4e167f7167e0a9d5"

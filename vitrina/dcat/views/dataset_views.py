@@ -463,17 +463,6 @@ class DcatDatasetUpdateView(
         self.object.tags.set(tags or [])
         self.object.information_system_publishers.set(form.cleaned_data.get("information_system_publishers") or [])
 
-        if "endpoint_url" in form.changed_data:
-            if self.object.datasetdistribution_set.exists() or (self.object.service and self.object.endpoint_url):
-                self.object.status = Dataset.HAS_DATA
-            elif self.object.plandataset_set.exists():
-                self.object.status = Dataset.PLANNED
-            else:
-                self.object.status = Dataset.INVENTORED
-        elif not self.object.is_public and self.object.published:
-            self.object.published = None
-            self.object.status = Dataset.UNASSIGNED
-
         if self.object.subclass.name == DCATResourceSubclass.INFORMATION_SYSTEM and (
             identifier := form.cleaned_data.get("identifier")
         ):

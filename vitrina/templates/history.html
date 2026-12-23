@@ -31,13 +31,34 @@
                             <td>
                                 {{ history_row.action.comment|default_if_none:"-" }}
                                 <div class="content">
+                                    {% for line in history_row.action.collapsed %}
+                                        <p class="has-text-grey">{% blocktranslate %}Pakeista: {{ line }}{% endblocktranslate %}</p>
+                                    {% endfor %}
                                     <ul>
-                                        {% for repr, url in history_row.action.objects %}
+                                        {% for repr, url, diff in history_row.action.objects %}
                                             <li>
                                                 {% if url %}
                                                     <a href="{{url}}">{{ repr }}</a>
                                                 {% else %}
                                                     {{ repr }}
+                                                {% endif %}
+                                                {% if diff.created %}
+                                                    <span class="tag is-light">{% translate "Sukurta" %}</span>
+                                                {% elif diff.changes %}
+                                                    <ul>
+                                                        {% for change in diff.changes %}
+                                                            <li>
+                                                                <strong>{{ change.label }}:</strong>
+                                                                {% if change.segments %}
+                                                                    {% for kind, text in change.segments %}{% if kind == "delete" %}<del>{{ text }}</del>{% elif kind == "insert" %}<ins>{{ text }}</ins>{% else %}{{ text }}{% endif %}{% endfor %}
+                                                                {% else %}
+                                                                    <del>{{ change.old|default:"-" }}</del>
+                                                                    &rarr;
+                                                                    <ins>{{ change.new|default:"-" }}</ins>
+                                                                {% endif %}
+                                                            </li>
+                                                        {% endfor %}
+                                                    </ul>
                                                 {% endif %}
                                             </li>
                                         {% endfor %}

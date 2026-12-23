@@ -146,6 +146,38 @@ DATASERVICE_FORMAT_TITLES = ["CSV", "JSON", "JSONL"]
 
 
 class Dataset(Resource):
+    HISTORY_FIELDS = [
+        "temporal_coverage",
+        "frequency",
+        "category",
+        "service_type",
+        "status",
+        "is_public",
+        "access_rights",
+        "information_system_publishers",
+        "applicable_legislation",
+        "documentation",
+        "catalog",
+        "temporal_resolution",
+        "spatial_resolution",
+        "landing_page",
+        "agent",
+        "endpoint_url",
+        "endpoint_type",
+        "endpoint_description",
+        "conforms_to",
+        "temporal_start",
+        "temporal_end",
+        "information_system_type",
+        "information_system_importance",
+        "rights_relation",
+        "tags",
+        "organization",
+        "contact",
+        "subclass",
+        "part_of",
+    ]
+
     node_order_by = ("subclass",)
 
     UPLOAD_TO = "data/files"
@@ -1878,6 +1910,13 @@ class Dataset(Resource):
 
         return sorted(urls)
 
+    def has_open_data(self):
+        return (
+            self.subclass.name
+            in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
+            and (self.landing_page or "").strip()
+        )
+
 
 class DatasetReport(Dataset):
     class Meta:
@@ -2216,6 +2255,12 @@ class Attribution(models.Model):
 
 
 class DatasetAttribution(models.Model):
+    HISTORY_FIELDS = [
+        "attribution",
+        "organization",
+        "agent",
+    ]
+
     dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, verbose_name=_("Duomenų rinkinys"))
     attribution = models.ForeignKey(Attribution, on_delete=models.PROTECT, verbose_name=_("Priskyrimo rūšis"))
     organization = models.ForeignKey(
@@ -2308,6 +2353,10 @@ class Documentation(UUIDBaseModel):
 # Issue #2771: stores the multi-value `dcat:endpointDescription` URLs. Rows are
 # shared across datasets; a URL is removed only when no dataset references it.
 class EndpointDescription(UUIDBaseModel):
+    HISTORY_FIELDS = [
+        "download_url",
+    ]
+
     download_url = models.CharField(
         verbose_name=_("API specifikacija"),
         max_length=512,
@@ -2349,6 +2398,12 @@ class Relation(TranslatableModel):
 
 
 class DatasetRelation(models.Model):
+    HISTORY_FIELDS = [
+        "relation",
+        "dataset",
+        "part_of",
+    ]
+
     relation = models.ForeignKey(Relation, verbose_name=_("Ryšio tipas"), on_delete=models.PROTECT)
     dataset = models.ForeignKey(
         Dataset,

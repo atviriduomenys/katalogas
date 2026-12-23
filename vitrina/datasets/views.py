@@ -159,6 +159,7 @@ from vitrina.plans.models import Plan, PlanDataset
 from vitrina.projects.models import Project
 from vitrina.requests.models import RequestObject, RequestAssignment, Request
 from vitrina.resources.models import DatasetDistribution, Format
+from vitrina.history import version_fields
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.statistics.helpers import get_start_date_based_on_frequency
 from vitrina.statistics.models import DatasetStats, ModelDownloadStats
@@ -1107,10 +1108,21 @@ class DatasetCreateView(
 
         if self.object.is_public:
             self.object.published = timezone.now()
-            if self.object.service and self.object.endpoint_url:
+            if (self.object.service and self.object.endpoint_url) or self.object.has_open_data():
                 self.object.status = Dataset.HAS_DATA
+                comment_status = Comment.OPENED
             else:
                 self.object.status = Dataset.INVENTORED
+                comment_status = Comment.INVENTORED
+
+            Comment.objects.create(
+                content_type=ContentType.objects.get_for_model(self.object),
+                object_id=self.object.pk,
+                user=self.request.user,
+                type=Comment.STATUS,
+                status=comment_status,
+            )
+
         if subclass.name == DCATResourceSubclass.INFORMATION_SYSTEM and (
             identifier := form.cleaned_data.get("identifier")
         ):
@@ -1366,18 +1378,43 @@ class DatasetUpdateView(
         self.object.tags.set(tags)
         self.object.information_system_publishers.set(form.cleaned_data.get("information_system_publishers") or [])
 
-        if ("endpoint_url" in form.changed_data) or (self.object.is_public and not self.object.published):
-            if self.object.is_public and not self.object.published:
+        old_status = self.object.status
+        if self.object.is_public and (
+            "endpoint_url" in form.changed_data
+            or (
+                self.object.subclass.name
+                in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
+                and "landing_page" in form.changed_data
+            )
+            or not self.object.published
+        ):
+            if not self.object.published:
                 self.object.published = timezone.now()
 
-            if self.object.datasetdistribution_set.exists() or (self.object.service and self.object.endpoint_url):
+            if (
+                self.object.datasetdistribution_set.exists()
+                or self.object.has_open_data()
+                or (self.object.service and self.object.endpoint_url)
+            ):
                 self.object.status = Dataset.HAS_DATA
+                comment_status = Comment.OPENED
             elif self.object.plandataset_set.exists():
                 self.object.status = Dataset.PLANNED
+                comment_status = Comment.PLANNED
             else:
                 self.object.status = Dataset.INVENTORED
+                comment_status = Comment.INVENTORED
 
-        elif not self.object.is_public and self.object.published:
+            if old_status != self.object.status:
+                Comment.objects.create(
+                    content_type=ContentType.objects.get_for_model(self.object),
+                    object_id=self.object.pk,
+                    user=self.request.user,
+                    type=Comment.STATUS,
+                    status=comment_status,
+                )
+
+        elif not self.object.is_public:
             self.object.published = None
             self.object.status = Dataset.UNASSIGNED
 
@@ -1481,6 +1518,25 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
         }
         return context
 
+    def can_view_changes(self) -> bool:
+        action = Action.INFORMATION_SYSTEM_UPDATE if self.object.subclass.is_information_system else Action.UPDATE
+        return has_perm(self.request.user, action, self.object)
+
+    @cached_property
+    def allowed_metadata_visibilities(self) -> dict[int, set[int]]:
+        return {
+            ContentType.objects.get_for_model(model_class).pk: get_allowed_visibilities(
+                self.request.user, self.object, Action.VIEW, model_class=model_class
+            )
+            for model_class in (Model, Property)
+        }
+
+    def can_show_version_data(self, model: TypingType[models.Model], fields: dict) -> bool:
+        if model is not Metadata:
+            return True
+        allowed = self.allowed_metadata_visibilities.get(fields.get("content_type"))
+        return allowed is None or fields.get("visibility") is None or fields.get("visibility") in allowed
+
     def get_history_objects(self):
         allowed_model_visibilities = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
         allowed_prop_visibilities = get_allowed_visibilities(
@@ -1531,9 +1587,25 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
             object_id__in=list(endpoint_description_ids)
         )
 
+        distribution_ids = set(DatasetDistribution.objects.filter(dataset=self.object).values_list("pk", flat=True)) | {
+            int(pk) for pk in dataset_distribution_history_objects.values_list("object_id", flat=True)
+        }
+        translation_history_objects = self._get_translation_versions(
+            Dataset, {self.object.pk}
+        ) | self._get_translation_versions(DatasetDistribution, distribution_ids)
+        metadata_ids = Metadata.objects.filter(
+            Q(content_type=ContentType.objects.get_for_model(Model), object_id__in=list(model_ids))
+            | Q(content_type=ContentType.objects.get_for_model(Property), object_id__in=list(property_ids))
+        ).values_list("pk", flat=True)
+        metadata_history_objects = Version.objects.get_for_model(Metadata).filter(
+            object_id__in=[str(pk) for pk in metadata_ids]
+        )
+
         history_objects = (
             property_history_objects
             | model_history_objects
+            | translation_history_objects
+            | metadata_history_objects
             | dataset_history_objects
             | plan_history_objects
             | dataset_distribution_history_objects
@@ -1543,15 +1615,22 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
         )
         return history_objects.order_by("-revision__date_created")
 
+    @staticmethod
+    def _get_translation_versions(model: TypingType[models.Model], master_ids: set[int]) -> QuerySet[Version]:
+        versions = Version.objects.get_for_model(model._parler_meta.root_model)
+        if not master_ids:
+            return versions.none()
+        master_pattern = "|".join(str(pk) for pk in sorted(master_ids))
+        return versions.filter(serialized_data__regex=rf'"master": ({master_pattern})[,}}]')
+
     def _get_history_objects_for_model(self, model: TypingType[models.Model]) -> QuerySet[Version]:
         all_versions = Version.objects.get_for_model(model)
+        link_fields = ["dataset", "part_of"] if model == DatasetRelation else ["dataset"]
         filtered_versions_ids = [
-            version.pk for version in all_versions if version.field_dict.get("dataset_id") == self.object.id
+            version.pk
+            for version in all_versions
+            if any((version_fields(version) or {}).get(name) == self.object.id for name in link_fields)
         ]
-        if model == DatasetRelation:
-            filtered_versions_ids += [
-                version.pk for version in all_versions if version.field_dict.get("part_of_id") == self.object.id
-            ]
 
         return all_versions.filter(pk__in=filtered_versions_ids)
 

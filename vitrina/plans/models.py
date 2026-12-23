@@ -83,6 +83,18 @@ class Project(models.Model):
 
 
 class Plan(models.Model):
+    HISTORY_FIELDS = [
+        "title",
+        "description",
+        "deadline",
+        "receiver",
+        "provider_title",
+        "is_closed",
+        "procurement",
+        "price",
+        "project",
+    ]
+
     title = models.CharField(_("Pavadinimas"), max_length=255)
     description = models.TextField(_("Aprašymas"), null=True, blank=True)
     created = models.DateField(_("Sukurta"), auto_now_add=True, editable=False)

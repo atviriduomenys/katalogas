@@ -8037,6 +8037,12 @@ msgstr "View requests"
 msgid "Pateikti prašymą"
 msgstr "Submit a request"
 
+msgid "Pakeista: %(line)s"
+msgstr "Changed: %(line)s"
+
+msgid "Savybės"
+msgstr "Properties"
+
 #: vitrina/helpers.py
 msgid "Be brandos lygio"
 msgstr "No maturity level"

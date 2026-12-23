@@ -29,11 +29,15 @@
         <a href="{{ item.url }}" class="category-panel-block has-text-grey" id="{{ item.name }}_id">
         {% endif %}
           {% if filter.name == 'level' %}
-            <span class="icon-text">
-              {% for star in item.value|range %}
-              <i class="fas fa-star"></i>
-              {% endfor %}
-            </span>
+            {% if item.value == 0 %}
+              {{ item.title }}
+            {% else %}
+              <span class="icon-text">
+                {% for star in item.value|range %}
+                  <i class="fas fa-star"></i>
+                {% endfor %}
+              </span>
+            {% endif %}
           {% else %}
             {{ item.title }}
           {% endif %}

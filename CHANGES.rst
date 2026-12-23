@@ -134,6 +134,11 @@ https://github.com/atviriduomenys/katalogas/issues/2911
 - Fix ``Dataset.status`` being incorrectly changed when setting ``endpoint_url`` for private dataset in wizard.
 - Create status ``Comment`` after ``Dataset.status`` is changed.
 
+https://github.com/atviriduomenys/katalogas/issues/2908
+
+- Display all maturity levels in order (0–5), including levels with zero datasets.
+- Add ``No maturity level`` filter to find datasets without an assigned maturity level.
+
 
 v 1.29.0 (2026-11-30)
 ==================

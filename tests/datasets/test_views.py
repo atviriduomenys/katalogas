@@ -1179,6 +1179,74 @@ class TestDatasetListView:
         )
         assert sorted([obj.pk for obj in response.context["object_list"]]) == sorted([hvd_dataset.pk, dataset.pk])
 
+    def test_maturity_level_filter_without_query(self, app: DjangoTestApp):
+        resp = app.get(reverse("dataset-list"))
+
+        filters = {f.name: f for f in resp.context["filters"]}
+        items = list(filters["level"].items())
+
+        assert [item.value for item in items] == list(range(6))
+        assert [item.count for item in items] == [0] * 6
+        assert not any(item.selected for item in items)
+
+    def test_maturity_level_filter_with_datasets(self, app: DjangoTestApp):
+        dataset1 = DatasetFactory()
+        dataset_metadata1 = dataset1.metadata.first()
+        dataset_metadata1.average_level = 2
+        dataset_metadata1.save()
+        dataset1.save()
+
+        dataset2 = DatasetFactory()
+        dataset_metadata2 = dataset2.metadata.first()
+        dataset_metadata2.average_level = 2
+        dataset_metadata2.save()
+        dataset2.save()
+
+        dataset3 = DatasetFactory()
+        dataset_metadata3 = dataset3.metadata.first()
+        dataset_metadata3.average_level = 4
+        dataset_metadata3.save()
+        dataset3.save()
+
+        resp = app.get(reverse("dataset-list"))
+
+        filters = {f.name: f for f in resp.context["filters"]}
+        items = list(filters["level"].items())
+
+        counts = {item.value: item.count for item in items}
+
+        assert counts == {
+            0: 0,
+            1: 0,
+            2: 2,
+            3: 0,
+            4: 1,
+            5: 0,
+        }
+
+    def test_maturity_level_filter_with_selected_level(self, app: DjangoTestApp):
+        dataset1 = DatasetFactory()
+        dataset_metadata1 = dataset1.metadata.first()
+        dataset_metadata1.average_level = 2
+        dataset_metadata1.save()
+        dataset1.save()
+
+        dataset2 = DatasetFactory()
+        dataset_metadata2 = dataset2.metadata.first()
+        dataset_metadata2.average_level = 4
+        dataset_metadata2.save()
+        dataset2.save()
+
+        resp = app.get(f"{reverse('dataset-list')}?selected_facets=level_exact:2")
+
+        filters = {f.name: f for f in resp.context["filters"]}
+        items = list(filters["level"].items())
+
+        assert len(items) == 1
+        assert items[0].value == 2
+        assert items[0].count == 1
+        assert items[0].selected
+
 
 class TestDatasetUpdateView:
     def test_change_form_no_login(self, app: DjangoTestApp):

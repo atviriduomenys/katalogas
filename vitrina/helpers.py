@@ -123,8 +123,8 @@ class Filter:
         query = self.request.GET.urlencode()
         return f"{path}?{query}"
 
-    def items(self):
-        fields = self.fields
+    def items(self, fields=None):
+        fields = fields if fields is not None else self.fields
         if not fields:
             return
 
@@ -198,6 +198,31 @@ class Filter:
         fields = self.fields
         facet = fields[self.name]
         return len(facet)
+
+
+class MaturityLevelFilter(Filter):
+    def items(self):
+        facet = self.fields.get(self.name, [])
+        counts = {int(value): count for value, count in facet}
+        selected = get_selected_value(self.form, self.name, self.multiple, self.is_int)
+
+        if selected is not None:
+            counts = {selected: counts.get(selected, 0)}
+        else:
+            for level in range(6):
+                counts.setdefault(level, 0)
+
+        fields = {
+            **self.fields,
+            self.name: sorted(counts.items()),
+        }
+
+        self.choices = {
+            0: _("Be brandos lygio"),
+            **{level: str(level) for level in range(1, 6)},
+        }
+
+        yield from super().items(fields=fields)
 
 
 DateFacetItem = Tuple[

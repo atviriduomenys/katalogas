@@ -8042,3 +8042,7 @@ msgstr "Changed: %(line)s"
 
 msgid "Savybės"
 msgstr "Properties"
+
+#: vitrina/helpers.py
+msgid "Be brandos lygio"
+msgstr "No maturity level"

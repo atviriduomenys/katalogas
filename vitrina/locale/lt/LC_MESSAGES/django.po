@@ -7295,3 +7295,7 @@ msgstr ""
 
 msgid "Savybės"
 msgstr ""
+
+#: vitrina/helpers.py
+msgid "Be brandos lygio"
+msgstr ""

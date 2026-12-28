@@ -2,7 +2,7 @@ from datetime import date
 from functools import reduce
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Field, Submit
+from crispy_forms.layout import Layout, Field
 from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
 from parler.forms import TranslatableModelForm
@@ -19,6 +19,8 @@ from django.forms import (
     Textarea,
 )
 from django.utils.translation import gettext_lazy as _
+
+from vitrina.helpers import form_buttons
 from vitrina.search.models import RequestSearchDoc, RequestSearchFacet
 from vitrina.search.forms import SearchForm
 from vitrina.search.queries import text_query
@@ -93,9 +95,10 @@ class RequestForm(TranslatableModelForm):
         fields = ["title", "description"]
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         request_instance = self.instance if self.instance and self.instance.pk else None
-        button = _("Redaguoti") if request_instance else _("Sukurti")
+        button = _("Išsaugoti") if request_instance else _("Sukurti")
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "request-form"
@@ -103,14 +106,14 @@ class RequestForm(TranslatableModelForm):
             self.helper.layout = Layout(
                 Field("title", placeholder=_("Pavadinimas")),
                 Field("description", placeholder=_("Aprašymas")),
-                Submit("submit", button, css_class="button is-primary"),
+                form_buttons(button, back_url),
             )
         else:
             self.helper.layout = Layout(
                 Field("title", placeholder=_("Pavadinimas")),
                 Field("description", placeholder=_("Aprašymas")),
                 Field("organizations", placeholder=_("Organizacijos")),
-                Submit("submit", button, css_class="button is-primary"),
+                form_buttons(button, back_url),
             )
 
 
@@ -131,6 +134,7 @@ class RequestEditOrgForm(ModelForm):
         fields = ["organizations"]
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         button = _("Pridėti")
         self.helper = FormHelper()
@@ -140,7 +144,7 @@ class RequestEditOrgForm(ModelForm):
         self.helper.layout = Layout(
             Field("organizations", placeholder=_("Organizacijos")),
             Field("plural"),
-            Submit("submit", button, css_class="button is-primary"),
+            form_buttons(button, back_url),
         )
 
 
@@ -167,6 +171,7 @@ class RequestDatasetsEditForm(ModelForm):
         fields = ["datasets"]
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         user = kwargs.pop("user", None)
         term = kwargs.pop("term", None)
         super().__init__(*args, **kwargs)
@@ -177,7 +182,7 @@ class RequestDatasetsEditForm(ModelForm):
         self.initial["datasets"] = []
         self.helper.layout = Layout(
             Field("datasets", placeholder=_("Duomenų rinkinys")),
-            Submit("submit", button, css_class="button is-primary"),
+            form_buttons(button, back_url),
         )
 
         if not user or not user.organization:
@@ -245,6 +250,7 @@ class RequestIncludePlanForm(ModelForm):
         fields = ("plan",)
 
     def __init__(self, request, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.request = request
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
@@ -253,7 +259,7 @@ class RequestIncludePlanForm(ModelForm):
         self.helper.layout = Layout(
             Field("form_type"),
             Field("plan"),
-            Submit("submit", _("Įtraukti"), css_class="button is-primary"),
+            form_buttons(_("Įtraukti"), back_url),
         )
 
         self.fields["plan"].queryset = self.fields["plan"].queryset.filter(
@@ -290,6 +296,7 @@ class RequestPlanForm(OrganizationPlanForm):
         )
 
     def __init__(self, obj, organizations, user, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.obj = obj
         super().__init__(organizations, user, *args, **kwargs)
         self.helper = FormHelper()
@@ -306,7 +313,7 @@ class RequestPlanForm(OrganizationPlanForm):
             Field("publisher"),
             Field("provider_title"),
             Field("datasets"),
-            Submit("submit", _("Įtraukti"), css_class="button is-primary"),
+            form_buttons(_("Įtraukti"), back_url),
         )
         request_object_ids = RequestObject.objects.filter(
             content_type=ContentType.objects.get_for_model(Dataset),

@@ -326,3 +326,8 @@ class ProjectBasedAgreementNegotiateMixin(BaseProjectMixin, AgreementNegotiateMi
             reverse("project-agreement-detail", args=[project_pk, self.agreement.pk]): self.agreement.detail_page_title,
             None: current_action_name,
         }
+
+    def get_form_kwargs(self) -> dict:
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = reverse("project-agreement-detail", args=[self.project.pk, self.agreement.pk])
+        return kwargs

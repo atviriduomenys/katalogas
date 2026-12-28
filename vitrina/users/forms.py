@@ -38,7 +38,7 @@ from ipware import get_client_ip
 
 from vitrina.datasets.models import Dataset
 from vitrina.fields import DisabledCharField
-from vitrina.helpers import email, join_br
+from vitrina.helpers import email, join_br, form_buttons
 from vitrina.orgs.models import Organization
 from vitrina.users.helpers import validate_person_name
 from vitrina.users.models import User, UserEmailDevice
@@ -611,6 +611,7 @@ class CustomPasswordChangeForm(PasswordChangeForm):
         fields = ("old_password", "new_password1", "new_password2")
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
@@ -619,7 +620,7 @@ class CustomPasswordChangeForm(PasswordChangeForm):
             Field("old_password", placeholder=_("Senas slaptažodis")),
             Field("new_password1", placeholder=_("Naujas slaptažodis")),
             Field("new_password2", placeholder=_("Pakartokite naują slaptažodį")),
-            Submit("submit", _("Patvirtinti keitimą"), css_class="button is-primary"),
+            form_buttons(_("Patvirtinti keitimą"), back_url),
         )
 
 
@@ -641,6 +642,7 @@ class UserProfileEditForm(ModelForm):
         ]
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
@@ -675,7 +677,7 @@ class UserProfileEditForm(ModelForm):
                 css_class="field",
             ),
             Field("organization"),
-            Submit("submit", _("Patvirtinti"), css_class="button is-primary"),
+            form_buttons(_("Patvirtinti"), back_url),
         )
 
         user = self.instance if self.instance and self.instance.pk else None

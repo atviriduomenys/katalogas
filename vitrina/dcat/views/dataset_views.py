@@ -423,7 +423,7 @@ class DcatDatasetUpdateView(
                 "information_description": self.subclass.translated_description,
                 "current_step": 2,
                 "current_percentage": 100,
-                "button": _("Redaguoti"),
+                "button": _("Išsaugoti"),
             }
         )
         rel_form_class = DCAT_SUBCLASS_RELATIONSHIP_FORM_MAP.get(self.subclass.name)

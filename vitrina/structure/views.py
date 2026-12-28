@@ -1906,6 +1906,7 @@ class EnumCreateView(PermissionRequiredMixin, CreateView):
         kwargs["prop"] = self.property
         kwargs["user"] = self.request.user
         kwargs["enum"] = self.enum
+        kwargs["back_url"] = self.property.get_absolute_url()
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -2053,6 +2054,7 @@ class EnumUpdateView(PermissionRequiredMixin, UpdateView):
         kwargs["prop"] = self.property
         kwargs["user"] = self.request.user
         kwargs["enum"] = self.get_object().enum
+        kwargs["back_url"] = self.property.get_absolute_url()
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -2363,6 +2365,10 @@ class ModelCreateView(PermissionRequiredMixin, CreateView):
         kwargs["dataset"] = self.dataset
         kwargs["metadata_version"] = self.metadata_version
         kwargs["user"] = self.request.user
+        if self.metadata_version:
+            kwargs["back_url"] = reverse("dataset-structure", args=[self.dataset.pk, self.metadata_version.pk])
+        else:
+            kwargs["back_url"] = reverse("dataset-structure-no-version", args=[self.dataset.pk])
         return kwargs
 
 
@@ -2600,6 +2606,7 @@ class ModelUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, UpdateVi
         kwargs["dataset"] = self.dataset
         kwargs["metadata_version"] = self.metadata_version
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = self.model_obj.get_absolute_url()
         return kwargs
 
     @staticmethod
@@ -2725,6 +2732,7 @@ class PropertyCreateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Creat
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = self.model_obj.get_absolute_url()
         return kwargs
 
 
@@ -2898,6 +2906,7 @@ class PropertyUpdateView(DatasetBreadcrumbsMixin, PermissionRequiredMixin, Updat
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = self.property.get_absolute_url()
         return kwargs
 
     @staticmethod
@@ -2997,6 +3006,11 @@ class ParamCreateView(PermissionRequiredMixin, CreateView):
     def has_permission(self):
         return has_perm(self.request.user, Action.UPDATE, self.dataset)
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = self.rel_object.get_absolute_url()
+        return kwargs
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["current_title"] = _("Parametro pridėjimas")
@@ -3046,6 +3060,11 @@ class ParamUpdateView(PermissionRequiredMixin, UpdateView):
 
     def has_permission(self):
         return has_perm(self.request.user, Action.UPDATE, self.dataset)
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = self.param_item.param.object.get_absolute_url()
+        return kwargs
 
     def get_object(self, queryset=None):
         metadata = self.param_item.metadata.first()
@@ -3646,6 +3665,7 @@ class PublishVersionView(PermissionRequiredMixin, CreateView):
         kwargs = super().get_form_kwargs()
         kwargs["dataset"] = self.dataset
         kwargs["metadata_version"] = self.metadata_version
+        kwargs["back_url"] = reverse("dataset-structure", args=[self.dataset.pk, self.metadata_version.pk])
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -4581,6 +4601,7 @@ class ModelScopeCreateView(PermissionRequiredMixin, CreateView):
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = self.model_obj.get_absolute_url()
         return kwargs
 
 
@@ -4618,6 +4639,7 @@ class ModelScopeUpdateView(PermissionRequiredMixin, UpdateView):
         kwargs = super().get_form_kwargs()
         kwargs["model"] = self.model_obj
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = self.model_obj.get_absolute_url()
         return kwargs
 
     def form_valid(self, form) -> HttpResponse:

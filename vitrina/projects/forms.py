@@ -1,8 +1,9 @@
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Field, Submit
+from crispy_forms.layout import Layout, Field
 from django.forms import Form, ModelForm, CharField, ChoiceField, Textarea, ModelChoiceField, BooleanField, RadioSelect
 
 from vitrina.fields import FilerImageField
+from vitrina.helpers import form_buttons
 from vitrina.projects.models import Project, UseCaseClientScope, UseCaseClient
 from vitrina.orgs.models import Organization
 from vitrina.users.models import User
@@ -58,11 +59,12 @@ class ProjectForm(ModelForm):
         fields = ["title", "description", "organization", "other_assignee_legislations", "url", "image", "is_public"]
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.user: User = kwargs.pop("user")
         super().__init__(*args, **kwargs)
 
         project_instance = getattr(self.instance, "pk", None)
-        button = _("Redaguoti") if project_instance else _("Sukurti")
+        button = _("Išsaugoti") if project_instance else _("Sukurti")
 
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
@@ -93,7 +95,7 @@ class ProjectForm(ModelForm):
 
         self.helper.layout = Layout(
             *layout_fields,
-            Submit("submit", button, css_class="button is-primary"),
+            form_buttons(button, back_url),
         )
 
 
@@ -122,15 +124,16 @@ class ClientCreateForm(ModelForm):
         fields = ["name"]
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         project_instance = self.instance if self.instance and self.instance.pk else None
-        button = _("Redaguoti") if project_instance else _("Sukurti")
+        button = _("Išsaugoti") if project_instance else _("Sukurti")
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "client-form"
         self.helper.layout = Layout(
             Field("name", placeholder=_("Pavadinimas")),
-            Submit("submit", button, css_class="button is-primary"),
+            form_buttons(button, back_url),
         )
 
 
@@ -146,6 +149,7 @@ class ClientScopeCreateForm(ModelForm):
         fields = ["scope"]
 
     def __init__(self, *args, available_scopes: UseCaseClientScope = None, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.fields["scope"].queryset = available_scopes
         self.fields["scope"].label_from_instance = lambda obj: str(obj.scope)
@@ -155,5 +159,5 @@ class ClientScopeCreateForm(ModelForm):
         self.helper.form_id = "client-scope-form"
         self.helper.layout = Layout(
             Field("scope", placeholder=_("Leidimai")),
-            Submit("submit", button, css_class="button is-primary"),
+            form_buttons(button, back_url),
         )

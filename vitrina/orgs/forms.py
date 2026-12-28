@@ -41,7 +41,7 @@ from vitrina.validators import phone_validator
 from vitrina.classifiers.models import AreaOfManagement
 from vitrina.datasets.models import Dataset, Contact
 from vitrina.fields import FilerImageField, TranslatedFileField, TranslatedFileInput
-from vitrina.helpers import validate_file
+from vitrina.helpers import validate_file, form_buttons
 from vitrina.messages.models import Subscription
 from vitrina.orgs.models import (
     Organization,
@@ -204,6 +204,7 @@ class OrganizationBaseForm(ModelForm):
 
     def __init__(self, *args, **kwargs):
         user = kwargs.pop("user")
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
 
         parent = self.instance.get_parent() if hasattr(self.instance, "get_parent") else None
@@ -228,7 +229,7 @@ class OrganizationBaseForm(ModelForm):
             Field("phone", placeholder=_("Telefono numeris")),
             Field("address", placeholder=_("Adresas")),
             Field("description", placeholder=_("Aprašymas")),
-            Submit("submit", self.submit_label, css_class="button is-primary"),
+            form_buttons(self.submit_label, back_url),
         )
 
     def clean_name(self) -> str:
@@ -258,7 +259,7 @@ class OrganizationBaseForm(ModelForm):
 
 
 class OrganizationUpdateForm(OrganizationBaseForm):
-    submit_label = _("Redaguoti")
+    submit_label = _("Išsaugoti")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -336,6 +337,7 @@ class RepresentativeUpdateForm(ModelForm):
         )
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.user: User = kwargs.pop("user")
         self.object = kwargs.pop("object", None)
         super().__init__(*args, **kwargs)
@@ -375,7 +377,7 @@ class RepresentativeUpdateForm(ModelForm):
         if "can_make_agreements" in self.fields:
             layout_fields.append(Field("can_make_agreements"))
 
-        layout_fields.append(Submit("submit", _("Redaguoti"), css_class="button is-primary"))
+        layout_fields.append(form_buttons(_("Išsaugoti"), back_url))
         self.helper.layout = Layout(*layout_fields)
 
         if self.instance.user is None and self.instance.organization is not None:
@@ -455,6 +457,7 @@ class RepresentativeCreateForm(ModelForm):
         )
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.user: User = kwargs.pop("user")
         self.object = kwargs.pop("object")
         super().__init__(*args, **kwargs)
@@ -493,7 +496,7 @@ class RepresentativeCreateForm(ModelForm):
         if "can_make_agreements" in self.fields:
             layout_fields.append(Field("can_make_agreements"))
 
-        layout_fields.append(Submit("submit", _("Sukurti"), css_class="button is-primary"))
+        layout_fields.append(form_buttons(_("Sukurti"), back_url))
 
         self.helper.layout = Layout(*layout_fields)
 
@@ -621,6 +624,7 @@ class OrganizationPlanForm(ModelForm):
         )
 
     def __init__(self, organizations, user, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.organizations = organizations
         self.user = user
         super().__init__(*args, **kwargs)
@@ -639,11 +643,7 @@ class OrganizationPlanForm(ModelForm):
             Field("procurement"),
             Field("price"),
             Field("project"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         self.initial["organizations"] = self.organizations
@@ -682,13 +682,14 @@ class OrganizationMergeForm(Form):
     )
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "merge-form"
         self.helper.layout = Layout(
             Field("organization"),
-            Submit("submit", _("Tęsti"), css_class="button is-primary"),
+            form_buttons(_("Tęsti"), back_url),
         )
 
     def clean_organization(self):
@@ -718,6 +719,7 @@ class ApiKeyForm(ModelForm):
         )
 
     def __init__(self, organization, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.organization = organization
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
@@ -727,11 +729,7 @@ class ApiKeyForm(ModelForm):
         self.helper.layout = Layout(
             Field("organization_id"),
             Field("client_name"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         self.initial["organization_id"] = self.organization.pk
@@ -765,6 +763,7 @@ class ProjectApiKeyForm(ModelForm):
         )
 
     def __init__(self, project, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.project = project
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
@@ -774,11 +773,7 @@ class ProjectApiKeyForm(ModelForm):
         self.helper.layout = Layout(
             Field("project_id"),
             Field("client_name"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         self.initial["project_id"] = self.project.pk
@@ -818,6 +813,7 @@ class ApiKeyRegenerateForm(ModelForm):
         )
 
     def __init__(self, organization, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.organization = organization
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
@@ -827,11 +823,7 @@ class ApiKeyRegenerateForm(ModelForm):
         self.helper.layout = Layout(
             Field("organization_id"),
             Field("new_key"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         api_key = secrets.token_urlsafe()
@@ -858,6 +850,7 @@ class ProjectApiKeyRegenerateForm(ModelForm):
         )
 
     def __init__(self, project, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.project = project
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
@@ -866,7 +859,7 @@ class ProjectApiKeyRegenerateForm(ModelForm):
         self.helper.layout = Layout(
             Field("project_id"),
             Field("new_key"),
-            Submit("submit", _("Saugoti"), css_class="button is-primary"),
+            form_buttons(_("Saugoti"), back_url),
         )
 
         api_key = secrets.token_urlsafe()
@@ -885,6 +878,7 @@ class ApiScopeForm(Form):
         read = ["_getone", "_getall", "_search"]
         write = ["_insert", "_upsert", "_update", "_patch", "_delete"]
 
+        back_url = kwargs.pop("back_url", "")
         self.organization = organization
         self.api_key = api_key
         self.scope = scope
@@ -897,7 +891,7 @@ class ApiScopeForm(Form):
             Field("read"),
             Field("write"),
             Field("remove"),
-            Submit("submit", _("Sukurti"), css_class="button is-primary"),
+            form_buttons(_("Sukurti"), back_url),
         )
         self.initial["scope"] = self.scope
         if self.scope:
@@ -1262,6 +1256,7 @@ class ContactCreateForm(BaseContactForm):
     object_id: int
 
     def __init__(self, object_id=None, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.object_id = object_id
 
@@ -1274,7 +1269,7 @@ class ContactCreateForm(BaseContactForm):
             Field("position"),
             Field("email"),
             Field("phone", placeholder=_("Formatas 0... arba +370...")),
-            Submit("submit", _("Sukurti"), css_class="button is-primary"),
+            form_buttons(_("Sukurti"), back_url),
         )
 
         self._populate_contact_choices(self.object_id)
@@ -1282,6 +1277,7 @@ class ContactCreateForm(BaseContactForm):
 
 class ContactUpdateForm(BaseContactForm):
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.object = kwargs.pop("object", None)
         super().__init__(*args, **kwargs)
 
@@ -1294,7 +1290,7 @@ class ContactUpdateForm(BaseContactForm):
             Field("position"),
             Field("email"),
             Field("phone", placeholder=_("Formatas 0... arba +370...")),
-            Submit("submit", _("Redaguoti"), css_class="button is-primary"),
+            form_buttons(_("Išsaugoti"), back_url),
         )
 
         self._populate_contact_choices(self.object.id)

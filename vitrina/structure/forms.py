@@ -3,7 +3,7 @@ import datetime
 import markdown
 from django import forms
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Field, Submit, HTML
+from crispy_forms.layout import Layout, Field, HTML
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -19,6 +19,7 @@ from lark import ParseError
 
 from vitrina.classifiers.models import Status
 from vitrina.datasets.structure import Dataset
+from vitrina.helpers import form_buttons
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import spyna, AccessType
 from vitrina.structure.helpers import is_time_unit, is_si_unit
@@ -167,6 +168,7 @@ class EnumForm(forms.ModelForm):
         )
 
     def __init__(self, user: User | AnonymousUser, prop: Property, enum: Enum, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
@@ -184,11 +186,7 @@ class EnumForm(forms.ModelForm):
             Field("eli"),
             Field("title"),
             Field("description"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         if instance and instance.metadata.first():
@@ -632,6 +630,7 @@ class ModelCreateForm(forms.ModelForm):
         )
 
     def __init__(self, user: User | AnonymousUser, dataset: Dataset, metadata_version: Version, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.user = user
         self.dataset = dataset
@@ -658,7 +657,7 @@ class ModelCreateForm(forms.ModelForm):
             Field("base_level"),
             HTML(f'<hr><h4 class="custom-title mt-5">{_("Istorija")}</h4>'),
             Field("comment"),
-            Submit("submit", _("Sukurti"), css_class="button is-primary"),
+            form_buttons(_("Sukurti"), back_url),
         )
         self.fields["distribution"].queryset = (
             DatasetDistribution.objects.exclude(format__extension="UAPI")
@@ -815,6 +814,7 @@ class ModelUpdateForm(ModelCreateForm):
         )
 
     def __init__(self, user: User | AnonymousUser, dataset: Dataset, metadata_version: Version, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(user, dataset, metadata_version, *args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
@@ -839,7 +839,7 @@ class ModelUpdateForm(ModelCreateForm):
             Field("base_level"),
             HTML(f'<hr><h4 class="custom-title mt-5">{_("Istorija")}</h4>'),
             Field("comment"),
-            Submit("submit", _("Redaguoti"), css_class="button is-primary"),
+            form_buttons(_("Išsaugoti"), back_url),
         )
 
         if instance:
@@ -1112,6 +1112,7 @@ class PropertyForm(forms.ModelForm):
     )
 
     def __init__(self, user: User | AnonymousUser, model: Model, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
@@ -1137,11 +1138,7 @@ class PropertyForm(forms.ModelForm):
             Field("eli"),
             Field("title"),
             Field("description"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         self.initial["dataset_id"] = self.model.dataset.pk
@@ -1297,6 +1294,7 @@ class ParamForm(forms.ModelForm):
         fields = ("name", "source", "prepare", "title", "description")
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.helper = FormHelper()
@@ -1308,11 +1306,7 @@ class ParamForm(forms.ModelForm):
             Field("prepare"),
             Field("title"),
             Field("description", rows="2"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
     def clean_name(self):
@@ -1378,6 +1372,7 @@ class PublishForm(forms.ModelForm):
         )
 
     def __init__(self, dataset, metadata_version, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.dataset = dataset
         self.metadata_version = metadata_version
         super().__init__(*args, **kwargs)
@@ -1410,7 +1405,7 @@ class PublishForm(forms.ModelForm):
             Field("version_type"),
             Field("related_version"),
             Field("metadata"),
-            Submit("submit", _("Publikuoti"), css_class="button is-primary"),
+            form_buttons(_("Publikuoti"), back_url),
         )
         self.fields["metadata"].choices = self.dataset.get_metadata_objects_for_version(self.metadata_version)
 
@@ -1486,6 +1481,7 @@ class ModelScopeForm(forms.ModelForm):
         )
 
     def __init__(self, user: User | AnonymousUser, model: Model, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         instance = self.instance if self.instance and self.instance.pk else None
         self.user = user
@@ -1501,11 +1497,7 @@ class ModelScopeForm(forms.ModelForm):
             Field("eli"),
             Field("title"),
             Field("description"),
-            Submit(
-                "submit",
-                _("Redaguoti") if instance else _("Sukurti"),
-                css_class="button is-primary",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         self.initial["dataset_id"] = self.model.dataset.pk

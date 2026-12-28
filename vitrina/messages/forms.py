@@ -1,13 +1,14 @@
 import re
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Field, Submit, Layout
+from crispy_forms.layout import Field, Layout
 from django.core.exceptions import ValidationError
 from django import forms
 from django.core.validators import validate_email
 from django.forms import ModelForm
 from djangocms_text.fields import HTMLFormField
 
+from vitrina.helpers import form_buttons
 from vitrina.messages.models import Subscription, MassMail
 
 from django.utils.translation import gettext_lazy as _
@@ -28,6 +29,7 @@ class SubscriptionForm(ModelForm):
 
     def __init__(self, *args, **kwargs):
         self.ct = kwargs.pop("ct", None)
+        back_url = kwargs.pop("back_url", "")
 
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
@@ -78,7 +80,7 @@ class SubscriptionForm(ModelForm):
                 ]
             )
 
-        dynamic_fields.extend([Submit("submit", _("Prenumeruoti"), css_class="button is-primary")])
+        dynamic_fields.extend([form_buttons(_("Prenumeruoti"), back_url)])
         self.helper.layout = Layout(*permanent_fields, *dynamic_fields)
 
     def clean(self):

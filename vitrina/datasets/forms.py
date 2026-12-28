@@ -24,7 +24,7 @@ from django.forms import (
 from django.utils.translation import gettext_lazy as _, get_language
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Field, Submit, Layout, HTML
+from crispy_forms.layout import Field, Layout, HTML
 
 from vitrina.requests.models import Request
 from vitrina.search.models import DatasetSearchDoc, DatasetSearchFacet
@@ -45,7 +45,7 @@ from vitrina.datasets.services import get_requests
 from vitrina.classifiers.models import Frequency, Category, Concept
 
 from vitrina.fields import FilerFileField, MultipleFilerField, StringListField
-from vitrina.helpers import get_current_domain, inline_fields
+from vitrina.helpers import get_current_domain, inline_fields, form_buttons
 from vitrina.orgs.forms import (
     RepresentativeCreateForm,
     RepresentativeUpdateForm,
@@ -741,13 +741,14 @@ class DatasetStructureImportForm(forms.ModelForm):
         fields = ("file",)
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "dataset-structure-form"
         self.helper.layout = Layout(
             Field("file"),
-            Submit("submit", _("Patvirtinti"), css_class="button is-primary"),
+            form_buttons(_("Patvirtinti"), back_url),
         )
 
 
@@ -779,6 +780,7 @@ class DatasetAttributionForm(forms.ModelForm):
         )
 
     def __init__(self, dataset, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.dataset = dataset
 
@@ -789,7 +791,7 @@ class DatasetAttributionForm(forms.ModelForm):
             Field("attribution"),
             Field("organization"),
             Field("agent"),
-            Submit("submit", _("Sukurti"), css_class="button is-primary"),
+            form_buttons(_("Sukurti"), back_url),
         )
 
     def clean(self):
@@ -841,6 +843,7 @@ class AddProjectForm(forms.ModelForm):
         fields = ["projects"]
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.user = kwargs.pop("user", None)
         self.dataset = kwargs.pop("dataset", None)
         super().__init__(*args, **kwargs)
@@ -850,7 +853,7 @@ class AddProjectForm(forms.ModelForm):
         self.fields["projects"].queryset = get_projects_linkable_to_dataset(self.user).exclude(datasets=self.dataset)
         self.helper.layout = Layout(
             Field("projects"),
-            Submit("submit", _("Pridėti"), css_class="button is-primary"),
+            form_buttons(_("Pridėti"), back_url),
         )
 
     projects = ModelMultipleChoiceField(
@@ -880,6 +883,7 @@ class AddRequestForm(forms.ModelForm):
         fields = ["requests"]
 
     def __init__(self, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.user = kwargs.pop("user", None)
         self.dataset = kwargs.pop("dataset", None)
         super().__init__(*args, **kwargs)
@@ -910,7 +914,7 @@ class AddRequestForm(forms.ModelForm):
                 f"<strong>{_('Rodyti pasirinktus poreikius')}</strong></div>"
             ),
             Field("requests"),
-            Submit("submit", _("Pridėti"), css_class="button is-primary"),
+            form_buttons(_("Pridėti"), back_url),
         )
 
 
@@ -938,6 +942,7 @@ class DatasetCategoryForm(Form):
     )
 
     def __init__(self, dataset, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
         self.dataset = dataset
 
@@ -951,7 +956,7 @@ class DatasetCategoryForm(Form):
                 f"<strong>{_('Rodyti pasirinktas kategorijas')}</strong></div>"
             ),
             Field("category"),
-            Submit("submit", _("Išsaugoti"), css_class="button is-primary"),
+            form_buttons(_("Išsaugoti"), back_url),
         )
 
         category_choices = MoveNodeForm.mk_dropdown_tree(Category)
@@ -1012,6 +1017,7 @@ class DatasetRelationForm(forms.ModelForm):
         )
 
     def __init__(self, dataset, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.dataset = dataset
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
@@ -1021,7 +1027,7 @@ class DatasetRelationForm(forms.ModelForm):
             Field("organization_id"),
             Field("relation_type"),
             Field("part_of"),
-            Submit("submit", _("Pridėti"), css_class="button is-primary"),
+            form_buttons(_("Pridėti"), back_url),
         )
 
         self.initial["organization_id"] = self.dataset.organization.pk
@@ -1078,6 +1084,7 @@ class DatasetPlanForm(forms.ModelForm):
         )
 
     def __init__(self, dataset, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.dataset = dataset
         super().__init__(*args, **kwargs)
         self.helper = FormHelper()
@@ -1086,7 +1093,7 @@ class DatasetPlanForm(forms.ModelForm):
         self.helper.layout = Layout(
             Field("form_type"),
             Field("plan"),
-            Submit("submit", _("Įtraukti"), css_class="button is-primary"),
+            form_buttons(_("Įtraukti"), back_url),
         )
 
         self.fields["plan"].queryset = self.fields["plan"].queryset.filter(
@@ -1115,6 +1122,7 @@ class PlanForm(OrganizationPlanForm):
         )
 
     def __init__(self, obj, organizations, user, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.obj = obj
         super().__init__(organizations, user, *args, **kwargs)
         self.helper = FormHelper()
@@ -1130,7 +1138,7 @@ class PlanForm(OrganizationPlanForm):
             Field("receiver"),
             Field("publisher"),
             Field("provider_title"),
-            Submit("submit", _("Įtraukti"), css_class="button is-primary"),
+            form_buttons(_("Įtraukti"), back_url),
         )
 
         if len(self.organizations) == 1:

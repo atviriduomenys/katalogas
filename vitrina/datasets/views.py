@@ -1333,7 +1333,8 @@ class DatasetUpdateView(
                 "information_description": self.object.subclass.translated_description,
                 "selected_subclass_uuid": str(subclass_uuid),
                 "service_subclass": str(DCATResourceSubclass.objects.get(name=DCATResourceSubclass.SERVICE).pk),
-                "button": _("Redaguoti"),
+                "button": _("Išsaugoti"),
+                "is_update": True,
                 "request_user": (self.request.user if self.request.user.is_authenticated else None),
                 "can_view_members": has_perm(
                     self.request.user,
@@ -1763,6 +1764,14 @@ class DatasetStructureImportView(
                 },
             )
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        if self.metadata_version:
+            kwargs["back_url"] = reverse("dataset-structure", args=[self.dataset.pk, self.metadata_version.pk])
+        else:
+            kwargs["back_url"] = reverse("dataset-structure-no-version", args=[self.dataset.pk])
+        return kwargs
+
 
 def show_dataservice_import_result(request: HttpRequest, result: DataServiceImport) -> None:
     for error in result.errors:
@@ -1945,6 +1954,7 @@ class CreateMemberView(
         kwargs = super().get_form_kwargs()
         kwargs["object"] = self.dataset
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = reverse("dataset-members", kwargs={"pk": self.kwargs.get("pk")})
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -2071,6 +2081,7 @@ class UpdateMemberView(
         kwargs = super().get_form_kwargs()
         kwargs["object"] = self.dataset
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = reverse("dataset-members", kwargs={"pk": self.kwargs.get("pk")})
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -2293,6 +2304,7 @@ class AddRequestView(
         kwargs = super(AddRequestView, self).get_form_kwargs()
         kwargs.update({"user": self.request.user})
         kwargs.update({"dataset": self.dataset})
+        kwargs.update({"back_url": reverse("dataset-requests", kwargs={"pk": self.dataset.pk})})
         return kwargs
 
     def form_valid(self, form):
@@ -2398,6 +2410,7 @@ class AddProjectView(
         kwargs = super(AddProjectView, self).get_form_kwargs()
         kwargs.update({"user": self.request.user})
         kwargs.update({"dataset": self.dataset})
+        kwargs.update({"back_url": reverse("dataset-projects", kwargs={"pk": self.dataset.pk})})
         return kwargs
 
     def form_valid(self, form):
@@ -3469,12 +3482,12 @@ class DatasetCategoryView(PermissionRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["form"] = DatasetCategoryForm(self.dataset)
+        context["form"] = DatasetCategoryForm(self.dataset, back_url=self.dataset.get_absolute_url())
         context["dataset"] = self.dataset
         return context
 
     def post(self, request, *args, **kwargs):
-        form = DatasetCategoryForm(self.dataset, request.POST)
+        form = DatasetCategoryForm(self.dataset, request.POST, back_url=self.dataset.get_absolute_url())
         if form.is_valid():
             self.dataset.category.clear()
             for category in form.cleaned_data.get("category"):
@@ -3556,6 +3569,7 @@ class DatasetAttributionCreateView(PermissionRequiredMixin, CreateView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["dataset"] = self.dataset
+        kwargs["back_url"] = self.dataset.get_absolute_url()
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -3610,6 +3624,7 @@ class DatasetRelationCreateView(PermissionRequiredMixin, CreateView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["dataset"] = self.dataset
+        kwargs["back_url"] = self.dataset.get_absolute_url()
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -3725,8 +3740,9 @@ class DatasetCreatePlanView(PermissionRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["obj"] = self.dataset
-        context["create_form"] = PlanForm(self.dataset, self.organizations, self.request.user)
-        context["include_form"] = DatasetPlanForm(self.dataset)
+        back_url = reverse("dataset-plans", args=[self.dataset.pk])
+        context["create_form"] = PlanForm(self.dataset, self.organizations, self.request.user, back_url=back_url)
+        context["include_form"] = DatasetPlanForm(self.dataset, back_url=back_url)
         context["current_title"] = _("Įtraukti į planą")
         context["parent_links"] = {
             reverse("home"): _("Pradžia"),
@@ -3738,10 +3754,11 @@ class DatasetCreatePlanView(PermissionRequiredMixin, TemplateView):
 
     def post(self, request, *args, **kwargs):
         form_type = request.POST.get("form_type")
+        back_url = reverse("dataset-plans", args=[self.dataset.pk])
         if form_type == "create_form":
-            form = PlanForm(self.dataset, self.organizations, request.user, request.POST)
+            form = PlanForm(self.dataset, self.organizations, request.user, request.POST, back_url=back_url)
         else:
-            form = DatasetPlanForm(self.dataset, request.POST)
+            form = DatasetPlanForm(self.dataset, request.POST, back_url=back_url)
 
         if form.is_valid():
             if form_type == "create_form":

@@ -4,6 +4,11 @@ Changes
 v 1.31.0 (current)
 ==================
 
+https://github.com/atviriduomenys/katalogas/issues/2868
+
+- Change update button text.
+- Add cancel button in forms.
+
 
 v 1.30.0 (2026-12-21)
 ==================

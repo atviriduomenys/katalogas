@@ -1,8 +1,9 @@
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Field, Submit
+from crispy_forms.layout import Layout, Field
 from django.forms import ModelForm
 from django.utils.translation import gettext_lazy as _
 
+from vitrina.helpers import form_buttons
 from vitrina.uapi.models import Agent, AgentEnvironment
 from vitrina.uapi import Environment
 
@@ -16,6 +17,7 @@ class AgentForm(ModelForm):
         ]
 
     def __init__(self, *args, **kwargs) -> None:
+        back_url = kwargs.pop("back_url", "")
         self.organization = kwargs.pop("organization", None)
         super().__init__(*args, **kwargs)
 
@@ -24,11 +26,7 @@ class AgentForm(ModelForm):
         self.helper.layout = Layout(
             Field("title"),
             Field("object_type"),
-            Submit(
-                "submit",
-                _("Sukurti") if self.instance._state.adding else _("Redaguoti"),
-                css_class="button is-primary",
-            ),
+            form_buttons(_("Sukurti") if self.instance._state.adding else _("Išsaugoti"), back_url),
         )
 
     def clean(self) -> None:
@@ -67,6 +65,7 @@ class AgentEnvironmentForm(ModelForm):
         ]
 
     def __init__(self, agent: Agent, *args, **kwargs) -> None:
+        back_url = kwargs.pop("back_url", "")
         self.organization = kwargs.pop("organization", None)
         super().__init__(*args, **kwargs)
 
@@ -85,11 +84,7 @@ class AgentEnvironmentForm(ModelForm):
             Field("is_open_data_published"),
             Field("open_data_publish_url"),
             Field("is_enabled"),
-            Submit(
-                "submit",
-                _("Sukurti") if self.instance._state.adding else _("Redaguoti"),
-                css_class="button is-primary",
-            ),
+            form_buttons(_("Sukurti") if self.instance._state.adding else _("Išsaugoti"), back_url),
         )
 
     def clean(self) -> None:

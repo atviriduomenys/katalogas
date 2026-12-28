@@ -34,6 +34,11 @@ class DcatContactCreateView(
     def get_success_url(self) -> str:
         return reverse("organization-contacts", kwargs={"pk": self.organization.pk})
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = reverse("organization-contacts", kwargs={"pk": self.organization.pk})
+        return kwargs
+
     def get_context_data(self, **kwargs) -> dict:
         context = super().get_context_data(**kwargs)
         context["current_title"] = _("Kontaktinės informacijos pridėjimas")
@@ -76,6 +81,11 @@ class DcatContactUpdateView(
 
     def get_success_url(self) -> str:
         return reverse("organization-contacts", kwargs={"pk": self.organization.pk})
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = reverse("organization-contacts", kwargs={"pk": self.organization.pk})
+        return kwargs
 
     def get_context_data(self, **kwargs) -> dict:
         context = super().get_context_data(**kwargs)

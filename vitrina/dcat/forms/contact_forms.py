@@ -1,5 +1,5 @@
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Field, Layout, Submit
+from crispy_forms.layout import Field, Layout
 from django.forms import ModelForm
 from django.utils.translation import gettext_lazy as _
 from django_select2.forms import Select2MultipleWidget
@@ -7,6 +7,7 @@ from django_select2.forms import Select2MultipleWidget
 from vitrina.classifiers.models import FormFieldText
 from vitrina.dcat.form_helpers import apply_dynamic_help_texts
 from vitrina.datasets.models import Contact
+from vitrina.helpers import form_buttons
 from vitrina.validators import phone_validator
 
 
@@ -44,7 +45,7 @@ class BaseDcatContactForm(ModelForm):
         apply_dynamic_help_texts(self, FormFieldText.DCAT_CONTACT)
 
     @staticmethod
-    def _build_helper(submit_label: str) -> FormHelper:
+    def _build_helper(submit_label: str, back_url: str) -> FormHelper:
         helper = FormHelper()
         helper.attrs["novalidate"] = ""
         helper.form_id = "contact-form"
@@ -57,7 +58,7 @@ class BaseDcatContactForm(ModelForm):
             Field("work_hours"),
             Field("contact_name"),
             Field("phone"),
-            Submit("submit", submit_label, css_class="button is-primary"),
+            form_buttons(submit_label, back_url),
         )
 
         return helper
@@ -65,11 +66,13 @@ class BaseDcatContactForm(ModelForm):
 
 class DcatContactForm(BaseDcatContactForm):
     def __init__(self, *args, **kwargs) -> None:
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
-        self.helper = self._build_helper(submit_label=_("Sukurti"))
+        self.helper = self._build_helper(submit_label=_("Sukurti"), back_url=back_url)
 
 
 class DcatContactUpdateForm(BaseDcatContactForm):
     def __init__(self, *args, **kwargs) -> None:
+        back_url = kwargs.pop("back_url", "")
         super().__init__(*args, **kwargs)
-        self.helper = self._build_helper(submit_label=_("Redaguoti"))
+        self.helper = self._build_helper(submit_label=_("Išsaugoti"), back_url=back_url)

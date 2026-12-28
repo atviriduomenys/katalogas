@@ -625,6 +625,7 @@ class ContactCreateView(
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["object_id"] = self.organization.pk
+        kwargs["back_url"] = reverse("organization-contacts", kwargs={"pk": self.kwargs.get("pk")})
         return kwargs
 
     def get_success_url(self):
@@ -677,6 +678,7 @@ class ContactUpdateView(LoginRequiredMixin, PermissionRequiredMixin, Organizatio
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["object"] = self.organization
+        kwargs["back_url"] = reverse("organization-contacts", kwargs={"pk": self.kwargs.get("pk")})
         return kwargs
 
     def has_permission(self):
@@ -894,6 +896,11 @@ class OrganizationBasedAgreementNegotiateMixin(OrganizationBaseViewMixin, Agreem
 
         return context
 
+    def get_form_kwargs(self) -> dict:
+        kwargs = super().get_form_kwargs()
+        kwargs["back_url"] = reverse("organization-agreement-detail", args=[self.organization.pk, self.agreement.pk])
+        return kwargs
+
 
 class OrganizationBasedAgreementApproveView(AgreementApproveMixin, OrganizationBasedAgreementNegotiateMixin):
     """Organization-based agreement form view responsible for moving the agreement to status `APPROVED`"""
@@ -951,6 +958,7 @@ class OrganizationUpdateView(LoginRequiredMixin, PermissionRequiredMixin, Update
         kwargs = super().get_form_kwargs()
         organization = self.get_object()
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = organization.get_absolute_url()
         if organization.jurisdiction_id:
             kwargs["initial"] = {"jurisdiction": organization.jurisdiction_id}
         return kwargs
@@ -1058,6 +1066,7 @@ class OrganizationCreateView(LoginRequiredMixin, PermissionRequiredMixin, Create
             }
             kwargs["initial"] = initial_dict
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = reverse("organization-list")
         return kwargs
 
     def form_valid(self, form):
@@ -1122,6 +1131,7 @@ class RepresentativeCreateView(
         kwargs = super().get_form_kwargs()
         kwargs["object"] = self.organization
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = reverse("organization-members", kwargs={"pk": self.kwargs.get("pk")})
         return kwargs
 
     def get_success_url(self):
@@ -1229,6 +1239,7 @@ class RepresentativeUpdateView(
         kwargs = super().get_form_kwargs()
         kwargs["object"] = self.organization
         kwargs["user"] = self.request.user
+        kwargs["back_url"] = reverse("organization-members", kwargs={"pk": self.kwargs.get("pk")})
         return kwargs
 
     def has_permission(self):
@@ -1539,6 +1550,7 @@ class OrganizationPlanCreateView(PermissionRequiredMixin, OrganizationBaseViewMi
         kwargs = super().get_form_kwargs()
         kwargs["user"] = self.request.user
         kwargs["organizations"] = [self.organization]
+        kwargs["back_url"] = reverse("organization-plans", args=[self.organization.pk])
         return kwargs
 
     def form_valid(self, form):
@@ -1777,6 +1789,7 @@ class OrganizationApiKeysCreateView(PermissionRequiredMixin, OrganizationBaseVie
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["organization"] = self.organization
+        kwargs["back_url"] = reverse("organization-apikeys", args=[self.organization.pk])
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -1858,6 +1871,7 @@ class OrganizationApiKeysUpdateView(PermissionRequiredMixin, UpdateView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["organization"] = self.organization
+        kwargs["back_url"] = reverse("organization-apikeys", args=[self.organization.pk])
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -1972,6 +1986,7 @@ class OrganizationApiKeysRegenerateView(PermissionRequiredMixin, UpdateView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["organization"] = self.organization
+        kwargs["back_url"] = self.apikey.get_absolute_url()
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -2087,6 +2102,7 @@ class OrganizationApiKeysScopeCreateView(PermissionRequiredMixin, FormView):
         kwargs["organization"] = self.organization
         kwargs["api_key"] = self.api_key
         kwargs["scope"] = None
+        kwargs["back_url"] = self.api_key.get_absolute_url()
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -2241,6 +2257,7 @@ class OrganizationApiKeysScopeChangeView(PermissionRequiredMixin, FormView):
         kwargs["organization"] = self.organization
         kwargs["api_key"] = self.api_key
         kwargs["scope"] = self.name
+        kwargs["back_url"] = self.api_key.get_absolute_url()
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -2364,6 +2381,7 @@ class OrganizationApiKeysScopeObjectChangeView(PermissionRequiredMixin, FormView
         kwargs["organization"] = self.organization
         kwargs["api_key"] = self.api_key
         kwargs["scope"] = self.object.name
+        kwargs["back_url"] = self.api_key.get_absolute_url()
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -2833,11 +2851,11 @@ class OrganizationMergeView(PermissionRequiredMixin, OrganizationBaseViewMixin, 
         context = super().get_context_data(**kwargs)
         context["current_title"] = _("Organizacijų sujungimas")
         context["parent_links"].update({None: _("Organizacijų sujungimas")})
-        context["form"] = OrganizationMergeForm()
+        context["form"] = OrganizationMergeForm(back_url=self.organization.get_absolute_url())
         return context
 
     def post(self, request, *args, **kwargs):
-        form = OrganizationMergeForm(request.POST)
+        form = OrganizationMergeForm(request.POST, back_url=self.organization.get_absolute_url())
         if form.is_valid():
             merge_organization_id = form.cleaned_data.get("organization")
             return redirect(

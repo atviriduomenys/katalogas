@@ -4,13 +4,14 @@ from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Field, Submit, Layout
+from crispy_forms.layout import Field, Layout
 from parler.forms import TranslatedField, TranslatableModelForm
 
 from vitrina.classifiers.models import Licence, Concept
 from vitrina.datasets.form_helpers import validate_urls
 from vitrina.datasets.models import Dataset
 from vitrina.fields import FilerFileField, SchemaFilesField, StringListField, URIFormField
+from vitrina.helpers import form_buttons
 from vitrina.resources.models import DatasetDistribution, DistributionSchemaFile, Format
 from vitrina.structure import AccessType
 from django.db.models import Case, When, IntegerField
@@ -172,11 +173,12 @@ class DatasetResourceForm(TranslatableModelForm):
         )
 
     def __init__(self, dataset, *args, **kwargs):
+        back_url = kwargs.pop("back_url", "")
         self.dataset = dataset
         super().__init__(*args, **kwargs)
         self.resource = self.instance if self.instance and self.instance.pk else None
         add_schema_file_fields(self, self.resource)
-        button = _("Redaguoti") if self.resource else _("Sukurti")
+        button = _("Išsaugoti") if self.resource else _("Sukurti")
         self.helper = FormHelper()
         self.helper.attrs["novalidate"] = ""
         self.helper.form_id = "resource-form"
@@ -227,7 +229,7 @@ class DatasetResourceForm(TranslatableModelForm):
             Field("conditions"),
             Field("rights_relation"),
             Field("is_hvd"),
-            Submit("submit", button, css_class="button is-primary"),
+            form_buttons(button, back_url),
         )
 
         if not self.resource:

@@ -18,6 +18,12 @@
         {% translate "Grįžti" %}
       </a>
     {% endif %}
+    {% if is_update %}
+        <a href="{{ object.get_absolute_url }}"
+           class="has-text-info mr-4 u-self-center">
+          {% translate "Atšaukti" %}
+        </a>
+    {% endif %}
     <button type="submit" class="button is-primary">
       {{ button }}
     </button>

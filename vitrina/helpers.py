@@ -41,7 +41,7 @@ from vitrina import settings
 from vitrina.datasets.models import Dataset
 from vitrina.search.forms import SearchForm
 
-from crispy_forms.layout import Div, Submit
+from crispy_forms.layout import Div, Submit, HTML
 from vitrina.messages.models import EmailTemplate, SentMail
 from vitrina.orgs.models import Organization
 from vitrina.requests.models import Request
@@ -501,6 +501,14 @@ def buttons(*args):
 def submit(title=None):
     title = title or _("Patvirtinti")
     return (Submit("submit", title, css_class="button is-primary"),)
+
+
+def form_buttons(label: str, back_url: str):
+    return Div(
+        HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
+        Submit("submit", label, css_class="button is-primary"),
+        css_class="buttons is-right",
+    )
 
 
 def get_current_domain(request: HttpRequest, ensure_secure=False) -> str:

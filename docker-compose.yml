@@ -20,6 +20,7 @@ services:
       - RUN_MODE=DEVELOPMENT
       - CELERY_BROKER_URL=redis://redis:6379/3
       - FUSEKI_URL=http://fuseki:3030/katalogas
+      - FUSEKI_ADMIN_PASSWORD=secret
     ports:
       - 8000:8000
     env_file:
@@ -60,6 +61,8 @@ services:
 
   fuseki:
     build: docker/fuseki
+    environment:
+      - ADMIN_PASSWORD=secret
     restart: always
     cpus: 2
     volumes:
@@ -77,6 +80,7 @@ services:
       - DJANGO_SETTINGS_MODULE=vitrina.settings
       - CELERY_BROKER_URL=redis://redis:6379/3
       - FUSEKI_URL=http://fuseki:3030/katalogas
+      - FUSEKI_ADMIN_PASSWORD=secret
     env_file:
       - .env
     volumes:

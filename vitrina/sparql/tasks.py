@@ -18,3 +18,10 @@ def build_rdf_feeds() -> None:
         timeout=300,
     )
     response.raise_for_status()
+    server_url, _, dataset_name = settings.FUSEKI_URL.rpartition("/")
+    response = requests.post(
+        f"{server_url}/$/compact/{dataset_name}?deleteOld=true",
+        auth=("admin", settings.FUSEKI_ADMIN_PASSWORD),
+        timeout=30,
+    )
+    response.raise_for_status()

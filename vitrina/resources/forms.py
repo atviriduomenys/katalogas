@@ -4,13 +4,14 @@ from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Field, Submit, Layout, HTML, Div
+from crispy_forms.layout import Field, Layout
 from parler.forms import TranslatedField, TranslatableModelForm
 
 from vitrina.classifiers.models import Licence, Concept
 from vitrina.datasets.form_helpers import validate_urls
 from vitrina.datasets.models import Dataset
 from vitrina.fields import FilerFileField, SchemaFilesField, StringListField, URIFormField
+from vitrina.helpers import form_buttons
 from vitrina.resources.models import DatasetDistribution, DistributionSchemaFile, Format
 from vitrina.structure import AccessType
 from django.db.models import Case, When, IntegerField
@@ -228,11 +229,7 @@ class DatasetResourceForm(TranslatableModelForm):
             Field("conditions"),
             Field("rights_relation"),
             Field("is_hvd"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", button, css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(button, back_url),
         )
 
         if not self.resource:

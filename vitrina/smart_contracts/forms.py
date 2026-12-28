@@ -1,7 +1,7 @@
 from typing import Any
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Submit, Div, HTML, Layout
+from crispy_forms.layout import Layout
 from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -14,6 +14,7 @@ from django.utils.translation import gettext_lazy as _
 import zipfile
 
 from vitrina.datasets.models import Contact
+from vitrina.helpers import form_buttons
 from vitrina.orgs.models import Organization
 from vitrina.smart_contracts.exceptions import InvalidAdocError
 from vitrina.smart_contracts.models import (
@@ -77,11 +78,7 @@ class BaseAgreementForm(forms.ModelForm):
         self.helper = FormHelper()
         self.helper.layout = Layout(
             *self.fields.keys(),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", self.label, css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(self.label, back_url),
         )
 
     @cached_property

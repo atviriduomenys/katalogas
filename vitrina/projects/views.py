@@ -147,7 +147,7 @@ class ProjectCreateView(LoginRequiredMixin, PermissionRequiredMixin, CreateView)
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["user"] = self.request.user
-        if org_id := self.request.GET.get("organization_id"):
+        if (org_id := self.request.GET.get("organization_id", "")).isdigit():
             kwargs["back_url"] = reverse("organization-projects", args=[org_id])
         else:
             kwargs["back_url"] = reverse("project-list")

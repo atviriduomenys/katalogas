@@ -8,7 +8,7 @@ from vitrina.search.forms import SearchForm
 from vitrina.search.queries import text_query
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Field, Submit, Div, HTML
+from crispy_forms.layout import Layout, Field, Submit
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError, ObjectDoesNotExist
 from django.db.models import Q, QuerySet
@@ -41,7 +41,7 @@ from vitrina.validators import phone_validator
 from vitrina.classifiers.models import AreaOfManagement
 from vitrina.datasets.models import Dataset, Contact
 from vitrina.fields import FilerImageField, TranslatedFileField, TranslatedFileInput
-from vitrina.helpers import validate_file
+from vitrina.helpers import validate_file, form_buttons
 from vitrina.messages.models import Subscription
 from vitrina.orgs.models import (
     Organization,
@@ -229,11 +229,7 @@ class OrganizationBaseForm(ModelForm):
             Field("phone", placeholder=_("Telefono numeris")),
             Field("address", placeholder=_("Adresas")),
             Field("description", placeholder=_("Aprašymas")),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", self.submit_label, css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(self.submit_label, back_url),
         )
 
     def clean_name(self) -> str:
@@ -381,13 +377,7 @@ class RepresentativeUpdateForm(ModelForm):
         if "can_make_agreements" in self.fields:
             layout_fields.append(Field("can_make_agreements"))
 
-        layout_fields.append(
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
-        )
+        layout_fields.append(form_buttons(_("Išsaugoti"), back_url))
         self.helper.layout = Layout(*layout_fields)
 
         if self.instance.user is None and self.instance.organization is not None:
@@ -506,13 +496,7 @@ class RepresentativeCreateForm(ModelForm):
         if "can_make_agreements" in self.fields:
             layout_fields.append(Field("can_make_agreements"))
 
-        layout_fields.append(
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            )
-        )
+        layout_fields.append(form_buttons(_("Sukurti"), back_url))
 
         self.helper.layout = Layout(*layout_fields)
 
@@ -659,11 +643,7 @@ class OrganizationPlanForm(ModelForm):
             Field("procurement"),
             Field("price"),
             Field("project"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         self.initial["organizations"] = self.organizations
@@ -709,11 +689,7 @@ class OrganizationMergeForm(Form):
         self.helper.form_id = "merge-form"
         self.helper.layout = Layout(
             Field("organization"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Tęsti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Tęsti"), back_url),
         )
 
     def clean_organization(self):
@@ -753,11 +729,7 @@ class ApiKeyForm(ModelForm):
         self.helper.layout = Layout(
             Field("organization_id"),
             Field("client_name"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         self.initial["organization_id"] = self.organization.pk
@@ -801,11 +773,7 @@ class ProjectApiKeyForm(ModelForm):
         self.helper.layout = Layout(
             Field("project_id"),
             Field("client_name"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         self.initial["project_id"] = self.project.pk
@@ -855,11 +823,7 @@ class ApiKeyRegenerateForm(ModelForm):
         self.helper.layout = Layout(
             Field("organization_id"),
             Field("new_key"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         api_key = secrets.token_urlsafe()
@@ -895,11 +859,7 @@ class ProjectApiKeyRegenerateForm(ModelForm):
         self.helper.layout = Layout(
             Field("project_id"),
             Field("new_key"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Saugoti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Saugoti"), back_url),
         )
 
         api_key = secrets.token_urlsafe()
@@ -931,11 +891,7 @@ class ApiScopeForm(Form):
             Field("read"),
             Field("write"),
             Field("remove"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Sukurti"), back_url),
         )
         self.initial["scope"] = self.scope
         if self.scope:
@@ -1313,11 +1269,7 @@ class ContactCreateForm(BaseContactForm):
             Field("position"),
             Field("email"),
             Field("phone", placeholder=_("Formatas 0... arba +370...")),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Sukurti"), back_url),
         )
 
         self._populate_contact_choices(self.object_id)
@@ -1338,11 +1290,7 @@ class ContactUpdateForm(BaseContactForm):
             Field("position"),
             Field("email"),
             Field("phone", placeholder=_("Formatas 0... arba +370...")),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti"), back_url),
         )
 
         self._populate_contact_choices(self.object.id)

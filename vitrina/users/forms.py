@@ -3,7 +3,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 from allauth.account.models import EmailAddress
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Div, Field, Layout, Submit, HTML
+from crispy_forms.layout import Div, Field, Layout, Submit
 from django.contrib.auth import authenticate, password_validation
 from django.contrib.auth.forms import (
     PasswordResetForm as BasePasswordResetForm,
@@ -38,7 +38,7 @@ from ipware import get_client_ip
 
 from vitrina.datasets.models import Dataset
 from vitrina.fields import DisabledCharField
-from vitrina.helpers import email, join_br
+from vitrina.helpers import email, join_br, form_buttons
 from vitrina.orgs.models import Organization
 from vitrina.users.helpers import validate_person_name
 from vitrina.users.models import User, UserEmailDevice
@@ -620,11 +620,7 @@ class CustomPasswordChangeForm(PasswordChangeForm):
             Field("old_password", placeholder=_("Senas slaptažodis")),
             Field("new_password1", placeholder=_("Naujas slaptažodis")),
             Field("new_password2", placeholder=_("Pakartokite naują slaptažodį")),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Patvirtinti keitimą"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Patvirtinti keitimą"), back_url),
         )
 
 
@@ -681,11 +677,7 @@ class UserProfileEditForm(ModelForm):
                 css_class="field",
             ),
             Field("organization"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Patvirtinti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Patvirtinti"), back_url),
         )
 
         user = self.instance if self.instance and self.instance.pk else None

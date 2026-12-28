@@ -3,7 +3,7 @@ import datetime
 import markdown
 from django import forms
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Field, Submit, HTML, Div
+from crispy_forms.layout import Layout, Field, HTML
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -19,6 +19,7 @@ from lark import ParseError
 
 from vitrina.classifiers.models import Status
 from vitrina.datasets.structure import Dataset
+from vitrina.helpers import form_buttons
 from vitrina.resources.models import DatasetDistribution
 from vitrina.structure import spyna, AccessType
 from vitrina.structure.helpers import is_time_unit, is_si_unit
@@ -185,11 +186,7 @@ class EnumForm(forms.ModelForm):
             Field("eli"),
             Field("title"),
             Field("description"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         if instance and instance.metadata.first():
@@ -660,11 +657,7 @@ class ModelCreateForm(forms.ModelForm):
             Field("base_level"),
             HTML(f'<hr><h4 class="custom-title mt-5">{_("Istorija")}</h4>'),
             Field("comment"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Sukurti"), back_url),
         )
         self.fields["distribution"].queryset = (
             DatasetDistribution.objects.exclude(format__extension="UAPI")
@@ -846,11 +839,7 @@ class ModelUpdateForm(ModelCreateForm):
             Field("base_level"),
             HTML(f'<hr><h4 class="custom-title mt-5">{_("Istorija")}</h4>'),
             Field("comment"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti"), back_url),
         )
 
         if instance:
@@ -1149,11 +1138,7 @@ class PropertyForm(forms.ModelForm):
             Field("eli"),
             Field("title"),
             Field("description"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         self.initial["dataset_id"] = self.model.dataset.pk
@@ -1321,11 +1306,7 @@ class ParamForm(forms.ModelForm):
             Field("prepare"),
             Field("title"),
             Field("description", rows="2"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
     def clean_name(self):
@@ -1424,11 +1405,7 @@ class PublishForm(forms.ModelForm):
             Field("version_type"),
             Field("related_version"),
             Field("metadata"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Publikuoti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Publikuoti"), back_url),
         )
         self.fields["metadata"].choices = self.dataset.get_metadata_objects_for_version(self.metadata_version)
 
@@ -1520,11 +1497,7 @@ class ModelScopeForm(forms.ModelForm):
             Field("eli"),
             Field("title"),
             Field("description"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti") if instance else _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti") if instance else _("Sukurti"), back_url),
         )
 
         self.initial["dataset_id"] = self.model.dataset.pk

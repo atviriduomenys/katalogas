@@ -1,5 +1,5 @@
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Field, Layout, Submit, HTML, Div
+from crispy_forms.layout import Field, Layout
 from django.forms import ModelForm
 from django.utils.translation import gettext_lazy as _
 from django_select2.forms import Select2MultipleWidget
@@ -7,6 +7,7 @@ from django_select2.forms import Select2MultipleWidget
 from vitrina.classifiers.models import FormFieldText
 from vitrina.dcat.form_helpers import apply_dynamic_help_texts
 from vitrina.datasets.models import Contact
+from vitrina.helpers import form_buttons
 from vitrina.validators import phone_validator
 
 
@@ -57,11 +58,7 @@ class BaseDcatContactForm(ModelForm):
             Field("work_hours"),
             Field("contact_name"),
             Field("phone"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", submit_label, css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(submit_label, back_url),
         )
 
         return helper

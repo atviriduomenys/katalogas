@@ -2,7 +2,7 @@ from datetime import date
 from functools import reduce
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Field, Submit, HTML, Div
+from crispy_forms.layout import Layout, Field
 from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
 from parler.forms import TranslatableModelForm
@@ -19,6 +19,8 @@ from django.forms import (
     Textarea,
 )
 from django.utils.translation import gettext_lazy as _
+
+from vitrina.helpers import form_buttons
 from vitrina.search.models import RequestSearchDoc, RequestSearchFacet
 from vitrina.search.forms import SearchForm
 from vitrina.search.queries import text_query
@@ -104,22 +106,14 @@ class RequestForm(TranslatableModelForm):
             self.helper.layout = Layout(
                 Field("title", placeholder=_("Pavadinimas")),
                 Field("description", placeholder=_("Aprašymas")),
-                Div(
-                    HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                    Submit("submit", button, css_class="button is-primary"),
-                    css_class="buttons is-right",
-                ),
+                form_buttons(button, back_url),
             )
         else:
             self.helper.layout = Layout(
                 Field("title", placeholder=_("Pavadinimas")),
                 Field("description", placeholder=_("Aprašymas")),
                 Field("organizations", placeholder=_("Organizacijos")),
-                Div(
-                    HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                    Submit("submit", button, css_class="button is-primary"),
-                    css_class="buttons is-right",
-                ),
+                form_buttons(button, back_url),
             )
 
 
@@ -150,11 +144,7 @@ class RequestEditOrgForm(ModelForm):
         self.helper.layout = Layout(
             Field("organizations", placeholder=_("Organizacijos")),
             Field("plural"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", button, css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(button, back_url),
         )
 
 
@@ -192,11 +182,7 @@ class RequestDatasetsEditForm(ModelForm):
         self.initial["datasets"] = []
         self.helper.layout = Layout(
             Field("datasets", placeholder=_("Duomenų rinkinys")),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", button, css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(button, back_url),
         )
 
         if not user or not user.organization:
@@ -273,11 +259,7 @@ class RequestIncludePlanForm(ModelForm):
         self.helper.layout = Layout(
             Field("form_type"),
             Field("plan"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Įtraukti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Įtraukti"), back_url),
         )
 
         self.fields["plan"].queryset = self.fields["plan"].queryset.filter(
@@ -331,11 +313,7 @@ class RequestPlanForm(OrganizationPlanForm):
             Field("publisher"),
             Field("provider_title"),
             Field("datasets"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Įtraukti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Įtraukti"), back_url),
         )
         request_object_ids = RequestObject.objects.filter(
             content_type=ContentType.objects.get_for_model(Dataset),

@@ -24,7 +24,7 @@ from django.forms import (
 from django.utils.translation import gettext_lazy as _, get_language
 
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Field, Submit, Layout, HTML, Div
+from crispy_forms.layout import Field, Layout, HTML
 
 from vitrina.requests.models import Request
 from vitrina.search.models import DatasetSearchDoc, DatasetSearchFacet
@@ -45,7 +45,7 @@ from vitrina.datasets.services import get_requests
 from vitrina.classifiers.models import Frequency, Category, Concept
 
 from vitrina.fields import FilerFileField, MultipleFilerField, StringListField
-from vitrina.helpers import get_current_domain, inline_fields
+from vitrina.helpers import get_current_domain, inline_fields, form_buttons
 from vitrina.orgs.forms import (
     RepresentativeCreateForm,
     RepresentativeUpdateForm,
@@ -748,11 +748,7 @@ class DatasetStructureImportForm(forms.ModelForm):
         self.helper.form_id = "dataset-structure-form"
         self.helper.layout = Layout(
             Field("file"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Patvirtinti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Patvirtinti"), back_url),
         )
 
 
@@ -795,11 +791,7 @@ class DatasetAttributionForm(forms.ModelForm):
             Field("attribution"),
             Field("organization"),
             Field("agent"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Sukurti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Sukurti"), back_url),
         )
 
     def clean(self):
@@ -861,11 +853,7 @@ class AddProjectForm(forms.ModelForm):
         self.fields["projects"].queryset = get_projects_linkable_to_dataset(self.user).exclude(datasets=self.dataset)
         self.helper.layout = Layout(
             Field("projects"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Pridėti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Pridėti"), back_url),
         )
 
     projects = ModelMultipleChoiceField(
@@ -926,11 +914,7 @@ class AddRequestForm(forms.ModelForm):
                 f"<strong>{_('Rodyti pasirinktus poreikius')}</strong></div>"
             ),
             Field("requests"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Pridėti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Pridėti"), back_url),
         )
 
 
@@ -972,11 +956,7 @@ class DatasetCategoryForm(Form):
                 f"<strong>{_('Rodyti pasirinktas kategorijas')}</strong></div>"
             ),
             Field("category"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Išsaugoti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Išsaugoti"), back_url),
         )
 
         category_choices = MoveNodeForm.mk_dropdown_tree(Category)
@@ -1047,11 +1027,7 @@ class DatasetRelationForm(forms.ModelForm):
             Field("organization_id"),
             Field("relation_type"),
             Field("part_of"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Pridėti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Pridėti"), back_url),
         )
 
         self.initial["organization_id"] = self.dataset.organization.pk
@@ -1117,11 +1093,7 @@ class DatasetPlanForm(forms.ModelForm):
         self.helper.layout = Layout(
             Field("form_type"),
             Field("plan"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Įtraukti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Įtraukti"), back_url),
         )
 
         self.fields["plan"].queryset = self.fields["plan"].queryset.filter(
@@ -1166,11 +1138,7 @@ class PlanForm(OrganizationPlanForm):
             Field("receiver"),
             Field("publisher"),
             Field("provider_title"),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", _("Įtraukti"), css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(_("Įtraukti"), back_url),
         )
 
         if len(self.organizations) == 1:

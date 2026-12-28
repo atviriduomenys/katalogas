@@ -1,8 +1,9 @@
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Field, Submit, HTML, Div
+from crispy_forms.layout import Layout, Field
 from django.forms import Form, ModelForm, CharField, ChoiceField, Textarea, ModelChoiceField, BooleanField, RadioSelect
 
 from vitrina.fields import FilerImageField
+from vitrina.helpers import form_buttons
 from vitrina.projects.models import Project, UseCaseClientScope, UseCaseClient
 from vitrina.orgs.models import Organization
 from vitrina.users.models import User
@@ -94,11 +95,7 @@ class ProjectForm(ModelForm):
 
         self.helper.layout = Layout(
             *layout_fields,
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", button, css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(button, back_url),
         )
 
 
@@ -136,11 +133,7 @@ class ClientCreateForm(ModelForm):
         self.helper.form_id = "client-form"
         self.helper.layout = Layout(
             Field("name", placeholder=_("Pavadinimas")),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", button, css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(button, back_url),
         )
 
 
@@ -166,9 +159,5 @@ class ClientScopeCreateForm(ModelForm):
         self.helper.form_id = "client-scope-form"
         self.helper.layout = Layout(
             Field("scope", placeholder=_("Leidimai")),
-            Div(
-                HTML(f'<a href="{back_url}" class="has-text-info mr-4 mb-1">{_("Atšaukti")}</a>'),
-                Submit("submit", button, css_class="button is-primary"),
-                css_class="buttons is-right",
-            ),
+            form_buttons(button, back_url),
         )

@@ -1,6 +1,5 @@
 import csv
 import itertools
-import secrets
 import json
 import logging
 import uuid
@@ -13,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
-from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
@@ -22,8 +20,8 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.core.paginator import Paginator
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
-from django.db.models import QuerySet, Count, Q, Avg, Sum, Func, F, Value, TextField
-from django.db.models.functions import Coalesce
+from django.db.models import QuerySet, Count, Q, Avg, Sum, Func, F, Value, TextField, CharField
+from django.db.models.functions import Coalesce, NullIf, Cast, TruncDate
 from django.forms import BaseForm
 from django.http import (
     JsonResponse,
@@ -44,7 +42,6 @@ from django.views.generic import DetailView, ListView, TemplateView
 from django.views.generic.edit import CreateView, UpdateView, DeleteView
 from vitrina.search.models import DatasetSearchFacet
 from vitrina.search.views import FacetedListView
-from itsdangerous import URLSafeSerializer
 from parler.utils.context import switch_language
 from parler.utils.i18n import get_language
 from parler.views import (
@@ -64,7 +61,6 @@ from vitrina.datasets.view_helpers import (
 from vitrina.datasets.view_helpers import save_dataset_creator
 from vitrina.structure.models import Version as _Version
 from vitrina.api.helpers import render_rdf_response
-from vitrina.api.models import ApiKey
 from vitrina.comments.models import Comment
 from vitrina.datasets.forms import (
     DatasetStructureImportForm,
@@ -151,11 +147,18 @@ from vitrina.helpers import (
 )
 from vitrina.orgs.helpers import is_org_dataset_list
 from vitrina.orgs.models import Organization, Representative
-from vitrina.orgs.services import has_perm, Action, hash_api_key, remove_representative_subscription
+from vitrina.orgs.services import (
+    has_perm,
+    Action,
+    issue_api_key,
+    pop_issued_api_key,
+    remove_representative_subscription,
+)
 from vitrina.plans.models import Plan, PlanDataset
 from vitrina.projects.models import Project
 from vitrina.requests.models import RequestObject, RequestAssignment, Request
 from vitrina.resources.models import DatasetDistribution, Format
+from vitrina.history import version_fields
 from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.statistics.helpers import get_start_date_based_on_frequency
 from vitrina.statistics.models import DatasetStats, ModelDownloadStats
@@ -190,6 +193,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
         "type",
         "access_rights",
         "subclass",
+        "catalog",
     ]
     form_class = DatasetSearchForm
     facet_model = DatasetSearchFacet
@@ -281,18 +285,14 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                 ),
                 Filter(
                     *filter_args,
-                    "level",
-                    _("Brandos lygis"),
-                    multiple=False,
-                    is_int=True,
-                ),
-                Filter(
-                    *filter_args,
                     "organization",
                     _("Duomenų skelbėjas"),
                     Organization,
                     multiple=True,
                     is_int=False,
+                    info=_("Duomenų skelbėjas - institucija atsakinga už duomenų publikavimą."),
+                    tab_group="organizations",
+                    group_title=_("Organizacija"),
                 ),
                 Filter(
                     *filter_args,
@@ -301,6 +301,9 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     Organization,
                     multiple=True,
                     is_int=False,
+                    info=_("Duomenų rengėjas - institucija atsakinga už duomenų sukūrimą."),
+                    tab_group="organizations",
+                    group_title=_("Organizacija"),
                 ),
                 Filter(
                     *filter_args,
@@ -310,6 +313,9 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     multiple=True,
                     is_int=False,
                     use_str=True,
+                    default_item_count=0,
+                    expand_text=_("Rodyti sąrašą"),
+                    collapse_text=_("Suskleisti sąrašą"),
                 ),
                 Filter(
                     *filter_args,
@@ -323,19 +329,11 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                 ),
                 Filter(
                     *filter_args,
-                    "groups",
-                    _("Grupė"),
-                    DatasetGroup,
+                    "formats",
+                    _("Formatas"),
+                    Format,
                     multiple=True,
                     is_int=False,
-                ),
-                Filter(
-                    *filter_args,
-                    "access_rights",
-                    _("Prieigos teisės"),
-                    choices=Dataset.FILTER_ACCESS_RIGHTS,
-                    is_int=False,
-                    expand=False,
                 ),
                 Filter(
                     *filter_args,
@@ -345,6 +343,33 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     multiple=True,
                     is_int=False,
                     use_str=True,
+                    default_item_count=0,
+                    expand=False,
+                ),
+                Filter(
+                    *filter_args,
+                    "catalog",
+                    _("Metaduomenų katalogas"),
+                    Dataset,
+                    multiple=True,
+                    is_int=False,
+                    use_str=True,
+                ),
+                Filter(
+                    *filter_args,
+                    "access_rights",
+                    _("Prieigos teisės"),
+                    choices=Dataset.FILTER_ACCESS_RIGHTS,
+                    is_int=False,
+                    default_item_count=0,
+                ),
+                Filter(
+                    *filter_args,
+                    "level",
+                    _("Brandos lygis"),
+                    multiple=False,
+                    is_int=True,
+                    default_item_count=0,
                 ),
                 Filter(
                     *filter_args,
@@ -354,6 +379,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     multiple=False,
                     is_int=True,
                     use_str=True,
+                    default_item_count=0,
                 ),
                 Filter(
                     *filter_args,
@@ -361,15 +387,7 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     _("Duomenų ištekliaus rūšis"),
                     choices=Dataset.FILTER_SUBCLASSES,
                     is_int=False,
-                    stats=False,
-                ),
-                Filter(
-                    *filter_args,
-                    "formats",
-                    _("Formatas"),
-                    Format,
-                    multiple=True,
-                    is_int=False,
+                    default_item_count=0,
                 ),
                 DateFilter(
                     self.request,
@@ -379,12 +397,62 @@ class DatasetListView(PermissionRequiredMixin, PlanMixin, FacetedListView):
                     _("Įkėlimo data"),
                     multiple=False,
                     is_int=False,
+                    default_item_count=0,
+                ),
+                Filter(
+                    *filter_args,
+                    "groups",
+                    _("Grupė"),
+                    DatasetGroup,
+                    multiple=True,
+                    is_int=False,
+                    is_visible=False,
                 ),
             ],
             "group_facet": update_facet_data(self.request, facet_fields, "groups", DatasetGroup),
             "selected_groups": get_selected_value(form, "groups", True, False),
             "q": q,
         }
+
+        filter_groups = defaultdict(list)
+        sections = []
+
+        for f in extra_context["filters"]:
+            if not f.is_visible:
+                continue
+
+            if f.tab_group:
+                if f.tab_group not in filter_groups:
+                    group = {
+                        "type": "tabs",
+                        "name": f.tab_group,
+                        "filters": filter_groups[f.tab_group],
+                    }
+                    filter_groups[f.tab_group] = group["filters"]
+                    sections.append(group)
+
+                filter_groups[f.tab_group].append(f)
+            else:
+                sections.append({"type": "filter", "filter": f})
+        extra_context["filter_sections"] = sections
+
+        hvd_group = DatasetGroup.objects.filter(name=DatasetGroup.HVD).first()
+        context["hvd_group_url"] = ""
+        context["hvd_group_selected"] = False
+        if hvd_group:
+            facet = f"groups_exact:{hvd_group.pk}"
+            query = self.request.GET.copy()
+            selected_facets = query.getlist("selected_facets")
+            is_selected = facet in selected_facets
+            if is_selected:
+                selected_facets.remove(facet)
+            else:
+                selected_facets.append(facet)
+            query.setlist("selected_facets", selected_facets)
+            query.pop("page", None)
+            context["hvd_group_url"] = "?" + query.urlencode()
+            context["hvd_group_selected"] = is_selected
+
         search_query_dict = dict(self.request.GET.copy())
         if "query" in search_query_dict:
             search_query_dict.pop("query")
@@ -654,14 +722,19 @@ class DatasetDetailView(
             "licences": set([dist.licence for dist in dataset.datasetdistribution_set.filter(licence__isnull=False)]),
         }
 
+        order_date = Coalesce(
+            NullIf("issued", Value("")),
+            Cast(TruncDate("created"), CharField()),
+            output_field=CharField(),
+        )
         if metadata_version and metadata_version.status == VersionStatus.DRAFT:
             extra_context_data["resources"] = dataset.datasetdistribution_set.filter(
                 Q(metadata_version=metadata_version) | Q(metadata_version__isnull=True) | Q(format__extension="UAPI")
-            ).order_by("-period_start")
+            ).order_by(order_date.desc(), "-pk")
         else:
             extra_context_data["resources"] = dataset.datasetdistribution_set.filter(
                 Q(metadata_version=metadata_version) | Q(format__extension="UAPI")
-            ).order_by("-period_start")
+            ).order_by(order_date.desc(), "-pk")
 
         part_of = dataset.part_of.order_by("relation")
         part_of = itertools.groupby(part_of, lambda x: x.relation)
@@ -1033,10 +1106,21 @@ class DatasetCreateView(
 
         if self.object.is_public:
             self.object.published = timezone.now()
-            if self.object.service and self.object.endpoint_url:
+            if (self.object.service and self.object.endpoint_url) or self.object.has_open_data():
                 self.object.status = Dataset.HAS_DATA
+                comment_status = Comment.OPENED
             else:
                 self.object.status = Dataset.INVENTORED
+                comment_status = Comment.INVENTORED
+
+            Comment.objects.create(
+                content_type=ContentType.objects.get_for_model(self.object),
+                object_id=self.object.pk,
+                user=self.request.user,
+                type=Comment.STATUS,
+                status=comment_status,
+            )
+
         if subclass.name == DCATResourceSubclass.INFORMATION_SYSTEM and (
             identifier := form.cleaned_data.get("identifier")
         ):
@@ -1293,18 +1377,43 @@ class DatasetUpdateView(
         self.object.tags.set(tags)
         self.object.information_system_publishers.set(form.cleaned_data.get("information_system_publishers") or [])
 
-        if ("endpoint_url" in form.changed_data) or (self.object.is_public and not self.object.published):
-            if self.object.is_public and not self.object.published:
+        old_status = self.object.status
+        if self.object.is_public and (
+            "endpoint_url" in form.changed_data
+            or (
+                self.object.subclass.name
+                in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
+                and "landing_page" in form.changed_data
+            )
+            or not self.object.published
+        ):
+            if not self.object.published:
                 self.object.published = timezone.now()
 
-            if self.object.datasetdistribution_set.exists() or (self.object.service and self.object.endpoint_url):
+            if (
+                self.object.datasetdistribution_set.exists()
+                or self.object.has_open_data()
+                or (self.object.service and self.object.endpoint_url)
+            ):
                 self.object.status = Dataset.HAS_DATA
+                comment_status = Comment.OPENED
             elif self.object.plandataset_set.exists():
                 self.object.status = Dataset.PLANNED
+                comment_status = Comment.PLANNED
             else:
                 self.object.status = Dataset.INVENTORED
+                comment_status = Comment.INVENTORED
 
-        elif not self.object.is_public and self.object.published:
+            if old_status != self.object.status:
+                Comment.objects.create(
+                    content_type=ContentType.objects.get_for_model(self.object),
+                    object_id=self.object.pk,
+                    user=self.request.user,
+                    type=Comment.STATUS,
+                    status=comment_status,
+                )
+
+        elif not self.object.is_public:
             self.object.published = None
             self.object.status = Dataset.UNASSIGNED
 
@@ -1408,6 +1517,25 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
         }
         return context
 
+    def can_view_changes(self) -> bool:
+        action = Action.INFORMATION_SYSTEM_UPDATE if self.object.subclass.is_information_system else Action.UPDATE
+        return has_perm(self.request.user, action, self.object)
+
+    @cached_property
+    def allowed_metadata_visibilities(self) -> dict[int, set[int]]:
+        return {
+            ContentType.objects.get_for_model(model_class).pk: get_allowed_visibilities(
+                self.request.user, self.object, Action.VIEW, model_class=model_class
+            )
+            for model_class in (Model, Property)
+        }
+
+    def can_show_version_data(self, model: TypingType[models.Model], fields: dict) -> bool:
+        if model is not Metadata:
+            return True
+        allowed = self.allowed_metadata_visibilities.get(fields.get("content_type"))
+        return allowed is None or fields.get("visibility") is None or fields.get("visibility") in allowed
+
     def get_history_objects(self):
         allowed_model_visibilities = get_allowed_visibilities(self.request.user, self.object, Action.VIEW)
         allowed_prop_visibilities = get_allowed_visibilities(
@@ -1458,9 +1586,25 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
             object_id__in=list(endpoint_description_ids)
         )
 
+        distribution_ids = set(DatasetDistribution.objects.filter(dataset=self.object).values_list("pk", flat=True)) | {
+            int(pk) for pk in dataset_distribution_history_objects.values_list("object_id", flat=True)
+        }
+        translation_history_objects = self._get_translation_versions(
+            Dataset, {self.object.pk}
+        ) | self._get_translation_versions(DatasetDistribution, distribution_ids)
+        metadata_ids = Metadata.objects.filter(
+            Q(content_type=ContentType.objects.get_for_model(Model), object_id__in=list(model_ids))
+            | Q(content_type=ContentType.objects.get_for_model(Property), object_id__in=list(property_ids))
+        ).values_list("pk", flat=True)
+        metadata_history_objects = Version.objects.get_for_model(Metadata).filter(
+            object_id__in=[str(pk) for pk in metadata_ids]
+        )
+
         history_objects = (
             property_history_objects
             | model_history_objects
+            | translation_history_objects
+            | metadata_history_objects
             | dataset_history_objects
             | plan_history_objects
             | dataset_distribution_history_objects
@@ -1470,15 +1614,22 @@ class DatasetHistoryView(DatasetStructureMixin, PlanMixin, HistoryView):
         )
         return history_objects.order_by("-revision__date_created")
 
+    @staticmethod
+    def _get_translation_versions(model: TypingType[models.Model], master_ids: set[int]) -> QuerySet[Version]:
+        versions = Version.objects.get_for_model(model._parler_meta.root_model)
+        if not master_ids:
+            return versions.none()
+        master_pattern = "|".join(str(pk) for pk in sorted(master_ids))
+        return versions.filter(serialized_data__regex=rf'"master": ({master_pattern})[,}}]')
+
     def _get_history_objects_for_model(self, model: TypingType[models.Model]) -> QuerySet[Version]:
         all_versions = Version.objects.get_for_model(model)
+        link_fields = ["dataset", "part_of"] if model == DatasetRelation else ["dataset"]
         filtered_versions_ids = [
-            version.pk for version in all_versions if version.field_dict.get("dataset_id") == self.object.id
+            version.pk
+            for version in all_versions
+            if any((version_fields(version) or {}).get(name) == self.object.id for name in link_fields)
         ]
-        if model == DatasetRelation:
-            filtered_versions_ids += [
-                version.pk for version in all_versions if version.field_dict.get("part_of_id") == self.object.id
-            ]
 
         return all_versions.filter(pk__in=filtered_versions_ids)
 
@@ -1832,17 +1983,14 @@ class CreateMemberView(
         service = DatasetRepresentativeService(self.dataset, self.request)
 
         try:
-            self.object, api_key_token = service.create_from_form(form)
+            self.object = service.create_from_form(form)
         except RepresentativeCreationError as e:
             form.add_error(e.field, e.message)
             return self.form_invalid(form)
 
-        if api_key_token:
+        if self.object.has_api_access:
             return HttpResponseRedirect(
-                reverse(
-                    "dataset-representative-api-key",
-                    args=[self.dataset.pk, self.object.pk, api_key_token],
-                )
+                reverse("dataset-representative-api-key", args=[self.dataset.pk, self.object.pk])
             )
 
         return HttpResponseRedirect(self.get_success_url())
@@ -1971,35 +2119,10 @@ class UpdateMemberView(
         )
 
         if self.object.has_api_access:
-            if not self.object.apikey_set.exists():
-                api_key = secrets.token_urlsafe()
-                ApiKey.objects.create(
-                    api_key=hash_api_key(api_key),
-                    enabled=True,
-                    representative=self.object,
-                )
-                serializer = URLSafeSerializer(settings.SECRET_KEY)
-                api_key = serializer.dumps({"api_key": api_key})
+            if not self.object.apikey_set.exists() or form.cleaned_data.get("regenerate_api_key"):
+                issue_api_key(self.request, self.object)
                 return HttpResponseRedirect(
-                    reverse(
-                        "dataset-representative-api-key",
-                        args=[self.dataset.pk, self.object.pk, api_key],
-                    )
-                )
-            elif form.cleaned_data.get("regenerate_api_key"):
-                api_key = secrets.token_urlsafe()
-                api_key_obj = self.object.apikey_set.first()
-                api_key_obj.api_key = hash_api_key(api_key)
-                api_key_obj.enabled = True
-                api_key_obj.save()
-
-                serializer = URLSafeSerializer(settings.SECRET_KEY)
-                api_key = serializer.dumps({"api_key": api_key})
-                return HttpResponseRedirect(
-                    reverse(
-                        "dataset-representative-api-key",
-                        args=[self.dataset.pk, self.object.pk, api_key],
-                    )
+                    reverse("dataset-representative-api-key", args=[self.dataset.pk, self.object.pk])
                 )
         else:
             self.object.apikey_set.all().delete()
@@ -2610,6 +2733,23 @@ class DatasetManagementsView(DatasetStatsMixin, DatasetListView):
             return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio valdymo sritį laike")
 
 
+class DatasetSubclassView(DatasetStatsMixin, DatasetListView):
+    title = _("Duomenų ištekliaus rūšis")
+    current_title = _("Duomenų išteklių rūšys")
+    filter = "subclass"
+    filter_choices = Dataset.FILTER_SUBCLASSES
+
+    def get_graph_title(self, indicator):
+        if indicator == "level-average" or indicator == "object-count":
+            return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio rūšį rinkinio įkėlimo datai")
+        else:
+            return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio rūšį laike")
+
+    def get_display_value(self, item):
+        value = super().get_display_value(item)
+        return str(value)
+
+
 class DatasetsLevelView(DatasetStatsMixin, DatasetListView):
     title = _("Brandos lygis")
     current_title = _("Duomenų rinkinių brandos lygiai")
@@ -2649,6 +2789,21 @@ class DatasetsCreatorsView(DatasetStatsMixin, DatasetListView):
             return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio organizaciją rinkinio įkėlimo datai")
         else:
             return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio organizaciją laike")
+
+
+class DatasetsCatalogsView(DatasetStatsMixin, DatasetListView):
+    title = _("Metaduomenų katalogas")
+    current_title = _("Metaduomenų katalogas")
+    filter = "catalog"
+    filter_model = Dataset
+
+    def get_graph_title(self, indicator):
+        if indicator == "level-average" or indicator == "object-count":
+            return _(
+                f"{self.get_title_for_indicator(indicator)} pagal rinkinio metaduomenų katalogą rinkinio įkėlimo datai"
+            )
+        else:
+            return _(f"{self.get_title_for_indicator(indicator)} pagal rinkinio metaduomenų katalogą laike")
 
 
 class DatasetsTagsView(DatasetStatsMixin, DatasetListView):
@@ -3500,10 +3655,6 @@ class DatasetRelationCreateView(PermissionRequiredMixin, CreateView):
             self.object.save()
             self.object.dataset.part_of.add(self.object)
 
-            # need to save to update search index
-            self.object.dataset.save()
-            self.object.part_of.save()
-
         return redirect(self.dataset.get_absolute_url())
 
 
@@ -3780,6 +3931,35 @@ class UpdateDatasetOrgFilters(DatasetFilterItemsView):
             return context
 
 
+class UpdateDatasetCreatorFilters(DatasetFilterItemsView):
+    template_name = "vitrina/datasets/creator_filter_items.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        term = self.request.GET.get("term")
+        items = []
+        if term and len(term) > 2:
+            facet_fields = context.get("facets").get("fields")
+            form = context.get("form")
+            filter_args = (self.request, form, facet_fields)
+            creator_filter = Filter(
+                *filter_args,
+                "creator",
+                _("Duomenų rengėjas"),
+                Organization,
+                multiple=True,
+                is_int=False,
+                remove_search_query=True,
+            )
+
+            for item in creator_filter.items():
+                if term.lower() in item.title.lower():
+                    items.append(item)
+        extra_context = {"filter_items": items}
+        context.update(extra_context)
+        return context
+
+
 class UpdateDatasetCategoryFilters(DatasetFilterItemsView):
     template_name = "vitrina/datasets/category_filter_items.html"
 
@@ -3906,7 +4086,7 @@ class UpdateDatasetPublisherFilters(DatasetFilterItemsView):
 class DatasetRepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
     template_name = "vitrina/orgs/api_key.html"
 
-    dataset: Organization
+    dataset: Dataset
     representative: Representative
 
     def dispatch(self, request, *args, **kwargs):
@@ -3922,12 +4102,15 @@ class DatasetRepresentativeApiKeyView(PermissionRequiredMixin, TemplateView):
             self.dataset,
         )
 
+    def get(self, request, *args, **kwargs):
+        self.api_key = pop_issued_api_key(request, self.representative)
+        if self.api_key is None:
+            return redirect("dataset-members", pk=self.dataset.pk)
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        serializer = URLSafeSerializer(settings.SECRET_KEY)
-        api_key = kwargs.get("key")
-        data = serializer.loads(api_key)
-        context["api_key"] = data.get("api_key")
+        context["api_key"] = self.api_key
         context["url"] = reverse("dataset-members", args=[self.dataset.pk])
         context["parent_links"] = {
             reverse("home"): _("Pradžia"),

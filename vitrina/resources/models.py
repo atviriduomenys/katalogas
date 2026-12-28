@@ -146,6 +146,27 @@ class MediaType(UUIDBaseModel):
 
 
 class DatasetDistribution(TranslatableModel):
+    HISTORY_FIELDS = [
+        "size",
+        "format",
+        "geo_location",
+        "period_start",
+        "period_end",
+        "temporal_resolution",
+        "spatial_resolution",
+        "status",
+        "compression_format",
+        "packaging_format",
+        "upload_to_storage",
+        "licence",
+        "rights_relation",
+        "applicable_legislation",
+        "file",
+        "download_url",
+        "access_url",
+        "is_parameterized",
+    ]
+
     DISTRIBUTION_STATUS_URI = "http://publications.europa.eu/resource/authority/distribution-status"
     DISTRIBUTION_DCAT_STATUS_URI = "http://purl.org/adms/status/"
     CHECKSUM_ALGORITHM_CHOICES = [

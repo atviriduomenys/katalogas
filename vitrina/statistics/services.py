@@ -1,10 +1,14 @@
 import itertools
 import json
 import logging
+from copy import copy
+from urllib.parse import urlsplit
 
 import requests
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Count, F, Q
+from django.http import QueryDict
+from django.urls import resolve
 
 from vitrina.datasets.models import Dataset
 from vitrina.projects.models import Project
@@ -165,3 +169,25 @@ def build_dataset_stats():
         ],
     )
     logger.info("Updated dataset stats for %d (date, dataset) pairs", len(stats))
+
+
+def get_chart_data_for_route(request, url):
+    data = {}
+    parsed_url = urlsplit(url)
+
+    match = resolve(parsed_url.path)
+
+    stats_request = copy(request)
+    stats_request.path = parsed_url.path
+    stats_request.path_info = parsed_url.path
+    stats_request.GET = QueryDict(parsed_url.query, mutable=True)
+    stats_request.GET["format"] = "json"
+
+    response = match.func(stats_request, *match.args, **match.kwargs)
+
+    if response.status_code == 200:
+        data = json.loads(response.content)
+
+        return data.get("data") or {"datasets": data.get("datasets")}
+
+    return data

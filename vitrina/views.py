@@ -1,9 +1,11 @@
+from collections import Counter, defaultdict
 from typing import Type, Any
 from importlib.metadata import version, PackageNotFoundError
 import json
 import logging
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlparse, urlunparse
 
+from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Paginator
 from django.db.models import Model, QuerySet, Prefetch
@@ -13,7 +15,6 @@ from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonRes
 from django.shortcuts import render, get_object_or_404
 from django.urls import reverse
 from django.views.generic import TemplateView
-from django.db.models import Count
 from django.views.generic.base import TemplateResponseMixin, ContextMixin
 from django.views.generic.edit import ProcessFormView
 from django.views.decorators.csrf import csrf_exempt
@@ -23,29 +24,18 @@ from reversion.models import Version, Revision
 
 from vitrina.classifiers.models import Category
 from vitrina.datasets.models import Dataset
-from vitrina.datasets.services import build_dataset_rows
 from vitrina.projects.services import get_projects
-from vitrina.requests.models import Request
 from vitrina.orgs.models import Organization, Representative
 from vitrina.statistics.models import StatRoute
+from vitrina.statistics.services import get_chart_data_for_route
 from vitrina.users.models import User
 from vitrina.orgs.services import has_perm, Action
 from vitrina.utils import RevisionComment
+from vitrina.history import VersionDiff, build_diffs, group_versions, load_objects, merge_diffs, version_model
 
 
 def home(request):
     cards_limit = 3
-    landing_datasets = list(
-        Dataset.restricted.for_user(request.user)
-        .select_related("organization")
-        .prefetch_related(
-            "category__datasetgroupcategoryuri_set",
-            "excluded_groups",
-            "model_set",
-            "datasetdistribution_set__format",
-        )
-        .order_by("-published")[:cards_limit]
-    )
     coordinator_count = (
         User.objects.select_related("representative")
         .filter(representative__role__in=Representative.COORDINATOR_ROLES)
@@ -63,6 +53,22 @@ def home(request):
         representative__role__in=Representative.COORDINATOR_ROLES + Representative.MANAGER_ROLES
     ).count()
 
+    geoportal_catalog = Dataset.objects.filter(pk=settings.GEOPORTAL_ID).first()
+
+    stat_chart_data = []
+    stat_routes = StatRoute.objects.filter(featured=True).order_by("order")
+    for stat_route in stat_routes:
+        parsed_url = urlparse(stat_route.url)
+        stat_route.url = urlunparse(("", "", parsed_url.path, parsed_url.params, parsed_url.query, ""))
+        chart_data = get_chart_data_for_route(request, stat_route.url)
+
+        stat_chart_data.append(
+            {
+                "canvas_id": f"chart-{stat_route.pk}",
+                "data": chart_data,
+            }
+        )
+
     return render(
         request,
         "landing.html",
@@ -77,18 +83,10 @@ def home(request):
             },
             "categories": (Category.objects.filter(featured=True).order_by("title")),
             "thematic_categories": (Category.objects.filter(thematic=True).order_by("title")),
-            "datasets": build_dataset_rows(landing_datasets),
-            "requests": Request.public.prefetch_related("organizations").order_by("-created")[:cards_limit],
             "projects": get_projects(request.user, limit=cards_limit, require_images=True),
-            "orgs": (
-                Organization.public.filter(
-                    numchild=0,
-                    image__isnull=False,
-                )
-                .annotate(datasets=Count("dataset"))
-                .order_by("-datasets")[:cards_limit]
-            ),
-            "stat_routes": (StatRoute.objects.filter(featured=True).order_by("order")),
+            "stat_routes": stat_routes,
+            "stat_chart_data": stat_chart_data,
+            "geoportal_catalog": geoportal_catalog,
         },
     )
 
@@ -126,6 +124,7 @@ class HistoryView(PermissionRequiredMixin, TemplateView):
     history_url_name = None
     tabs_template_name: str
     paginate_by = 20
+    collapse_limit = 20
 
     object: Model
 
@@ -162,30 +161,101 @@ class HistoryView(PermissionRequiredMixin, TemplateView):
 
         return context
 
-    def get_history_list(self, revisions: QuerySet[Revision]) -> list[dict[str, Any]]:
-        history = []
+    def can_view_changes(self) -> bool:
+        return False
 
+    def can_show_version_data(self, model: type[Model], fields: dict) -> bool:
+        return True
+
+    def get_history_list(self, revisions: QuerySet[Revision]) -> list[dict[str, Any]]:
+        revisions = list(revisions)
+        can_view_changes = self.can_view_changes()
+        grouped = {revision.pk: group_versions(list(revision.version_set.all())) for revision in revisions}
+        collapsed = {
+            revision_pk: self.get_collapsed_counts(groups) if can_view_changes else {}
+            for revision_pk, groups in grouped.items()
+        }
+        diffs = None
+        if can_view_changes:
+            diffs = build_diffs(
+                [
+                    version
+                    for revision_pk, groups in grouped.items()
+                    for (model, _), versions in groups.items()
+                    if model not in collapsed[revision_pk]
+                    for version in versions
+                ],
+                self.can_show_version_data,
+            )
+        objects_by_key = self.get_objects(grouped, collapsed)
+
+        history = []
         for revision in revisions:
             entry = {
                 "date": revision.date_created,
                 "user": revision.user,
                 "action": {
                     "comment": self.prep_comment_for_display(revision.comment),
-                    "objects": self.prep_versions_for_display(revision.version_set.all()),
+                    "objects": self.prep_versions_for_display(
+                        grouped[revision.pk], diffs, collapsed[revision.pk], objects_by_key
+                    ),
+                    "collapsed": [
+                        f"{model._meta.verbose_name_plural} ({count})"
+                        for model, count in collapsed[revision.pk].items()
+                    ],
                 },
             }
             history.append(entry)
         return history
 
-    def prep_versions_for_display(self, versions: QuerySet[Version]) -> list[tuple[str, str | None]]:
+    def get_collapsed_counts(self, groups: dict[tuple[type[Model], str], list[Version]]) -> dict[type[Model], int]:
+        counts = Counter(model for model, _ in groups)
+        return {model: count for model, count in counts.items() if count > self.collapse_limit}
+
+    @staticmethod
+    def get_objects(
+        grouped: dict[int, dict[tuple[type[Model], str], list[Version]]],
+        collapsed: dict[int, dict[type[Model], int]],
+    ) -> dict[tuple[type[Model], str], Model]:
+        object_ids = defaultdict(set)
+        for revision_pk, groups in grouped.items():
+            for model, object_id in groups:
+                if model not in collapsed[revision_pk]:
+                    object_ids[model].add(object_id)
+        return {
+            (model, str(pk)): obj for model, ids in object_ids.items() for pk, obj in load_objects(model, ids).items()
+        }
+
+    @staticmethod
+    def is_own_version(version: Version, model: type[Model], object_id: str) -> bool:
+        return version_model(version) is model and str(version.object_id) == object_id
+
+    def prep_versions_for_display(
+        self,
+        groups: dict[tuple[type[Model], str], list[Version]],
+        diffs: dict[int, VersionDiff] | None,
+        collapsed: dict[type[Model], int],
+        objects_by_key: dict[tuple[type[Model], str], Model],
+    ) -> list[tuple[str, str | None, VersionDiff | None]]:
         objects = []
-        for version_obj in versions:
-            url = None
+        for (model, object_id), versions in groups.items():
+            if model in collapsed:
+                continue
+            own = next((version for version in versions if self.is_own_version(version, model, object_id)), None)
+            obj = objects_by_key.get((model, object_id))
+            if own:
+                repr_ = own.object_repr
+            else:
+                repr_ = str(obj) if obj is not None else versions[0].object_repr
+            url = obj.get_absolute_url() if obj is not None and hasattr(obj, "get_absolute_url") else None
 
-            if (object := version_obj.object) and hasattr(object, "get_absolute_url"):
-                url = object.get_absolute_url()
-
-            objects.append((version_obj.object_repr, url))
+            diff = None
+            if diffs is not None:
+                diff = merge_diffs(
+                    diffs.get(own.pk) if own else None,
+                    [diffs[version.pk] for version in versions if version is not own and version.pk in diffs],
+                )
+            objects.append((repr_, url, diff))
         return objects
 
     def prep_comment_for_display(self, comment: str) -> str:

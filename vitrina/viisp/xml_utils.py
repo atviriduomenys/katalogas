@@ -174,16 +174,16 @@ def _parse_user_data(xml_string):
     for auth_attr in authentication_attributes:
         attribute = auth_attr.find("attribute").text
         if attribute == "lt-company-code":
-            value = auth_attr.find("value").text
+            value = auth_attr.find("value").text.strip()
             user_data[snakecase(attribute)] = value
         if attribute == "lt-personal-code":
-            value = auth_attr.find("value").text
+            value = auth_attr.find("value").text.strip()
             user_data["personal_code"] = value
     user_information_data = soup.find_all("userInformation")
     for u_i_data in user_information_data:
         information = u_i_data.find("information").text
         if information in USER_INFORMATION:
-            user_data[snakecase(information)] = u_i_data.find("value").text
+            user_data[snakecase(information)] = u_i_data.find("value").text.strip()
     return user_data
 
 

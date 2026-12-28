@@ -146,6 +146,38 @@ DATASERVICE_FORMAT_TITLES = ["CSV", "JSON", "JSONL"]
 
 
 class Dataset(Resource):
+    HISTORY_FIELDS = [
+        "temporal_coverage",
+        "frequency",
+        "category",
+        "service_type",
+        "status",
+        "is_public",
+        "access_rights",
+        "information_system_publishers",
+        "applicable_legislation",
+        "documentation",
+        "catalog",
+        "temporal_resolution",
+        "spatial_resolution",
+        "landing_page",
+        "agent",
+        "endpoint_url",
+        "endpoint_type",
+        "endpoint_description",
+        "conforms_to",
+        "temporal_start",
+        "temporal_end",
+        "information_system_type",
+        "information_system_importance",
+        "rights_relation",
+        "tags",
+        "organization",
+        "contact",
+        "subclass",
+        "part_of",
+    ]
+
     node_order_by = ("subclass",)
 
     UPLOAD_TO = "data/files"
@@ -1191,6 +1223,15 @@ class Dataset(Resource):
             ).values_list("organization__pk", flat=True)
         )
 
+    def get_catalogs(self):
+        return [
+            relation.part_of_id
+            for relation in self.dataset_relations.all()
+            if relation.relation.name == Relation.CATALOG
+            and relation.part_of_id is not None
+            and relation.part_of.subclass.is_catalog
+        ]
+
     def published_created_sort(self):
         return self.published or self.created
 
@@ -1198,8 +1239,7 @@ class Dataset(Resource):
         prefetched = getattr(self, "_prefetched_objects_cache", {})
         if "metadata" in prefetched:
             if not hasattr(self, "_cached_first_metadata"):
-                metadata_list = list(self.metadata.all())
-                self._cached_first_metadata = metadata_list[0] if metadata_list else None
+                self._cached_first_metadata = min(self.metadata.all(), key=lambda metadata: metadata.pk, default=None)
             return self._cached_first_metadata
         else:
             return self.metadata.first()
@@ -1733,10 +1773,15 @@ class Dataset(Resource):
         }
         return json.dumps(json_ld, ensure_ascii=False).translate(_JSON_SCRIPT_ESCAPES)
 
+    def get_uapi_distribution(self):
+        if "datasetdistribution_set" in getattr(self, "_prefetched_objects_cache", {}):
+            return next(
+                (d for d in self.datasetdistribution_set.all() if d.format and d.format.extension == "UAPI"), None
+            )
+        return self.datasetdistribution_set.filter(format__extension="UAPI").first()
+
     def is_part_of_dataservice(self):
-        if self.datasetdistribution_set.filter(format__extension="UAPI").exists():
-            return True
-        return False
+        return self.get_uapi_distribution() is not None
 
     def update_applicable_legislation(self, urls: list[str]) -> None:
         legislations: list[ApplicableLegislation] = []
@@ -1864,6 +1909,13 @@ class Dataset(Resource):
             urls.add(reverse("dataset-structure-export-openapi", args=[self.pk, metadata_version.pk]))
 
         return sorted(urls)
+
+    def has_open_data(self):
+        return (
+            self.subclass.name
+            in [DCATResourceSubclass.DATASET, DCATResourceSubclass.SERIES, DCATResourceSubclass.CATALOG]
+            and (self.landing_page or "").strip()
+        )
 
 
 class DatasetReport(Dataset):
@@ -2203,6 +2255,12 @@ class Attribution(models.Model):
 
 
 class DatasetAttribution(models.Model):
+    HISTORY_FIELDS = [
+        "attribution",
+        "organization",
+        "agent",
+    ]
+
     dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, verbose_name=_("Duomenų rinkinys"))
     attribution = models.ForeignKey(Attribution, on_delete=models.PROTECT, verbose_name=_("Priskyrimo rūšis"))
     organization = models.ForeignKey(
@@ -2295,6 +2353,10 @@ class Documentation(UUIDBaseModel):
 # Issue #2771: stores the multi-value `dcat:endpointDescription` URLs. Rows are
 # shared across datasets; a URL is removed only when no dataset references it.
 class EndpointDescription(UUIDBaseModel):
+    HISTORY_FIELDS = [
+        "download_url",
+    ]
+
     download_url = models.CharField(
         verbose_name=_("API specifikacija"),
         max_length=512,
@@ -2336,6 +2398,12 @@ class Relation(TranslatableModel):
 
 
 class DatasetRelation(models.Model):
+    HISTORY_FIELDS = [
+        "relation",
+        "dataset",
+        "part_of",
+    ]
+
     relation = models.ForeignKey(Relation, verbose_name=_("Ryšio tipas"), on_delete=models.PROTECT)
     dataset = models.ForeignKey(
         Dataset,

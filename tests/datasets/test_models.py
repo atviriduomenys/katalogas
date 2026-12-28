@@ -626,3 +626,17 @@ def test_distinct_formats_reads_the_distributions_once():
 
     reads = [query for query in queries.captured_queries if 'FROM "dataset_distribution"' in query["sql"]]
     assert len(reads) == 1, f"distinct_formats read the distributions {len(reads)} times"
+
+
+@pytest.mark.django_db
+def test_get_level_reads_the_same_metadata_when_prefetched():
+    dataset = DatasetFactory()
+    main_metadata = dataset.metadata.first()
+    MetadataFactory(dataset=dataset, object=dataset, average_level=None)
+    main_metadata.average_level = 4
+    main_metadata.save()
+
+    prefetched = Dataset.objects.prefetch_related("metadata").get(pk=dataset.pk)
+
+    assert Dataset.objects.get(pk=dataset.pk).get_level() == 4
+    assert prefetched.get_level() == 4

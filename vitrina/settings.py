@@ -816,6 +816,8 @@ try:
 except ImportError:
     pass
 
+STATS_CACHE_TIME = env("STATS_CACHE_TIME", default=3600)
+
 # Reviewed exceptions to `lintmigrations`.
 MIGRATION_LINTER_OPTIONS = {
     "ignore_name": [
@@ -824,3 +826,8 @@ MIGRATION_LINTER_OPTIONS = {
         "0010_alter_agentenvironment_uri",
     ],
 }
+
+GEOPORTAL_ID = env("GEOPORTAL_ID", default=None)
+MORE_PAGE_REVERSE_ID = env("MORE_PAGE_REVERSE_ID", default="more")
+HELP_PAGE_REVERSE_ID = env("HELP_PAGE_REVERSE_ID", default="help")
+DATASET_PAGE_REVERSE_ID = env("DATASET_PAGE_REVERSE_ID", default="datasets")

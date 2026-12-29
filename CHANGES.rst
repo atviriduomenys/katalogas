@@ -4,6 +4,11 @@ Changes
 v 1.31.0 (current)
 ==================
 
+https://github.com/atviriduomenys/katalogas/issues/2925
+- Compact the Fuseki database after each sync, so that it does not fill the disk. Before the deploy,
+  set ``ADMIN_PASSWORD`` on the Fuseki service and the same value in ``FUSEKI_ADMIN_PASSWORD`` for
+  Celery.
+
 
 v 1.30.0 (2026-12-21)
 ==================

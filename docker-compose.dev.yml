@@ -19,6 +19,7 @@ services:
       - SPINTA_SERVER_NAME='Test Data Gov'
       - USE_OTP_VALIDATION=False
       - FUSEKI_URL=http://katalogas-fuseki:3030/katalogas
+      - FUSEKI_ADMIN_PASSWORD=admin123
     depends_on:
       - katalogas-database
       - katalogas-redis
@@ -43,6 +44,8 @@ services:
 
   katalogas-fuseki:
     build: docker/fuseki
+    environment:
+      - ADMIN_PASSWORD=admin123
     restart: always
     cpus: 2
     volumes:
@@ -76,6 +79,7 @@ services:
       - SPINTA_SERVER_NAME='Test Data Gov'
       - USE_OTP_VALIDATION=False
       - FUSEKI_URL=http://katalogas-fuseki:3030/katalogas
+      - FUSEKI_ADMIN_PASSWORD=admin123
     depends_on:
       - katalogas-redis
       - katalogas-database

@@ -758,6 +758,7 @@ CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 
 FUSEKI_URL = env("FUSEKI_URL", default="")
+FUSEKI_ADMIN_PASSWORD = env("FUSEKI_ADMIN_PASSWORD", default="")
 
 SELECT2_CACHE_BACKEND = "select2"
 

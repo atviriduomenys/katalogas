@@ -19,6 +19,7 @@ from vitrina.api.exceptions import DuplicateAPIKeyException
 from vitrina.api.factories import APIKeyFactory
 from vitrina.api.models import ApiKey
 from vitrina.catalogs.factories import CatalogFactory
+from vitrina.comments.models import Comment
 from vitrina.classifiers.factories import CategoryFactory
 from vitrina.datasets.factories import (
     AttributionFactory,
@@ -34,6 +35,7 @@ from vitrina.datasets.factories import (
 )
 from vitrina.datasets.models import Attribution, Dataset, Relation
 from vitrina.orgs.factories import RepresentativeFactory, OrganizationFactory
+from vitrina.plans.factories import PlanDatasetFactory
 from vitrina.resources.factories import DatasetDistributionFactory
 from vitrina.statistics.models import ModelDownloadStats
 from vitrina.users.factories import UserFactory
@@ -2323,6 +2325,103 @@ def test_delete_information_system_distribution_with_internal_id_open_data_repre
     )
     assert res.status_code == 403
     assert dataset.datasetdistribution_set.count() == 1
+
+
+def _authorize_distribution_request(app: DjangoTestApp, dataset: Dataset, params: list | None = None) -> bytes:
+    representative = RepresentativeFactory(
+        content_type=ContentType.objects.get_for_model(dataset.organization),
+        object_id=dataset.organization.pk,
+    )
+    APIKeyFactory(representative=representative)
+    content_type, body = app.encode_multipart(params=params or [], files=[])
+    app.extra_environ.update({"HTTP_AUTHORIZATION": "ApiKey test", "CONTENT_TYPE": content_type})
+    return body
+
+
+def _get_status_comments(dataset: Dataset) -> list[str]:
+    return list(
+        Comment.objects.filter(
+            content_type=ContentType.objects.get_for_model(dataset),
+            object_id=dataset.pk,
+            type=Comment.STATUS,
+        ).values_list("status", flat=True)
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("method", ["post", "put"])
+def test_create_dataset_distribution_opens_dataset(app: DjangoTestApp, method: str):
+    dataset = DatasetFactory(status=Dataset.INVENTORED)
+    body = _authorize_distribution_request(app, dataset, [("title", "Test"), ("url", "http://test.com/")])
+
+    getattr(app, method)(reverse("api-distribution", kwargs={"datasetId": dataset.pk}), body)
+
+    dataset.refresh_from_db()
+    assert dataset.status == Dataset.HAS_DATA
+    assert _get_status_comments(dataset) == [Comment.OPENED]
+
+
+@pytest.mark.django_db
+def test_create_dataset_distribution_keeps_opened_dataset_without_new_comment(app: DjangoTestApp):
+    dataset = DatasetFactory(status=Dataset.HAS_DATA)
+    body = _authorize_distribution_request(app, dataset, [("title", "Test"), ("url", "http://test.com/")])
+
+    app.post(reverse("api-distribution", kwargs={"datasetId": dataset.pk}), body)
+
+    dataset.refresh_from_db()
+    assert dataset.status == Dataset.HAS_DATA
+    assert _get_status_comments(dataset) == []
+
+
+@pytest.mark.django_db
+def test_create_dataset_distribution_keeps_status_of_non_public_dataset(app: DjangoTestApp):
+    dataset = DatasetFactory(status=Dataset.UNASSIGNED, is_public=False)
+    body = _authorize_distribution_request(app, dataset, [("title", "Test"), ("url", "http://test.com/")])
+
+    app.post(reverse("api-distribution", kwargs={"datasetId": dataset.pk}), body)
+
+    dataset.refresh_from_db()
+    assert dataset.datasetdistribution_set.count() == 1
+    assert dataset.status == Dataset.UNASSIGNED
+    assert _get_status_comments(dataset) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "has_plan, expected_status, expected_comment",
+    [
+        (False, Dataset.INVENTORED, Comment.INVENTORED),
+        (True, Dataset.PLANNED, Comment.PLANNED),
+    ],
+)
+def test_delete_last_dataset_distribution_closes_dataset(
+    app: DjangoTestApp, has_plan: bool, expected_status: str, expected_comment: str
+):
+    distribution = DatasetDistributionFactory(dataset__status=Dataset.HAS_DATA)
+    dataset = distribution.dataset
+    if has_plan:
+        PlanDatasetFactory(dataset=dataset)
+    _authorize_distribution_request(app, dataset)
+
+    app.delete(reverse("api-single-distribution", kwargs={"datasetId": dataset.pk, "distributionId": distribution.pk}))
+
+    dataset.refresh_from_db()
+    assert dataset.status == expected_status
+    assert _get_status_comments(dataset) == [expected_comment]
+
+
+@pytest.mark.django_db
+def test_delete_dataset_distribution_keeps_dataset_opened_when_others_remain(app: DjangoTestApp):
+    distribution = DatasetDistributionFactory(dataset__status=Dataset.HAS_DATA)
+    dataset = distribution.dataset
+    DatasetDistributionFactory(dataset=dataset)
+    _authorize_distribution_request(app, dataset)
+
+    app.delete(reverse("api-single-distribution", kwargs={"datasetId": dataset.pk, "distributionId": distribution.pk}))
+
+    dataset.refresh_from_db()
+    assert dataset.status == Dataset.HAS_DATA
+    assert _get_status_comments(dataset) == []
 
 
 @pytest.mark.django_db

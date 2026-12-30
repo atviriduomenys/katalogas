@@ -19,6 +19,7 @@ from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from itsdangerous import URLSafeSerializer
 
+from vitrina.comments.models import Comment
 from vitrina.datasets.models import Dataset, DatasetGroup, DCATResourceSubclass
 from vitrina.helpers import get_filter_url, get_current_domain
 from vitrina.helpers import email
@@ -31,6 +32,36 @@ from vitrina.settings import SPINTA_SERVER_URL
 from vitrina.structure.models import Version
 from vitrina.users.models import User
 from rest_framework.request import Request as DrfRequest
+
+
+def sync_dataset_status(dataset: Dataset) -> None:
+    if not dataset.is_public:
+        return
+
+    if (
+        dataset.datasetdistribution_set.exists()
+        or dataset.has_open_data()
+        or (dataset.service and dataset.endpoint_url)
+    ):
+        new_status, comment_status = Dataset.HAS_DATA, Comment.OPENED
+    elif dataset.plandataset_set.exists():
+        new_status, comment_status = Dataset.PLANNED, Comment.PLANNED
+    else:
+        new_status, comment_status = Dataset.INVENTORED, Comment.INVENTORED
+
+    if dataset.status == new_status:
+        return
+
+    dataset.status = new_status
+    dataset.save(update_fields=["status"])
+    system_user, _created = User.objects.get_or_create(email=settings.SYSTEM_USER_EMAIL)
+    Comment.objects.create(
+        content_type=ContentType.objects.get_for_model(dataset),
+        object_id=dataset.pk,
+        user=system_user,
+        type=Comment.STATUS,
+        status=comment_status,
+    )
 
 
 def update_facet_data(

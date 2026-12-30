@@ -53,6 +53,7 @@ from vitrina.api.serializers import (
 from vitrina.catalogs.models import Catalog
 from vitrina.classifiers.models import Category, Licence
 from vitrina.datasets.models import Dataset, DatasetStructure
+from vitrina.datasets.services import sync_dataset_status
 from vitrina.orgs.models import Organization
 from vitrina.projects.models import Project
 from vitrina.projects.services import get_projects
@@ -411,6 +412,10 @@ class DatasetDistributionViewSet(DatasetAccessMixin, ModelViewSet):
         if self._is_restricted_information_system(self.get_dataset()):
             raise PermissionDenied()
         return super().destroy(request, *args, **kwargs)
+
+    def perform_destroy(self, instance: DatasetDistribution) -> None:
+        super().perform_destroy(instance)
+        sync_dataset_status(instance.dataset)
 
 
 class InternalDatasetDistributionViewSet(DatasetDistributionViewSet):

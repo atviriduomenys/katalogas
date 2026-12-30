@@ -4,6 +4,10 @@ Changes
 v 1.31.0 (current)
 ==================
 
+https://github.com/atviriduomenys/katalogas/issues/2927
+
+- Update the dataset status when a distribution is added or removed through the partner API.
+
 
 v 1.30.0 (2026-12-21)
 ==================

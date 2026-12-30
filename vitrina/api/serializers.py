@@ -18,6 +18,7 @@ from reversion import set_user
 from vitrina.catalogs.models import Catalog
 from vitrina.classifiers.models import Licence, Category, Frequency
 from vitrina.datasets.models import Dataset, DatasetStructure
+from vitrina.datasets.services import sync_dataset_status
 from vitrina.helpers import get_current_domain, validate_file, get_file_extension
 from vitrina.resources.models import DatasetDistribution, Format
 from vitrina.statistics.models import ModelDownloadStats
@@ -524,6 +525,7 @@ class PostDatasetDistributionSerializer(DatasetDistributionSerializer):
         if not issued:
             instance.issued = timezone.now()
         instance.save()
+        sync_dataset_status(dataset)
         return instance
 
 

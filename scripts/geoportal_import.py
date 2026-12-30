@@ -802,18 +802,9 @@ def main():
         else:
             records = []
 
-    # update deleted datasets
-    deleted_datasets = Dataset.objects.filter(
-        geoportal_id__isnull=False,
-        deleted__isnull=True,
-        deleted_on__isnull=True,
-    ).exclude(
-        pk__in=geoportal_dataset_ids,
-    )
-    for dataset in deleted_datasets:
-        dataset.deleted = True
-        dataset.deleted_on = timezone.now()
-        dataset.save()
+    # delete removed datasets
+    deleted_datasets = Dataset.objects.filter(geoportal_id__isnull=False).exclude(pk__in=geoportal_dataset_ids)
+    deleted_datasets.delete()
 
 
 if __name__ == "__main__":

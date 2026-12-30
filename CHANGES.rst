@@ -4,6 +4,11 @@ Changes
 v 1.31.0 (current)
 ==================
 
+https://github.com/atviriduomenys/katalogas/issues/2910
+
+- Permanently delete datasets removed from ``Geoportal`` instead of soft-deleting them.
+- Exclude non-indexable datasets from the related datasets list in ``DatasetDetailView``.
+
 
 v 1.30.0 (2026-12-21)
 ==================

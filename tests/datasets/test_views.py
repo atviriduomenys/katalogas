@@ -467,6 +467,27 @@ class TestDatasetDetailView:
             distribution_2,
         ]
 
+    def test_related_datasets_list(self, app: DjangoTestApp, django_capture_on_commit_callbacks):
+        dataset = DatasetFactory()
+        rel_dataset1 = DatasetFactory(deleted=True)
+        rel_dataset2 = DatasetFactory(organization=None)
+        rel_dataset3 = DatasetFactory()
+
+        with django_capture_on_commit_callbacks(execute=True):
+            relation1 = DatasetRelationFactory(dataset=rel_dataset1, part_of=dataset)
+            relation2 = DatasetRelationFactory(dataset=rel_dataset2, part_of=dataset)
+            relation3 = DatasetRelationFactory(dataset=rel_dataset3, part_of=dataset)
+
+        dataset.part_of.add(relation1, relation2, relation3)
+
+        response = app.get(reverse("dataset-detail", kwargs={"pk": dataset.pk})).follow()
+
+        related_datasets = [
+            relation.dataset for _, relations in response.context["related_datasets"] for relation in relations
+        ]
+
+        assert related_datasets == [rel_dataset3]
+
 
 class TestDatasetListView:
     def test_dataset_list_view_anon_user_with_datasets(self, app: DjangoTestApp):

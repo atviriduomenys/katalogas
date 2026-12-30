@@ -680,7 +680,9 @@ class DatasetDetailView(
             context_data["selected_version"] = metadata_version
         organization = dataset.organization
 
-        related_datasets = dataset.related_datasets.all()
+        related_datasets = dataset.related_datasets.exclude(
+            Q(dataset__search_doc__isnull=True) | Q(part_of__search_doc__isnull=True)
+        )
         paginator = Paginator(related_datasets, 10)  # Show 10 relations per page
         page_number = self.request.GET.get("page")
         page_obj = paginator.get_page(page_number)

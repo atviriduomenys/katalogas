@@ -2917,7 +2917,7 @@ def test_geoportal_import__add_to_geoportal_catalog(app: DjangoTestApp):
 
 @pytest.mark.django_db
 def test_geoportal_import__deleted_dataset(app: DjangoTestApp):
-    dataset = DatasetFactory(geoportal_id="1", access_rights=Dataset.PUBLIC)
+    DatasetFactory(geoportal_id="1", access_rights=Dataset.PUBLIC)
     OrganizationFactory(title="VšĮ Statybos sektoriaus vystymo agentūra", company_code="305997589")
 
     with patch("scripts.geoportal_import.requests.get") as get_data:
@@ -2960,8 +2960,5 @@ def test_geoportal_import__deleted_dataset(app: DjangoTestApp):
         get_data.side_effect = [get_all_mock, get_conditions_mock, get_one_mock]
         geoportal_import()
 
-    dataset.refresh_from_db()
-    assert Dataset.objects.exclude(id=1).count() == 2
-    assert Dataset.public.exclude(id=1).count() == 1
-    assert dataset.deleted is True
-    assert dataset.deleted_on is not None
+    assert Dataset.objects.filter(geoportal_id__isnull=False).count() == 1
+    assert Dataset.objects.filter(geoportal_id=1).count() == 0

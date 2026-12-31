@@ -1,7 +1,9 @@
 import logging
 import pathlib
 from enum import StrEnum
+from urllib.parse import urlparse
 import uuid
+from django.conf import settings
 from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
@@ -508,6 +510,17 @@ class DatasetDistribution(TranslatableModel):
         super().save(*args, **kwargs)
         if getattr(self, "_loaded_data_source", None) is not None:
             self._loaded_data_source = self._data_source()
+
+    @property
+    def is_spinta(self) -> bool:
+        if not self.format:
+            return False
+        if self.format.extension == FormatName.UAPI:
+            return True
+        return (
+            self.format.extension == FormatName.API
+            and urlparse(self.download_url or "").netloc == urlparse(settings.SPINTA_SERVER_URL).netloc
+        )
 
     @property
     def display_title(self) -> str:

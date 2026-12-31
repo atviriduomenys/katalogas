@@ -4,8 +4,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.utils import timezone
 
+from vitrina.classifiers.factories import FrequencyFactory
 from vitrina.datasets.factories import DatasetFactory
-from vitrina.resources.factories import DatasetDistributionFactory
+from vitrina.resources.factories import DatasetDistributionFactory, FileFormat
+from vitrina.resources.models import DatasetDistribution, FormatName
 from vitrina.resources.tasks import _fetch_spinta_last_modified, update_spinta_distribution_dates
 
 
@@ -31,15 +33,48 @@ def test_task_updates_data_last_updated():
 
 
 @pytest.mark.django_db
-def test_task_skips_recently_checked_distributions():
-    dataset = DatasetFactory()
+def test_task_checks_distribution_before_update_period_ends():
+    dataset = DatasetFactory(frequency=FrequencyFactory(hours=8760))
     distribution = DatasetDistributionFactory(dataset=dataset, uapi_format=True)
-    distribution.data_last_updated = timezone.now()
+    distribution.data_last_updated = timezone.now() - timedelta(days=30)
     distribution.save(update_fields=["data_last_updated"])
 
-    with patch("vitrina.resources.tasks._fetch_spinta_last_modified") as mock_fetch:
+    new_date = timezone.now()
+    with patch("vitrina.resources.tasks._fetch_spinta_last_modified", return_value=new_date):
         update_spinta_distribution_dates()
-        mock_fetch.assert_not_called()
+
+    distribution.refresh_from_db()
+    assert distribution.data_last_updated == new_date
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("download_url", "is_checked"),
+    [
+        ("https://get.data.gov.lt/datasets/gov/ns/Model", True),
+        ("https://example.com/api", False),
+    ],
+)
+def test_task_checks_api_distributions_only_on_spinta(settings, download_url, is_checked):
+    settings.SPINTA_SERVER_URL = "https://get.data.gov.lt"
+    DatasetDistributionFactory(format=FileFormat(extension=FormatName.API), download_url=download_url)
+
+    with patch("vitrina.resources.tasks._fetch_spinta_last_modified", return_value=None) as mock_fetch:
+        update_spinta_distribution_dates()
+
+    assert mock_fetch.called is is_checked
+
+
+@pytest.mark.django_db
+def test_task_continues_after_a_failed_distribution():
+    DatasetDistributionFactory(dataset=DatasetFactory(), uapi_format=True)
+    DatasetDistributionFactory(dataset=DatasetFactory(), uapi_format=True)
+    new_date = timezone.now()
+
+    with patch("vitrina.resources.tasks._fetch_spinta_last_modified", side_effect=[ValueError, new_date]):
+        update_spinta_distribution_dates()
+
+    assert DatasetDistribution.objects.filter(data_last_updated=new_date).count() == 1
 
 
 @pytest.mark.django_db

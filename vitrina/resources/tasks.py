@@ -6,7 +6,6 @@ from urllib.parse import urlparse
 import reversion
 from celery import shared_task
 from django.conf import settings
-from django.utils import timezone
 from rest_framework import serializers
 
 from vitrina.structure.services import get_data_from_spinta
@@ -14,7 +13,6 @@ from vitrina.resources.models import DatasetDistribution, FormatName
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_CHECK_INTERVAL_HOURS = 24
 BATCH_SIZE = 10
 BATCH_DELAY_SECONDS = 2
 
@@ -25,34 +23,17 @@ class SpintaChangeSerializer(serializers.Serializer):
 
 @shared_task
 def update_spinta_distribution_dates() -> None:
-    distributions = list(
-        DatasetDistribution.objects.filter(format__extension=FormatName.UAPI)
-        .select_related("dataset__frequency")
-        .exclude(dataset__isnull=True)
-    )
+    distributions = [
+        distribution
+        for distribution in DatasetDistribution.objects.filter(
+            format__extension__in=(FormatName.API, FormatName.UAPI)
+        ).select_related("dataset", "format")
+        if distribution.is_spinta
+    ]
+    logger.info("Checking %d SPINTA distributions for data updates.", len(distributions))
 
-    now = timezone.now()
-    to_check = []
-    total = 0
-
-    for distribution in distributions:
-        total += 1
-        frequency_hours = _get_frequency_hours(distribution)
-        if distribution.data_last_updated:
-            next_check = distribution.data_last_updated + timezone.timedelta(hours=frequency_hours)
-            if next_check > now:
-                continue
-        to_check.append(distribution)
-
-    skipped = total - len(to_check)
-    if not to_check:
-        logger.info("No SPINTA distributions due for update check (%d skipped).", skipped)
-        return
-
-    logger.info("Checking %d SPINTA distributions for data updates (%d skipped).", len(to_check), skipped)
-
-    updated = []
-    for i, distribution in enumerate(to_check):
+    updated = 0
+    for i, distribution in enumerate(distributions):
         if i > 0 and i % BATCH_SIZE == 0:
             time.sleep(BATCH_DELAY_SECONDS)
 
@@ -62,26 +43,14 @@ def update_spinta_distribution_dates() -> None:
                 not distribution.data_last_updated or spinta_modified > distribution.data_last_updated
             ):
                 distribution.data_last_updated = spinta_modified
-                updated.append(distribution)
+                with reversion.create_revision():
+                    distribution.save(update_fields=["data_last_updated"])
+                    reversion.set_comment("Updated data_last_updated from SPINTA")
+                updated += 1
         except Exception:
             logger.exception("Failed to check SPINTA data for distribution %d", distribution.pk)
 
-    if updated:
-        for distribution in updated:
-            with reversion.create_revision():
-                distribution.save(update_fields=["data_last_updated"])
-                reversion.set_comment("Updated data_last_updated from SPINTA")
-        logger.info("Updated data_last_updated for %d distributions.", len(updated))
-    else:
-        logger.info("No SPINTA distributions had newer data.")
-
-
-def _get_frequency_hours(distribution: DatasetDistribution) -> int:
-    if distribution.dataset and distribution.dataset.frequency:
-        hours = distribution.dataset.frequency.hours
-        if hours and hours > 0:
-            return hours
-    return DEFAULT_CHECK_INTERVAL_HOURS
+    logger.info("Updated data_last_updated for %d distributions.", updated)
 
 
 def _fetch_spinta_last_modified(distribution: DatasetDistribution) -> datetime | None:
